@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Operator Karaoke</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="operator">
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          Karaoke Queue
+          <span>prototype</span>
+        </div>
+        <div class="top-actions">
+          <div class="live" id="live">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="live-text">Menghubungkan</span>
+          </div>
+          <span class="clock" id="clock">--:--</span>
+          <a class="btn ghost" href="/display" target="_blank" rel="noreferrer">Buka layar</a>
+          <button class="btn ghost" type="button" id="reset">Reset sesi</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="panel queue-panel" aria-labelledby="queue-title">
+          <div class="panel-head">
+            <h2 id="queue-title">Antrian</h2>
+            <span class="muted" id="queue-count"></span>
+          </div>
+          <div id="queue-list" class="queue-list" aria-live="polite"></div>
+        </section>
+
+        <aside class="side">
+          <section class="panel" aria-labelledby="now-title-heading">
+            <div class="panel-head">
+              <h2 id="now-title-heading">Sedang diputar</h2>
+              <button class="btn primary small" type="button" id="play-next">Putar berikutnya</button>
+            </div>
+            <div id="now-card" class="now-card"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="issue-title">
+            <div class="panel-head">
+              <h2 id="issue-title">Terbitkan kertas</h2>
+            </div>
+            <form id="ticket-form" class="panel-body">
+              <div class="field">
+                <span class="field-label" id="table-label">Meja</span>
+                <div
+                  id="table-picker"
+                  class="table-picker"
+                  role="group"
+                  aria-labelledby="table-label"
+                ></div>
+                <button class="table-custom-toggle" type="button" id="table-custom-toggle">
+                  Nama meja lain...
+                </button>
+                <input
+                  class="input"
+                  id="label"
+                  name="label"
+                  maxlength="60"
+                  placeholder="Contoh: VIP 2 atau outdoor"
+                  hidden
+                />
+              </div>
+              <div class="field">
+                <label for="song1">Lagu 1</label>
+                <div class="input-row">
+                  <input class="input" id="song1" name="song1" required placeholder="https://youtube.com/watch?v=..." />
+                  <button class="btn ghost" type="button" data-search="song1">Cari</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="song2">Lagu 2</label>
+                <div class="input-row">
+                  <input class="input" id="song2" name="song2" placeholder="Opsional, tapi biasanya 2 lagu" />
+                  <button class="btn ghost" type="button" data-search="song2">Cari</button>
+                </div>
+              </div>
+              <button class="btn primary" type="submit" id="issue-button">Terbitkan dan antrikan</button>
+              <p class="hint">1 kertas = 1 nomor antrian. Lagu 2 bisa diganti selama belum diputar.</p>
+            </form>
+          </section>
+
+          <section class="panel" aria-labelledby="history-title">
+            <div class="panel-head">
+              <h2 id="history-title">Riwayat</h2>
+            </div>
+            <div id="history-list" class="panel-body mini-list"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="events-title">
+            <div class="panel-head">
+              <h2 id="events-title">Aktivitas</h2>
+            </div>
+            <div id="event-list" class="panel-body mini-list"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <dialog id="replace-dialog" aria-labelledby="replace-title">
+      <form id="replace-form">
+        <div class="dialog-body">
+          <h2 id="replace-title">Ganti lagu</h2>
+          <p class="muted" id="replace-context"></p>
+          <div class="field">
+            <label for="replace-url">URL YouTube pengganti</label>
+            <div class="input-row">
+              <input class="input" id="replace-url" required placeholder="https://youtube.com/watch?v=..." />
+              <button class="btn ghost" type="button" data-search="replace">Cari</button>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button class="btn ghost" type="button" id="replace-cancel">Batal</button>
+          <button class="btn primary" type="submit" id="replace-submit">Ganti lagu</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="search-dialog" aria-labelledby="search-title">
+      <div class="dialog-body">
+        <h2 id="search-title">Cari lagu di YouTube</h2>
+        <p class="muted" id="search-context">Cari, lalu pilih versi yang mau dipakai.</p>
+        <form id="search-form" class="search-form">
+          <input
+            class="input"
+            id="search-query"
+            type="search"
+            autocomplete="off"
+            enterkeyhint="search"
+            placeholder="Judul lagu atau nama penyanyi"
+            aria-label="Kata kunci pencarian"
+          />
+          <button class="btn primary" type="submit" id="search-submit">Cari</button>
+        </form>
+        <div class="pitch-row">
+          <span class="field-label">Nada</span>
+          <div class="pitch-picker" id="pitch-picker" role="radiogroup" aria-label="Nada lagu">
+            <label class="pitch-choice is-selected">
+              <input type="radio" name="pitch" value="" checked />
+              <span>Semua</span>
+            </label>
+            <label class="pitch-choice">
+              <input type="radio" name="pitch" value="male" />
+              <span>Pria</span>
+            </label>
+            <label class="pitch-choice">
+              <input type="radio" name="pitch" value="female" />
+              <span>Wanita</span>
+            </label>
+          </div>
+        </div>
+        <label class="search-toggle">
+          <input type="checkbox" id="search-karaoke" checked />
+          Tambahkan kata "karaoke" ke pencarian
+        </label>
+        <div id="search-results" class="search-results" aria-live="polite"></div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" type="button" id="search-close">Tutup</button>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/operator.js" type="module"></script>
+  </body>
+</html>

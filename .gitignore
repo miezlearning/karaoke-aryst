@@ -1,0 +1,7 @@
+node_modules/
+cache/
+data/
+tools/*.exe
+tools/test.mp4
+*.log
+.DS_Store

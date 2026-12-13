@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Layar Karaoke</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="display">
+    <main id="stage">
+      <video id="video" playsinline preload="auto"></video>
+
+      <div id="idle" class="idle">
+        <p class="eyebrow">Karaoke malam ini</p>
+        <h1>Ambil kertas, tulis 2 lagu.</h1>
+        <p class="idle-copy">Nomor antrian tercetak di kertasmu. Tunggu nomor itu dipanggil.</p>
+        <div id="idle-queue" class="idle-queue"></div>
+      </div>
+
+      <section id="screen-now" class="screen-card screen-now" aria-live="polite" aria-atomic="true">
+        <p class="eyebrow">Sedang diputar</p>
+        <div class="screen-line">
+          <span id="screen-now-number" class="screen-number">000</span>
+          <div class="screen-copy">
+            <h1 id="screen-now-title" class="screen-title">Judul lagu</h1>
+            <p id="screen-now-label" class="screen-label">Meja</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen-next" class="screen-card screen-next" aria-live="polite" aria-atomic="true">
+        <p class="eyebrow" id="screen-next-eyebrow">Lagu berikutnya</p>
+        <div class="screen-line">
+          <span id="screen-next-number" class="screen-number">000</span>
+          <div class="screen-copy">
+            <h2 id="screen-next-label" class="screen-title">Meja</h2>
+            <p id="screen-next-song" class="screen-next-song">Judul lagu</p>
+            <p id="screen-next-detail" class="screen-label">Siapkan mic</p>
+          </div>
+        </div>
+      </section>
+
+      <div id="screen-pause" class="screen-pause" hidden aria-live="polite">
+        <span class="screen-pause-icon" aria-hidden="true"></span>
+        <span>Jeda — operator</span>
+      </div>
+
+      <div class="screen-progress" aria-hidden="true"><span id="screen-progress-bar"></span></div>
+
+      <div id="unlock" class="unlock" hidden>
+        <p class="eyebrow">Layar belum aktif</p>
+        <button id="unlock-button" class="btn primary" type="button">Aktifkan layar</button>
+        <p>Klik sekali untuk mengizinkan pemutaran otomatis.</p>
+      </div>
+    </main>
+    <script src="/display.js" type="module"></script>
+  </body>
+</html>
