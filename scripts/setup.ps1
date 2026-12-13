@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Write-Host "Setup dimulai $(Get-Date -Format 'HH:mm:ss') - mohon tunggu, setiap tahap tertulis di sini." -ForegroundColor Green
 $root = Split-Path -Parent $PSScriptRoot
 
 function Write-Step($message) {
@@ -32,7 +33,7 @@ function Refresh-SessionPath {
 }
 
 function Install-WithWinget($id, $label) {
-  Write-Step "Memasang $label lewat winget..."
+  Write-Step "Memasang $label lewat winget... (bila muncul izin admin/UAC, klik YES; progress bar akan berjalan di sini)"
   & winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements
   if ($LASTEXITCODE -ne 0) {
     throw "Instalasi $label lewat winget gagal (exit code $LASTEXITCODE). Coba lagi nanti atau pasang manual: $label."
