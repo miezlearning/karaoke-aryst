@@ -20,7 +20,16 @@ if not exist node_modules (
   )
 )
 
-if exist "%~dp0tools\ffmpeg\bin\ffmpeg.exe" set "PATH=%~dp0tools\ffmpeg\bin;%PATH%"
+where ffmpeg >nul 2>nul
+if not errorlevel 1 goto :ffmpeg_ready
+for %%D in ("%~dp0tools\ffmpeg\bin" "%~dp0tools\ffmpeg" "C:\ffmpeg\bin" "C:\ffmpeg" "C:\fmmpeg\bin" "C:\fmmpeg" "%ProgramFiles%\ffmpeg\bin") do if exist "%%~D\ffmpeg.exe" (
+  set "FFMPEG_BIN=%%~D"
+  goto :ffmpeg_add
+)
+goto :ffmpeg_ready
+:ffmpeg_add
+set "PATH=%FFMPEG_BIN%;%PATH%"
+:ffmpeg_ready
 
 start "" powershell -NoProfile -Command "Start-Sleep -Seconds 2; Start-Process 'http://localhost:3000'"
 echo Membuka operator di browser... Server berjalan di jendela ini. Tekan Ctrl+C untuk berhenti.

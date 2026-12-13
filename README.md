@@ -57,7 +57,7 @@ Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg sama sekali), cu
 
 Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages atau Vercel. Keduanya adalah hosting statis/serverless, sedangkan aplikasi butuh server lokal yang berjalan terus-menerus, menjalankan `yt-dlp`/`ffmpeg`, mengunduh lagu di background (bisa bermenit-menit), menyimpan antrean, dan melayani file video. Hosting statis/serverless hanya cocok sebagai halaman unduhan menuju repo/release ini.
 
-Tips hemat unduhan: kalau internet di lokasi pelan, salin folder `bin` dari ffmpeg yang sudah terpasang di komputer lain ke `tools\ffmpeg\bin\` di repo ini (seluruh isi folder, termasuk file `.dll` — jangan hanya `ffmpeg.exe`), lalu jalankan `1-setup.bat`. Setup akan memakai salinan lokal itu dan melewati unduhan ffmpeg. Hal yang sama berlaku untuk `yt-dlp.exe`: letakkan di `tools/` dan setup akan memakainya langsung.
+Tips hemat unduhan: kalau internet di lokasi pelan, salin folder `bin` dari ffmpeg yang sudah terpasang di komputer lain ke `tools\ffmpeg\bin\` atau `C:\ffmpeg\bin\` (seluruh isi folder, termasuk file `.dll` — jangan hanya `ffmpeg.exe`), lalu jalankan `1-setup.bat`. Baik `1-setup.bat` maupun `2-mulai.bat` otomatis mendeteksi salinan tersebut (atau `ffmpeg` yang sudah ada di `PATH`) dan melewati unduhan ffmpeg. Hal yang sama berlaku untuk `yt-dlp.exe`: letakkan di `tools/` dan setup akan memakainya langsung.
 
 ## Menjalankan manual (komputer dev)
 

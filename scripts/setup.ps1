@@ -32,15 +32,65 @@ function Refresh-SessionPath {
     (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"),
     (Join-Path $root "tools\ffmpeg\bin")
   ) | Where-Object { $_ -and (Test-Path $_) }
-  $env:Path = (($machine, $user) + $extra -join ";")
+
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  $parts = New-Object 'System.Collections.Generic.List[string]'
+  $rawEntries = (($machine, $user, $env:Path) -join ";") -split ";"
+  foreach ($entry in ($rawEntries + $extra)) {
+    if (-not $entry) { continue }
+    $trimmed = $entry.Trim()
+    if (-not $trimmed) { continue }
+    if ($seen.Add($trimmed)) {
+      [void]$parts.Add($trimmed)
+    }
+  }
+  $env:Path = $parts -join ";"
 }
 
 function Add-ToUserPath($dir) {
   $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-  if (($userPath -split ";") -notcontains $dir) {
-    [Environment]::SetEnvironmentVariable("Path", (($userPath, $dir) -join ";"), "User")
+  $entries = New-Object 'System.Collections.Generic.List[string]'
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($entry in ($userPath -split ";")) {
+    if (-not $entry) { continue }
+    $trimmed = $entry.Trim()
+    if (-not $trimmed) { continue }
+    $normalized = $trimmed.TrimEnd("\")
+    if ($seen.Add($normalized)) {
+      [void]$entries.Add($trimmed)
+    }
+  }
+  $targetNorm = $dir.Trim().TrimEnd("\")
+  if ($seen.Add($targetNorm)) {
+    [void]$entries.Add($dir.Trim())
+    [Environment]::SetEnvironmentVariable("Path", ($entries -join ";"), "User")
   }
   Refresh-SessionPath
+}
+
+function Find-LocalFfmpeg {
+  $candidates = @(
+    (Join-Path $root "tools\ffmpeg\bin"),
+    (Join-Path $root "tools\ffmpeg"),
+    "C:\ffmpeg\bin",
+    "C:\ffmpeg",
+    "C:\fmmpeg\bin",
+    "C:\fmmpeg",
+    (Join-Path $env:ProgramFiles "ffmpeg\bin")
+  )
+  foreach ($dir in $candidates) {
+    if ($dir -and (Test-Path (Join-Path $dir "ffmpeg.exe"))) {
+      return $dir
+    }
+  }
+  return $null
+}
+
+function Test-FfmpegWorks {
+  $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+  if (-not $cmd) { return $false }
+  & cmd /c "`"$($cmd.Source)`" -version >nul 2>nul"
+  return ($LASTEXITCODE -eq 0)
 }
 
 function Install-WithWinget($id, $label) {
@@ -83,6 +133,7 @@ function Install-FfmpegFallback {
 }
 
 Set-Location $root
+Refresh-SessionPath
 Write-Host "Setup Karaoke Queue di: $root" -ForegroundColor Green
 
 # 1. Node.js
@@ -100,24 +151,32 @@ if (Test-Command node) {
 }
 
 # 2. ffmpeg (dibutuhkan yt-dlp untuk menggabungkan video+audio)
-$localFfmpegBin = Join-Path $root "tools\ffmpeg\bin"
-if (Test-Command ffmpeg) {
-  Write-Step "ffmpeg sudah terpasang."
-} elseif (Test-Path (Join-Path $localFfmpegBin "ffmpeg.exe")) {
-  # Salinan lokal dari komputer lain (mis. lewat USB) - lewati unduhan 119 MB.
-  Write-Step "ffmpeg lokal ditemukan di tools\ffmpeg\bin - memakai salinan ini, unduhan dilewati."
-  Add-ToUserPath $localFfmpegBin
-  if (-not (Test-Command ffmpeg)) { throw "ffmpeg lokal ada di tools\ffmpeg\bin tapi tidak bisa dijalankan. Pastikan seluruh isi folder bin ikut tersalin (termasuk file .dll), lalu jalankan lagi." }
-  Write-Step "ffmpeg lokal siap dipakai."
-} else {
-  if (Test-Command winget) {
-    Install-WithWinget "Gyan.FFmpeg" "ffmpeg"
-  } else {
-    Install-FfmpegFallback
+$ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+if ($ffmpegCmd) {
+  if (-not (Test-FfmpegWorks)) {
+    throw "ffmpeg ditemukan di $($ffmpegCmd.Source) tapi tidak bisa dijalankan. Pastikan seluruh isi folder bin ikut tersalin (termasuk file .dll), lalu jalankan lagi."
   }
-  if (-not (Test-Command ffmpeg)) { Refresh-SessionPath }
-  if (-not (Test-Command ffmpeg)) { throw "ffmpeg tetap tidak ditemukan setelah instalasi. Pasang manual dari https://ffmpeg.org/download.html lalu jalankan lagi 1-setup.bat." }
-  Write-Step "ffmpeg terpasang."
+  Write-Step "ffmpeg sudah terpasang: $($ffmpegCmd.Source)"
+} else {
+  $foundFfmpegDir = Find-LocalFfmpeg
+  if ($foundFfmpegDir) {
+    # Salinan lokal dari komputer lain (mis. lewat USB) - lewati unduhan 119 MB.
+    Write-Step "ffmpeg ditemukan di $foundFfmpegDir - memakai salinan ini, unduhan dilewati."
+    Add-ToUserPath $foundFfmpegDir
+    if (-not (Test-FfmpegWorks)) {
+      throw "ffmpeg ditemukan di $foundFfmpegDir tapi tidak bisa dijalankan. Pastikan seluruh isi folder bin ikut tersalin (termasuk file .dll), lalu jalankan lagi."
+    }
+    Write-Step "ffmpeg lokal siap dipakai."
+  } else {
+    if (Test-Command winget) {
+      Install-WithWinget "Gyan.FFmpeg" "ffmpeg"
+    } else {
+      Install-FfmpegFallback
+    }
+    if (-not (Test-Command ffmpeg)) { Refresh-SessionPath }
+    if (-not (Test-Command ffmpeg)) { throw "ffmpeg tetap tidak ditemukan setelah instalasi. Pasang manual dari https://ffmpeg.org/download.html lalu jalankan lagi 1-setup.bat." }
+    Write-Step "ffmpeg terpasang."
+  }
 }
 
 # 3. yt-dlp (script lama: unduh yt-dlp.exe ke tools/)
