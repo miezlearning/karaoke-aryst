@@ -9,6 +9,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows polos/PS 5.1 lama default ke TLS 1.0; GitHub & nodejs.org wajib TLS 1.2.
+# Tanpa baris ini unduhan gagal: "Could not create SSL/TLS secure channel".
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 Write-Host "Setup dimulai $(Get-Date -Format 'HH:mm:ss') - mohon tunggu, setiap tahap tertulis di sini." -ForegroundColor Green
 $root = Split-Path -Parent $PSScriptRoot
 

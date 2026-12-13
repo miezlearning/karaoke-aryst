@@ -1,4 +1,6 @@
 $ErrorActionPreference = "Stop"
+# Windows polos/PS 5.1 lama default ke TLS 1.0; GitHub wajib TLS 1.2.
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root "tools"
