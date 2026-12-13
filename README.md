@@ -47,11 +47,23 @@ Kalau nanti butuh true streaming, player bisa diganti ke adapter `mpv` tanpa men
 - `yt-dlp.exe` di folder `tools/`, atau set `YTDLP_PATH`.
 - Koneksi internet saat menyiapkan lagu.
 
-## Menjalankan
+## Instalasi di komputer baru (rekomendasi)
+
+Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg sama sekali), cukup:
+
+1. Clone atau unduh repo ini, lalu ekstrak di folder pilihan, misalnya `C:\karaoke`.
+2. Klik dua kali **`1-setup.bat`** — sekali saja. Script ini memasang Node.js LTS dan ffmpeg (lewat `winget`, atau unduhan resmi bila `winget` tidak ada), mengunduh `yt-dlp.exe`, memasang dependensi npm, dan membuat shortcut **Operator Karaoke** + **Layar TV Karaoke** di Desktop. Butuh internet dan izin admin untuk pemasangan Node.js/ffmpeg.
+3. Klik dua kali **`2-mulai.bat`** setiap acara. Server berjalan di jendela itu (jangan ditutup selama acara) dan browser operator terbuka otomatis.
+
+Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages. Pages hanya menyajikan file statis, sedangkan aplikasi butuh server lokal yang menjalankan `yt-dlp`/`ffmpeg`, menyimpan antrean, dan melayani file video. Pages hanya cocok sebagai halaman unduhan menuju repo/release ini.
+
+## Menjalankan manual (komputer dev)
+
+Prasyarat: Node.js 20+, `ffmpeg` di PATH, `yt-dlp.exe` di `tools/`.
 
 ```powershell
 cd "C:\Users\Miez\Documents\Programming\Karaoke System"
-npm install
+npm ci
 npm start
 ```
 

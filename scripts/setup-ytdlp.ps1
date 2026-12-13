@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force -Path $tools | Out-Null
 if (Test-Path $target) {
   Write-Host "yt-dlp sudah ada: $target"
   & $target --version
-  exit 0
+  return
 }
 
 $release = Invoke-RestMethod `
