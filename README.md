@@ -55,7 +55,9 @@ Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg sama sekali), cu
 2. Klik dua kali **`1-setup.bat`** — sekali saja. Script ini memasang Node.js LTS dan ffmpeg (lewat `winget`, atau unduhan resmi bila `winget` tidak ada), mengunduh `yt-dlp.exe`, memasang dependensi npm, dan membuat shortcut **Operator Karaoke** + **Layar TV Karaoke** di Desktop. Butuh internet dan izin admin untuk pemasangan Node.js/ffmpeg.
 3. Klik dua kali **`2-mulai.bat`** setiap acara. Server berjalan di jendela itu (jangan ditutup selama acara) dan browser operator terbuka otomatis.
 
-Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages. Pages hanya menyajikan file statis, sedangkan aplikasi butuh server lokal yang menjalankan `yt-dlp`/`ffmpeg`, menyimpan antrean, dan melayani file video. Pages hanya cocok sebagai halaman unduhan menuju repo/release ini.
+Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages atau Vercel. Keduanya adalah hosting statis/serverless, sedangkan aplikasi butuh server lokal yang berjalan terus-menerus, menjalankan `yt-dlp`/`ffmpeg`, mengunduh lagu di background (bisa bermenit-menit), menyimpan antrean, dan melayani file video. Hosting statis/serverless hanya cocok sebagai halaman unduhan menuju repo/release ini.
+
+Tips hemat unduhan: kalau internet di lokasi pelan, salin folder `bin` dari ffmpeg yang sudah terpasang di komputer lain ke `tools\ffmpeg\bin\` di repo ini (seluruh isi folder, termasuk file `.dll` — jangan hanya `ffmpeg.exe`), lalu jalankan `1-setup.bat`. Setup akan memakai salinan lokal itu dan melewati unduhan ffmpeg. Hal yang sama berlaku untuk `yt-dlp.exe`: letakkan di `tools/` dan setup akan memakainya langsung.
 
 ## Menjalankan manual (komputer dev)
 

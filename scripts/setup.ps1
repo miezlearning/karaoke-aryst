@@ -35,6 +35,14 @@ function Refresh-SessionPath {
   $env:Path = (($machine, $user) + $extra -join ";")
 }
 
+function Add-ToUserPath($dir) {
+  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+  if (($userPath -split ";") -notcontains $dir) {
+    [Environment]::SetEnvironmentVariable("Path", (($userPath, $dir) -join ";"), "User")
+  }
+  Refresh-SessionPath
+}
+
 function Install-WithWinget($id, $label) {
   Write-Step "Memasang $label lewat winget... (bila muncul izin admin/UAC, klik YES; progress bar akan berjalan di sini)"
   & winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements
@@ -71,11 +79,7 @@ function Install-FfmpegFallback {
   New-Item -ItemType Directory -Force -Path $targetBin | Out-Null
   Copy-Item (Join-Path $bin.DirectoryName "*") $targetBin -Force
   # Daftarkan ke PATH pengguna agar yt-dlp bisa menemukan ffmpeg di semua sesi.
-  $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-  if (($userPath -split ";") -notcontains $targetBin) {
-    [Environment]::SetEnvironmentVariable("Path", (($userPath, $targetBin) -join ";"), "User")
-  }
-  Refresh-SessionPath
+  Add-ToUserPath $targetBin
 }
 
 Set-Location $root
@@ -96,8 +100,15 @@ if (Test-Command node) {
 }
 
 # 2. ffmpeg (dibutuhkan yt-dlp untuk menggabungkan video+audio)
+$localFfmpegBin = Join-Path $root "tools\ffmpeg\bin"
 if (Test-Command ffmpeg) {
   Write-Step "ffmpeg sudah terpasang."
+} elseif (Test-Path (Join-Path $localFfmpegBin "ffmpeg.exe")) {
+  # Salinan lokal dari komputer lain (mis. lewat USB) - lewati unduhan 119 MB.
+  Write-Step "ffmpeg lokal ditemukan di tools\ffmpeg\bin - memakai salinan ini, unduhan dilewati."
+  Add-ToUserPath $localFfmpegBin
+  if (-not (Test-Command ffmpeg)) { throw "ffmpeg lokal ada di tools\ffmpeg\bin tapi tidak bisa dijalankan. Pastikan seluruh isi folder bin ikut tersalin (termasuk file .dll), lalu jalankan lagi." }
+  Write-Step "ffmpeg lokal siap dipakai."
 } else {
   if (Test-Command winget) {
     Install-WithWinget "Gyan.FFmpeg" "ffmpeg"
