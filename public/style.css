@@ -1813,9 +1813,38 @@ dialog::backdrop {
 }
 
 .search-toggle input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--accent);
+  position: relative;
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-ctrl-2);
+  border-radius: 6px;
+  background: var(--input-bg);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.search-toggle input:hover {
+  border-color: var(--text);
+}
+
+.search-toggle input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.search-toggle input:checked::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--accent-ink);
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg);
 }
 
 .search-results {
