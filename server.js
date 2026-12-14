@@ -1631,6 +1631,7 @@ function publicState() {
     },
     current: currentView(),
     playback: playbackView(),
+    bgm: bgmView(),
     settings: prefs,
     displayPrefs: prefs,
     searchMirror,
@@ -1694,6 +1695,10 @@ function broadcast() {
 
 function broadcastPlayback() {
   sendToClients(`event: playback\ndata: ${JSON.stringify(playbackView())}\n\n`);
+}
+
+function broadcastBgm() {
+  sendToClients(`event: bgm\ndata: ${JSON.stringify(bgmView())}\n\n`);
 }
 
 function broadcastSearchMirror() {
@@ -2900,6 +2905,184 @@ async function handleRequest(request, response) {
       broadcast();
     }
     return sendJson(response, 200, { ok: true });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/tracks") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    if (bgm.tracks.length >= 15) {
+      return sendJson(response, 400, { error: "Maksimal 15 lagu musik latar." });
+    }
+    const videoId = parseYouTubeId(body?.url);
+    if (!videoId) {
+      return sendJson(response, 400, { error: "Link atau ID lagu tidak valid." });
+    }
+    if (bgm.tracks.some((item) => item.videoId === videoId)) {
+      return sendJson(response, 409, { error: "Lagu ini sudah ada di daftar musik latar." });
+    }
+    const track = {
+      id: crypto.randomUUID(),
+      videoId,
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: String(body?.title || "Menyiapkan...").slice(0, 220),
+      duration: 0,
+      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      status: "preparing",
+      file: null,
+      error: null,
+    };
+    bgm.tracks.push(track);
+    saveState();
+    broadcast();
+    void prepareBgmTrack(track.id, videoId);
+    return sendJson(response, 201, { ok: true, bgm: bgmView() });
+  }
+
+  const bgmDeleteMatch = method === "DELETE" && pathname.match(/^\/api\/bgm\/tracks\/([^/]+)$/);
+  if (bgmDeleteMatch) {
+    const bgm = ensureBgm();
+    const id = decodeURIComponent(bgmDeleteMatch[1]);
+    const idx = bgm.tracks.findIndex((item) => item.id === id);
+    if (idx < 0) return sendJson(response, 404, { error: "Lagu musik latar tidak ditemukan." });
+    const wasActive = getActiveBgmTrack()?.id === id;
+    bgm.tracks.splice(idx, 1);
+    if (!getReadyBgmTracks().length) {
+      bgm.enabled = false;
+      bgm.activeIndex = 0;
+      bgm.position = 0;
+    } else {
+      bgm.activeIndex = bgm.activeIndex % getReadyBgmTracks().length;
+      if (wasActive) {
+        bgm.position = 0;
+        bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+      }
+    }
+    pruneCache();
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/toggle") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const nextEnabled = typeof body?.enabled === "boolean" ? body.enabled : !bgm.enabled;
+    const active = getActiveBgmTrack();
+    if (nextEnabled && !active) {
+      return sendJson(response, 409, { error: "Tambahkan dan tunggu minimal satu lagu musik latar siap." });
+    }
+    if (nextEnabled && active?.duration && Number(bgm.position) >= active.duration - 2) {
+      bgm.position = 0;
+    }
+    bgm.enabled = nextEnabled;
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/prev") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const ready = getReadyBgmTracks();
+    if (!ready.length) {
+      return sendJson(response, 409, { error: "Belum ada lagu musik latar yang siap." });
+    }
+    bgm.activeIndex = ((Math.max(0, Number(bgm.activeIndex) || 0) - 1) + ready.length) % ready.length;
+    bgm.position = 0;
+    bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    if (body?.enable !== false) bgm.enabled = true;
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/next") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const ready = getReadyBgmTracks();
+    if (!ready.length) {
+      return sendJson(response, 409, { error: "Belum ada lagu musik latar yang siap." });
+    }
+    const currentTrack = getActiveBgmTrack();
+    if (body?.fromTrackId && currentTrack && body.fromTrackId !== currentTrack.id) {
+      return sendJson(response, 200, { ok: true, unchanged: true, bgm: bgmView() });
+    }
+    bgm.activeIndex = (Math.max(0, Number(bgm.activeIndex) || 0) + 1) % ready.length;
+    bgm.position = 0;
+    bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    if (body?.enable === true) bgm.enabled = true;
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/select") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const ready = getReadyBgmTracks();
+    const targetId = String(body?.trackId || "");
+    const idx = ready.findIndex((item) => item.id === targetId);
+    if (idx < 0) {
+      return sendJson(response, 404, { error: "Lagu musik latar belum siap atau tidak ditemukan." });
+    }
+    bgm.activeIndex = idx;
+    bgm.position = 0;
+    bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    bgm.enabled = true;
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/seek") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const active = getActiveBgmTrack();
+    if (!active) {
+      return sendJson(response, 409, { error: "Belum ada lagu musik latar yang siap." });
+    }
+    const pos = Number(body?.position);
+    if (!Number.isFinite(pos) || pos < 0) {
+      return sendJson(response, 400, { error: "Posisi waktu tidak valid." });
+    }
+    const dur = Number(active.duration) || 0;
+    bgm.position = dur > 0 ? Math.min(pos, Math.max(0, dur - 1)) : pos;
+    bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    saveState();
+    broadcastBgm();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/progress") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const hasKaraoke =
+      Boolean(state.current) ||
+      state.tickets.some((ticket) => ["waiting", "playing"].includes(ticket.status));
+    const active = getActiveBgmTrack();
+    if (!bgm.enabled || hasKaraoke || !active || body?.trackId !== active.id) {
+      return sendJson(response, 200, { ok: true, ignored: true });
+    }
+    const pos = Math.max(0, Number(body?.position) || 0);
+    bgm.position = active.duration ? Math.min(pos, active.duration) : pos;
+    if (Math.abs(bgm.position - lastSavedBgmPos) >= 5) {
+      lastSavedBgmPos = bgm.position;
+      saveState();
+    }
+    broadcastBgm();
+    return sendJson(response, 200, { ok: true });
+  }
+
+  if (method === "POST" && pathname === "/api/bgm/volume") {
+    const body = await readJsonBody(request);
+    const bgm = ensureBgm();
+    const vol = Number(body?.volume);
+    if (Number.isFinite(vol)) {
+      bgm.volume = Math.max(10, Math.min(100, Math.round(vol)));
+    }
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, bgm: bgmView() });
   }
 
   if (method === "POST" && pathname === "/api/session/reset") {
