@@ -499,27 +499,49 @@ let nowCardKey = null;
 let scrubbing = false;
 let volumeInteracting = false;
 
-function nextUpText(state, current) {
-  const tickets = [...state.queue].sort((a, b) => a.number - b.number);
-  const own = tickets.find((ticket) => ticket.id === current.ticketId);
-  if (own) {
-    const later = [...own.slots]
-      .sort((a, b) => a.slotNo - b.slotNo)
-      .find((slot) => slot.slotNo > current.slotNo && (slot.status === "ready" || slot.status === "preparing" || slot.pending));
-    if (later) {
-      return `Lanjut lagu ${later.slotNo} tiket ini: <strong>${escapeHtml(later.title || "...")}</strong>`;
+function getUpcomingSlot(state) {
+  const tickets = [...(state?.queue || [])].sort((a, b) => a.number - b.number);
+  const current = state?.current || null;
+  if (current) {
+    const own = tickets.find((ticket) => ticket.id === current.ticketId);
+    if (own) {
+      const ownSlot = [...own.slots]
+        .sort((a, b) => a.slotNo - b.slotNo)
+        .find((slot) => slot.slotNo !== current.slotNo && (slot.status === "ready" || slot.status === "preparing" || slot.pending));
+      if (ownSlot) {
+        return {
+          sameTicket: true,
+          ticket: own,
+          slot: ownSlot,
+          ready: ownSlot.status === "ready" && !ownSlot.pending,
+        };
+      }
     }
   }
   for (const ticket of tickets) {
-    if (ticket.id === current.ticketId) continue;
+    if (current && ticket.id === current.ticketId) continue;
     const slot = [...ticket.slots]
       .sort((a, b) => a.slotNo - b.slotNo)
       .find((item) => item.status === "ready" || item.status === "preparing" || item.pending);
     if (slot) {
-      return `Berikutnya: <strong>${padNumber(ticket.number)} · ${escapeHtml(ticket.label)}</strong>: ${escapeHtml(slot.title || "...")}`;
+      return {
+        sameTicket: false,
+        ticket,
+        slot,
+        ready: slot.status === "ready" && !slot.pending,
+      };
     }
   }
-  return "Berikutnya: belum ada lagu lain di antrian";
+  return null;
+}
+
+function nextUpText(state) {
+  const up = getUpcomingSlot(state);
+  if (!up) return "Berikutnya: belum ada lagu lain di antrian";
+  if (up.sameTicket) {
+    return `Lanjut lagu ${up.slot.slotNo} tiket ini: <strong>${escapeHtml(up.slot.title || "...")}</strong>`;
+  }
+  return `Berikutnya: <strong>${padNumber(up.ticket.number)} · ${escapeHtml(up.ticket.label)}</strong>: ${escapeHtml(up.slot.title || "...")}`;
 }
 
 function playerStatusText(playback) {
@@ -757,8 +779,18 @@ function render(state) {
 
 function renderNow(state) {
   const current = state.current;
-  const hasWaiting = state.queue.some((ticket) => ticket.status === "waiting");
-  els.playNext.disabled = Boolean(current) || !hasWaiting;
+  const upcoming = getUpcomingSlot(state);
+  if (els.playNext) {
+    const showStart = !current && Boolean(upcoming);
+    els.playNext.hidden = !showStart;
+    els.playNext.disabled = !showStart || !upcoming?.ready;
+    if (showStart && upcoming) {
+      els.playNext.textContent = upcoming.ready ? "Putar Sekarang" : "Menyiapkan Lagu";
+      els.playNext.title = upcoming.ready
+        ? `Putar #${padNumber(upcoming.ticket.number)} ${upcoming.slot.title || ""}`
+        : "Tunggu unduhan lagu selesai";
+    }
+  }
 
   if (!current) {
     nowCardKey = null;
@@ -769,7 +801,7 @@ function renderNow(state) {
         <div class="now-empty-art" aria-hidden="true">${ICONS.play}</div>
         <div class="now-empty-copy">
           <strong>Belum Ada Lagu Diputar</strong>
-          <span>Buat tiket di panel kiri, lalu tekan Putar Berikutnya</span>
+          <span>Buat tiket di panel kiri. Lagu diputar otomatis setelah siap</span>
         </div>
       </div>
     `;
@@ -779,7 +811,7 @@ function renderNow(state) {
   const key = `${current.ticketId}:${current.slotNo}:${current.videoId}`;
   if (key === nowCardKey && els.nowCard.querySelector(".now-active")) {
     const nextLine = els.nowCard.querySelector("[data-player-next]");
-    if (nextLine) nextLine.innerHTML = nextUpText(state, current);
+    if (nextLine) nextLine.innerHTML = nextUpText(state);
     updatePlayerUI(state.playback);
     return;
   }
@@ -840,7 +872,7 @@ function renderNow(state) {
           </div>
           <div class="deck-foot">
             <p class="player-status" data-player-status role="status">Menghubungi layar TV</p>
-            <p class="player-next" data-player-next>${nextUpText(state, current)}</p>
+            <p class="player-next" data-player-next>${nextUpText(state)}</p>
           </div>
         </div>
       </div>
@@ -1848,9 +1880,11 @@ els.playNext.addEventListener("click", async () => {
   try {
     const data = await post("/api/play/next");
     if (data.waiting) {
-      toast("Belum ada lagu siap. Tunggu proses unduh selesai.");
+      toast(data.message || "Belum ada lagu siap. Tunggu proses unduh selesai");
+    } else if (data.advanced) {
+      toast("Berpindah ke lagu berikutnya");
     } else {
-      toast("Lagu berikutnya diputar.");
+      toast("Lagu dari antrian mulai diputar");
     }
   } catch (error) {
     toast(error.message, true);
