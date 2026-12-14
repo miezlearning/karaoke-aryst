@@ -104,6 +104,7 @@ function freshState() {
     },
     tickets: [],
     current: null,
+    intro: null,
     events: [],
     bgm: {
       enabled: false,
@@ -111,6 +112,7 @@ function freshState() {
       volume: 35,
       position: 0,
       seekId: 0,
+      transitionSeq: 0,
       tracks: [],
     },
     settings: {
@@ -123,6 +125,8 @@ function freshState() {
       tickerMode: "smart",
       showTicker: true,
       chimeEnabled: true,
+      crossfadeEnabled: true,
+      introMode: "smart",
       cacheLimitMb: DEFAULT_CACHE_LIMIT_MB,
     },
   };
@@ -162,6 +166,12 @@ function getTickerMode() {
   return "smart";
 }
 
+function getIntroMode() {
+  const mode = state?.settings?.introMode;
+  if (mode === "smart" || mode === "short" || mode === "off") return mode;
+  return "smart";
+}
+
 function getCacheLimitMb() {
   const val = Number(state?.settings?.cacheLimitMb);
   return CACHE_LIMIT_PRESETS.has(val) ? val : DEFAULT_CACHE_LIMIT_MB;
@@ -192,6 +202,7 @@ function loadState() {
         volume: Number.isFinite(bgmVol) ? Math.max(10, Math.min(100, Math.round(bgmVol))) : 35,
         position: Math.max(0, Number(rawBgm.position) || 0),
         seekId: Math.max(0, Math.floor(Number(rawBgm.seekId) || 0)),
+        transitionSeq: Math.max(0, Math.floor(Number(rawBgm.transitionSeq) || 0)),
         tracks: bgmTracks,
       },
       settings: mergedSettings,
@@ -569,6 +580,10 @@ function recoverAfterRestart() {
   }
   if (state.current) {
     state.current = null;
+    changed = true;
+  }
+  if (state.intro) {
+    state.intro = null;
     changed = true;
   }
   if (!state.bgm || typeof state.bgm !== "object") {
@@ -1496,6 +1511,8 @@ function settingsView() {
     tickerMode,
     showTicker: tickerMode !== "off",
     chimeEnabled: state.settings.chimeEnabled !== false,
+    crossfadeEnabled: state.settings.crossfadeEnabled !== false,
+    introMode: getIntroMode(),
     maxHeight: getMaxHeight(),
     maxSongSeconds: getMaxSongSeconds(),
     cacheLimitMb: getCacheLimitMb(),
@@ -1538,6 +1555,7 @@ function bgmView() {
   const ready = getReadyBgmTracks();
   const hasKaraoke =
     Boolean(state.current) ||
+    Boolean(state.intro) ||
     state.tickets.some((ticket) => ["waiting", "playing"].includes(ticket.status));
   const selectedTrack = getActiveBgmTrack();
   const activeTrack = bgm.enabled && !hasKaraoke ? selectedTrack : null;
@@ -1563,6 +1581,7 @@ function bgmView() {
     volume: Number.isFinite(volume) ? Math.max(10, Math.min(100, Math.round(volume))) : 35,
     position,
     seekId: Number(bgm.seekId) || 0,
+    transitionSeq: Number(bgm.transitionSeq) || 0,
     pausedByQueue: Boolean(bgm.enabled && hasKaraoke && ready.length > 0),
     currentTrack: trackSummary(selectedTrack),
     playingTrack: trackSummary(activeTrack),
@@ -1630,6 +1649,7 @@ function publicState() {
       nextNumber: state.session.nextNumber,
     },
     current: currentView(),
+    intro: introView(),
     playback: playbackView(),
     bgm: bgmView(),
     settings: prefs,
@@ -1787,6 +1807,78 @@ function findNext() {
 
 let advanceTimer = null;
 let advanceDeadline = 0;
+let introTimer = null;
+let lastStageTicketId = null;
+
+function introView() {
+  if (!state.intro) return null;
+  const ticket = findTicket(state.intro.ticketId);
+  const slot = ticket?.slots.find((item) => item.slotNo === state.intro.slotNo);
+  if (!ticket || !slot) return null;
+  return {
+    ticketId: ticket.id,
+    number: ticket.number,
+    label: ticket.label,
+    slotNo: slot.slotNo,
+    title: slot.title,
+    duration: slot.duration,
+    thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
+    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}`,
+    sameTicket: Boolean(state.intro.sameTicket),
+    totalSec: state.intro.totalSec,
+    remainingMs: Math.max(0, Number(state.intro.endsAt) - Date.now()),
+    startedAt: state.intro.startedAt,
+    endsAt: state.intro.endsAt,
+  };
+}
+
+function getIntroSeconds(ticketId) {
+  const mode = getIntroMode();
+  if (mode === "off") return 0;
+  if (mode === "short") return 5;
+  const sameTicket = Boolean(lastStageTicketId && lastStageTicketId === ticketId);
+  return sameTicket ? 4 : 8;
+}
+
+function clearIntro() {
+  if (introTimer) {
+    clearTimeout(introTimer);
+    introTimer = null;
+  }
+  state.intro = null;
+}
+
+function startIntro(ticket, slot, totalSec) {
+  clearIntro();
+  const sameTicket = Boolean(lastStageTicketId && lastStageTicketId === ticket.id);
+  ticket.status = "playing";
+  saveState();
+
+  const startedAtMs = Date.now();
+  state.intro = {
+    ticketId: ticket.id,
+    slotNo: slot.slotNo,
+    sameTicket,
+    totalSec,
+    startedAt: new Date(startedAtMs).toISOString(),
+    endsAt: startedAtMs + totalSec * 1000,
+  };
+  broadcast();
+
+  introTimer = setTimeout(() => {
+    introTimer = null;
+    const intro = state.intro;
+    state.intro = null;
+    if (!intro) return;
+    const nextTicket = findTicket(intro.ticketId);
+    const nextSlot = nextTicket?.slots.find((item) => item.slotNo === intro.slotNo);
+    if (nextTicket && nextSlot && nextTicket.status === "playing" && nextSlot.status === "ready") {
+      startSlot(nextTicket, nextSlot);
+      return;
+    }
+    scheduleAdvance(0);
+  }, totalSec * 1000);
+}
 
 function scheduleAdvance(delay = 0) {
   if (advanceTimer) return;
@@ -1796,8 +1888,8 @@ function scheduleAdvance(delay = 0) {
   }, Math.max(0, delay));
 }
 
-function advance() {
-  if (state.current) return;
+function advance({ immediate = false } = {}) {
+  if (state.current || state.intro) return;
   const next = findNext();
   if (!next) {
     saveState();
@@ -1824,10 +1916,17 @@ function advance() {
     return;
   }
   advanceDeadline = 0;
+  const introSec = immediate ? 0 : getIntroSeconds(next.ticket.id);
+  if (introSec > 0) {
+    startIntro(next.ticket, next.slot, introSec);
+    return;
+  }
   startSlot(next.ticket, next.slot);
 }
 
 function startSlot(ticket, slot) {
+  clearIntro();
+  lastStageTicketId = ticket.id;
   state.current = {
     ticketId: ticket.id,
     slotNo: slot.slotNo,
@@ -2524,6 +2623,10 @@ async function handleRequest(request, response) {
     if (state.current?.ticketId === ticket.id && state.current.slotNo === slotNo) {
       return sendJson(response, 409, { error: "Lagu ini sedang diputar." });
     }
+    if (state.intro?.ticketId === ticket.id && state.intro.slotNo === slotNo) {
+      clearIntro();
+      if (ticket.status === "playing") ticket.status = "waiting";
+    }
 
     const body = await readJsonBody(request);
     const videoId = parseYouTubeId(body?.url);
@@ -2579,11 +2682,29 @@ async function handleRequest(request, response) {
       });
     }
     advance();
-    if (state.current) return sendJson(response, 200, { ok: true, current: currentView() });
+    if (state.current || state.intro) {
+      return sendJson(response, 200, { ok: true, intro: introView(), current: currentView() });
+    }
     return sendJson(response, 202, {
       waiting: true,
       message: "Belum ada lagu siap. Tunggu proses unduh selesai.",
     });
+  }
+
+  if (method === "POST" && pathname === "/api/play/start-now") {
+    const intro = state.intro;
+    if (!intro) {
+      return sendJson(response, 409, { error: "Tidak ada hitungan mundur aktif." });
+    }
+    clearIntro();
+    const ticket = findTicket(intro.ticketId);
+    const slot = ticket?.slots.find((item) => item.slotNo === intro.slotNo);
+    if (ticket && slot && ticket.status === "playing" && slot.status === "ready") {
+      startSlot(ticket, slot);
+      return sendJson(response, 200, { ok: true, current: currentView() });
+    }
+    scheduleAdvance(0);
+    return sendJson(response, 200, { ok: true, current: currentView() });
   }
 
   if (method === "POST" && pathname === "/api/play/progress") {
@@ -2723,6 +2844,12 @@ async function handleRequest(request, response) {
     }
     if (typeof body?.chimeEnabled === "boolean") {
       state.settings.chimeEnabled = body.chimeEnabled;
+    }
+    if (typeof body?.crossfadeEnabled === "boolean") {
+      state.settings.crossfadeEnabled = body.crossfadeEnabled;
+    }
+    if (body?.introMode === "smart" || body?.introMode === "short" || body?.introMode === "off") {
+      state.settings.introMode = body.introMode;
     }
     if (body?.maxHeight !== undefined) {
       const mh = Number(body.maxHeight);
@@ -2866,6 +2993,25 @@ async function handleRequest(request, response) {
   if (skipMatch) {
     const ticket = findTicket(decodeURIComponent(skipMatch[1]));
     if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    if (state.intro?.ticketId === ticket.id) {
+      const introSlotNo = state.intro.slotNo;
+      clearIntro();
+      const slot = ticket.slots.find((item) => item.slotNo === introSlotNo);
+      if (slot) {
+        slot.status = "skipped";
+        slot.endedAt = nowIso();
+      }
+      const remaining = ticket.slots.some(
+        (item) => ["ready", "preparing"].includes(item.status) || item.pending,
+      );
+      ticket.status = remaining ? "waiting" : "done";
+      if (!remaining) ticket.finishedAt = nowIso();
+      logEvent("slot.skipped", { ticketId: ticket.id, number: ticket.number, slotNo: introSlotNo, title: slot?.title });
+      saveState();
+      broadcast();
+      scheduleAdvance(400);
+      return sendJson(response, 200, { ok: true });
+    }
     if (state.current?.ticketId !== ticket.id) {
       return sendJson(response, 409, { error: "Hanya lagu yang sedang diputar yang bisa di-skip." });
     }
@@ -2881,6 +3027,7 @@ async function handleRequest(request, response) {
     if (!["waiting", "playing"].includes(ticket.status)) {
       return sendJson(response, 409, { error: "Tiket ini sudah selesai." });
     }
+    if (state.intro?.ticketId === ticket.id) clearIntro();
     if (state.current?.ticketId === ticket.id) {
       endTicketAs("no_show", "Tidak hadir saat dipanggil.");
       scheduleAdvance(400);
@@ -2895,6 +3042,7 @@ async function handleRequest(request, response) {
       logEvent("ticket.no_show", { ticketId: ticket.id, number: ticket.number });
       saveState();
       broadcast();
+      scheduleAdvance(400);
     }
     return sendJson(response, 200, { ok: true });
   }
@@ -2906,6 +3054,7 @@ async function handleRequest(request, response) {
     if (!["waiting", "playing"].includes(ticket.status)) {
       return sendJson(response, 409, { error: "Tiket ini sudah selesai." });
     }
+    if (state.intro?.ticketId === ticket.id) clearIntro();
     if (state.current?.ticketId === ticket.id) {
       endTicketAs("void", "Dibatalkan operator.");
       scheduleAdvance(400);
@@ -2920,6 +3069,7 @@ async function handleRequest(request, response) {
       logEvent("ticket.void", { ticketId: ticket.id, number: ticket.number });
       saveState();
       broadcast();
+      scheduleAdvance(400);
     }
     return sendJson(response, 200, { ok: true });
   }
@@ -2972,6 +3122,7 @@ async function handleRequest(request, response) {
       if (wasActive) {
         bgm.position = 0;
         bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+        bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
       }
     }
     pruneCache();
@@ -3007,6 +3158,7 @@ async function handleRequest(request, response) {
     bgm.activeIndex = ((Math.max(0, Number(bgm.activeIndex) || 0) - 1) + ready.length) % ready.length;
     bgm.position = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     if (body?.enable !== false) bgm.enabled = true;
     saveState();
     broadcast();
@@ -3024,9 +3176,13 @@ async function handleRequest(request, response) {
     if (body?.fromTrackId && currentTrack && body.fromTrackId !== currentTrack.id) {
       return sendJson(response, 200, { ok: true, unchanged: true, bgm: bgmView() });
     }
+    if (body?.fromSeekId != null && Number(body.fromSeekId) !== (Number(bgm.seekId) || 0)) {
+      return sendJson(response, 200, { ok: true, unchanged: true, bgm: bgmView() });
+    }
     bgm.activeIndex = (Math.max(0, Number(bgm.activeIndex) || 0) + 1) % ready.length;
     bgm.position = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     if (body?.enable === true) bgm.enabled = true;
     saveState();
     broadcast();
@@ -3045,6 +3201,7 @@ async function handleRequest(request, response) {
     bgm.activeIndex = idx;
     bgm.position = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+    bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     bgm.enabled = true;
     saveState();
     broadcast();
@@ -3107,6 +3264,8 @@ async function handleRequest(request, response) {
       clearTimeout(advanceTimer);
       advanceTimer = null;
     }
+    clearIntro();
+    lastStageTicketId = null;
     advanceDeadline = 0;
     const settings = state.settings;
     const bgm = state.bgm;
