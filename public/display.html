@@ -27,6 +27,7 @@
       <div id="stage-main" class="stage-main">
         <div id="stage-video-wrap" class="stage-video-wrap">
           <video id="video" playsinline preload="auto" width="1920" height="1080"></video>
+          <audio id="bgm-audio" preload="auto"></audio>
 
           <div id="screen-pause" class="screen-pause" hidden aria-live="polite">
             <span class="screen-pause-icon" aria-hidden="true"></span>
@@ -137,6 +138,11 @@
               <div class="idle-step"><span class="idle-step-num">03</span><span>Tunggu Panggilan</span></div>
             </div>
             <div id="idle-queue" class="idle-queue" hidden></div>
+            <div id="idle-bgm" class="idle-bgm" hidden>
+              <span class="idle-bgm-dot" aria-hidden="true"></span>
+              <span class="idle-bgm-label">Musik Latar</span>
+              <strong id="idle-bgm-title" class="idle-bgm-title"></strong>
+            </div>
           </div>
         </div>
       </div>
