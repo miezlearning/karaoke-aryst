@@ -975,13 +975,86 @@ function renderNow(state) {
     nowCardKey = null;
     scrubbing = false;
     volumeInteracting = false;
-    els.nowCard.innerHTML = `
-      <div class="now-empty">
-        <div class="now-empty-art" aria-hidden="true">${ICONS.play}</div>
-        <div class="now-empty-copy">
-          <strong>Belum Ada Lagu Diputar</strong>
-          <span>Buat tiket di panel kiri. Lagu diputar otomatis setelah siap</span>
+    const bgm = state?.bgm || {};
+    const tracks = Array.isArray(bgm.tracks) ? bgm.tracks : [];
+    const readyTracks = tracks.filter((item) => item.status === "ready");
+    const playingBgm = bgm.playingTrack;
+    let bgmHtml = "";
+
+    if (!tracks.length) {
+      bgmHtml = `
+        <div class="now-bgm-bar">
+          <div class="now-bgm-info">
+            <span class="now-bgm-dot" aria-hidden="true"></span>
+            <span>Musik latar saat panggung kosong belum diisi</span>
+          </div>
+          <div class="now-bgm-actions">
+            <button class="btn small deck-btn" type="button" data-bgm-action="settings">Atur Musik Latar</button>
+          </div>
         </div>
+      `;
+    } else if (!readyTracks.length) {
+      bgmHtml = `
+        <div class="now-bgm-bar">
+          <div class="now-bgm-info">
+            <span class="now-bgm-dot" aria-hidden="true"></span>
+            <span>Menyiapkan musik latar (${tracks.length} lagu)</span>
+          </div>
+          <div class="now-bgm-actions">
+            <button class="btn small deck-btn" type="button" data-bgm-action="settings">Daftar Lagu</button>
+          </div>
+        </div>
+      `;
+    } else if (playingBgm) {
+      bgmHtml = `
+        <div class="now-bgm-bar">
+          <div class="now-bgm-info">
+            <span class="now-bgm-dot is-playing" aria-hidden="true"></span>
+            <span>Musik Latar:</span>
+            <strong title="${escapeHtml(playingBgm.title)}">${escapeHtml(playingBgm.title)}</strong>
+          </div>
+          <div class="now-bgm-actions">
+            ${readyTracks.length > 1 ? '<button class="btn small deck-btn" type="button" data-bgm-action="next">Ganti Lagu</button>' : ""}
+            <button class="btn small deck-btn" type="button" data-bgm-action="toggle">Hentikan Musik</button>
+          </div>
+        </div>
+      `;
+    } else if (bgm.pausedByQueue) {
+      bgmHtml = `
+        <div class="now-bgm-bar">
+          <div class="now-bgm-info">
+            <span class="now-bgm-dot" aria-hidden="true"></span>
+            <span>Musik latar dijeda otomatis menunggu antrian</span>
+          </div>
+          <div class="now-bgm-actions">
+            <button class="btn small deck-btn" type="button" data-bgm-action="toggle">Matikan</button>
+          </div>
+        </div>
+      `;
+    } else {
+      bgmHtml = `
+        <div class="now-bgm-bar">
+          <div class="now-bgm-info">
+            <span class="now-bgm-dot" aria-hidden="true"></span>
+            <span>Musik latar siap (${readyTracks.length} lagu)</span>
+          </div>
+          <div class="now-bgm-actions">
+            <button class="btn small primary" type="button" data-bgm-action="toggle">Putar Musik Latar</button>
+          </div>
+        </div>
+      `;
+    }
+
+    els.nowCard.innerHTML = `
+      <div class="now-empty-stack">
+        <div class="now-empty">
+          <div class="now-empty-art" aria-hidden="true">${ICONS.play}</div>
+          <div class="now-empty-copy">
+            <strong>Belum Ada Lagu Diputar</strong>
+            <span>Buat tiket di panel kiri. Lagu diputar otomatis setelah siap</span>
+          </div>
+        </div>
+        ${bgmHtml}
       </div>
     `;
     return;
@@ -1309,6 +1382,7 @@ function searchStatus(message, isError = false) {
 
 function searchTargetLabel(target) {
   if (target === "replace") return "lagu pengganti";
+  if (target === "bgm") return "musik latar";
   return target === "song2" ? "lagu 2" : "lagu 1";
 }
 
@@ -1513,7 +1587,12 @@ function openSearch(target) {
   const label = els.label.value.trim();
   const context = target === "replace"
     ? els.replaceContext.textContent
-    : `Untuk ${searchTargetLabel(target)}${label ? ` (${label})` : ""}`;
+    : target === "bgm"
+      ? "Pilih lagu santai untuk musik latar saat panggung kosong"
+      : `Untuk ${searchTargetLabel(target)}${label ? ` (${label})` : ""}`;
+  if (els.searchKaraoke) {
+    els.searchKaraoke.checked = target !== "bgm";
+  }
   els.searchContext.textContent = `${context}. Ketik untuk mencari atau klik Pilih`;
   els.searchQuery.value = "";
   els.searchResults.classList.remove("is-loading");
@@ -1723,6 +1802,12 @@ function chooseSearchResult(result) {
     return;
   }
 
+  if (target === "bgm") {
+    els.searchDialog.close();
+    void addBgmTrack(result.videoId, result.title);
+    return;
+  }
+
   els[target].value = result.title;
   els[target].dataset.videoId = result.videoId;
   els.searchDialog.close();
@@ -1909,6 +1994,266 @@ if (els.clearCacheBtn) {
     } finally {
       if (latest) renderSettings(latest);
       else els.clearCacheBtn.disabled = false;
+    }
+  });
+}
+
+// --- Musik Latar Otomatis ---
+async function addBgmTrack(url, title = "") {
+  if (!url) return;
+  if (els.bgmAddBtn) els.bgmAddBtn.disabled = true;
+  try {
+    const res = await post("/api/bgm/tracks", { url, title });
+    if (latest && res?.bgm) {
+      latest.bgm = res.bgm;
+      renderNow(latest);
+      renderSettings(latest);
+    }
+    if (els.bgmUrlInput) {
+      els.bgmUrlInput.value = "";
+      delete els.bgmUrlInput.dataset.videoId;
+    }
+    toast("Lagu ditambahkan ke daftar musik latar");
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    if (els.bgmAddBtn) els.bgmAddBtn.disabled = false;
+  }
+}
+
+async function toggleBgm(forceValue) {
+  try {
+    const payload = typeof forceValue === "boolean" ? { enabled: forceValue } : {};
+    const res = await post("/api/bgm/toggle", payload);
+    if (latest && res?.bgm) {
+      latest.bgm = res.bgm;
+      renderNow(latest);
+      renderSettings(latest);
+    }
+    toast(res?.bgm?.enabled ? "Musik latar aktif saat panggung kosong" : "Musik latar dimatikan");
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function openBgmModal() {
+  if (!els.bgmDialog) return;
+  if (latest) renderBgmSettings(latest);
+  els.bgmDialog.showModal();
+  if (els.bgmToggle && !els.bgmToggle.disabled) {
+    els.bgmToggle.focus();
+  } else {
+    els.bgmUrlInput?.focus();
+  }
+}
+
+if (els.bgmNavBtn) {
+  els.bgmNavBtn.addEventListener("click", openBgmModal);
+}
+
+if (els.bgmClose) {
+  els.bgmClose.addEventListener("click", () => els.bgmDialog?.close());
+}
+
+if (els.bgmDialog) {
+  els.bgmDialog.addEventListener("click", (event) => {
+    if (event.target === els.bgmDialog) els.bgmDialog.close();
+  });
+}
+
+if (els.bgmToggle) {
+  els.bgmToggle.addEventListener("click", () => {
+    void toggleBgm();
+  });
+}
+
+if (els.bgmPrevBtn) {
+  els.bgmPrevBtn.addEventListener("click", async () => {
+    els.bgmPrevBtn.disabled = true;
+    try {
+      const res = await post("/api/bgm/prev", { enable: true });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderNow(latest);
+        renderSettings(latest);
+      }
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (latest) renderBgmSettings(latest);
+    }
+  });
+}
+
+if (els.bgmNextBtn) {
+  els.bgmNextBtn.addEventListener("click", async () => {
+    els.bgmNextBtn.disabled = true;
+    try {
+      const res = await post("/api/bgm/next", { enable: true });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderNow(latest);
+        renderSettings(latest);
+      }
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (latest) renderBgmSettings(latest);
+    }
+  });
+}
+
+if (els.bgmSeekSlider) {
+  els.bgmSeekSlider.addEventListener("pointerdown", () => {
+    bgmScrubbing = true;
+  });
+  els.bgmSeekSlider.addEventListener("input", () => {
+    setSliderFill(els.bgmSeekSlider);
+    const dur = Number(els.bgmSeekSlider.max) || 0;
+    paintBgmTime(els.bgmSeekSlider.value, dur);
+  });
+  els.bgmSeekSlider.addEventListener("change", async () => {
+    bgmScrubbing = false;
+    const position = Number(els.bgmSeekSlider.value) || 0;
+    try {
+      const res = await post("/api/bgm/seek", { position });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderBgmSettings(latest);
+      }
+    } catch (error) {
+      toast(error.message, true);
+    }
+  });
+  els.bgmSeekSlider.addEventListener("pointerup", () => {
+    bgmScrubbing = false;
+  });
+  els.bgmSeekSlider.addEventListener("pointercancel", () => {
+    bgmScrubbing = false;
+  });
+}
+
+if (els.bgmAddForm) {
+  els.bgmAddForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const val = els.bgmUrlInput?.dataset.videoId || els.bgmUrlInput?.value.trim() || "";
+    if (!val) {
+      toast("Tempel tautan lagu atau klik Cari", true);
+      els.bgmUrlInput?.focus();
+      return;
+    }
+    void addBgmTrack(val);
+  });
+}
+
+if (els.bgmUrlInput) {
+  els.bgmUrlInput.addEventListener("input", () => {
+    delete els.bgmUrlInput.dataset.videoId;
+  });
+}
+
+if (els.bgmTrackList) {
+  els.bgmTrackList.addEventListener("click", async (event) => {
+    const removeBtn = event.target.closest("[data-remove-bgm]");
+    if (removeBtn) {
+      const trackId = removeBtn.dataset.removeBgm;
+      if (!trackId) return;
+      removeBtn.disabled = true;
+      try {
+        const response = await fetch(`/api/bgm/tracks/${encodeURIComponent(trackId)}`, { method: "DELETE" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (latest && data?.bgm) {
+          latest.bgm = data.bgm;
+          renderNow(latest);
+          renderSettings(latest);
+        }
+        toast("Lagu dihapus dari musik latar");
+      } catch (error) {
+        toast(error.message, true);
+        removeBtn.disabled = false;
+      }
+      return;
+    }
+
+    const selectBtn = event.target.closest("[data-select-bgm]");
+    if (!selectBtn || selectBtn.disabled) return;
+    const trackId = selectBtn.dataset.selectBgm;
+    if (!trackId) return;
+    selectBtn.disabled = true;
+    try {
+      const res = await post("/api/bgm/select", { trackId });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderNow(latest);
+        renderSettings(latest);
+      }
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (latest) renderBgmSettings(latest);
+    }
+  });
+}
+
+if (els.bgmVolumeSlider) {
+  els.bgmVolumeSlider.addEventListener("pointerdown", () => {
+    bgmVolumeInteracting = true;
+  });
+  els.bgmVolumeSlider.addEventListener("input", () => {
+    setSliderFill(els.bgmVolumeSlider);
+    if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${els.bgmVolumeSlider.value}%`;
+  });
+  const commitBgmVol = async () => {
+    bgmVolumeInteracting = false;
+    const volume = Number(els.bgmVolumeSlider.value);
+    try {
+      const res = await post("/api/bgm/volume", { volume });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderSettings(latest);
+      }
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+  els.bgmVolumeSlider.addEventListener("change", () => void commitBgmVol());
+  els.bgmVolumeSlider.addEventListener("pointerup", () => {
+    bgmVolumeInteracting = false;
+  });
+  els.bgmVolumeSlider.addEventListener("pointercancel", () => {
+    bgmVolumeInteracting = false;
+  });
+}
+
+if (els.nowCard) {
+  els.nowCard.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-bgm-action]");
+    if (!btn) return;
+    const act = btn.dataset.bgmAction;
+    if (act === "settings") {
+      openBgmModal();
+      return;
+    }
+    if (act === "toggle") {
+      await toggleBgm();
+      return;
+    }
+    if (act === "next") {
+      btn.disabled = true;
+      try {
+        const res = await post("/api/bgm/next", {});
+        if (latest && res?.bgm) {
+          latest.bgm = res.bgm;
+          renderNow(latest);
+          renderSettings(latest);
+        }
+        toast("Mengganti musik latar");
+      } catch (error) {
+        toast(error.message, true);
+      } finally {
+        btn.disabled = false;
+      }
     }
   });
 }
