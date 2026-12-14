@@ -2707,8 +2707,46 @@ body.display {
 }
 
 .idle-steps[hidden],
-.idle-queue[hidden] {
+.idle-queue[hidden],
+.idle-bgm[hidden] {
   display: none;
+}
+
+.idle-bgm {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, 100%);
+  margin-top: 6px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-pill);
+  background: rgba(19, 23, 29, 0.86);
+  color: #cfd8e5;
+  font-size: clamp(0.95rem, 1.25vw, 1.1rem);
+}
+
+.idle-bgm-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #c8f526;
+}
+
+.idle-bgm-label {
+  flex: none;
+  color: #c8f526;
+  font-weight: 700;
+}
+
+.idle-bgm-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #f8fafc;
+  font-weight: 600;
 }
 
 .idle-step {
@@ -3441,13 +3479,39 @@ body.display.has-current .screen-search-item-title {
     justify-content: center;
   }
 
-  #search-dialog[open] {
+  #search-dialog[open],
+  .bgm-dialog[open] {
     width: calc(100vw - 16px);
     max-height: 92vh;
   }
 
-  #search-dialog .dialog-body {
+  #search-dialog .dialog-body,
+  .bgm-dialog-body {
     padding: 16px 16px 12px;
+  }
+
+  .bgm-controls-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bgm-transport {
+    width: 100%;
+  }
+
+  .bgm-icon-btn {
+    min-width: 48px;
+    min-height: 44px;
+  }
+
+  .bgm-play-btn {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .bgm-vol-row {
+    width: 100%;
+    flex: none;
   }
 
   .top-actions {
