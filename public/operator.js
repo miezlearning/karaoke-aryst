@@ -89,6 +89,11 @@ const els = {
   secSessionCount: document.querySelector("#sec-session-count"),
   secRevokeOthers: document.querySelector("#sec-revoke-others"),
   secLogout: document.querySelector("#sec-logout"),
+  confirmDialog: document.querySelector("#confirm-dialog"),
+  confirmTitle: document.querySelector("#confirm-title"),
+  confirmMessage: document.querySelector("#confirm-message"),
+  confirmCancel: document.querySelector("#confirm-cancel"),
+  confirmOk: document.querySelector("#confirm-ok"),
 };
 
 const ICONS = {
@@ -1071,6 +1076,54 @@ function openReplace(ticketId, slotNo) {
 function closeReplace() {
   replaceTarget = null;
   els.replaceDialog.close();
+}
+
+let confirmResolve = null;
+
+function resolveConfirm(accepted) {
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  if (els.confirmDialog?.open) els.confirmDialog.close();
+  if (resolve) resolve(Boolean(accepted));
+}
+
+function openConfirm({
+  title = "Konfirmasi Tindakan",
+  message = "",
+  confirmLabel = "Ya, Lanjutkan",
+  cancelLabel = "Batal",
+  danger = false,
+} = {}) {
+  if (!els.confirmDialog) return Promise.resolve(false);
+  if (confirmResolve) resolveConfirm(false);
+
+  els.confirmDialog.classList.toggle("is-danger", Boolean(danger));
+  if (els.confirmTitle) els.confirmTitle.textContent = title;
+  if (els.confirmMessage) els.confirmMessage.textContent = message;
+  if (els.confirmOk) els.confirmOk.textContent = confirmLabel;
+  if (els.confirmCancel) els.confirmCancel.textContent = cancelLabel;
+
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+    els.confirmDialog.showModal();
+    if (danger) {
+      els.confirmCancel?.focus();
+    } else {
+      els.confirmOk?.focus();
+    }
+  });
+}
+
+if (els.confirmDialog) {
+  els.confirmOk?.addEventListener("click", () => resolveConfirm(true));
+  els.confirmCancel?.addEventListener("click", () => resolveConfirm(false));
+  els.confirmDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    resolveConfirm(false);
+  });
+  els.confirmDialog.addEventListener("click", (event) => {
+    if (event.target === els.confirmDialog) resolveConfirm(false);
+  });
 }
 
 function searchStatus(message, isError = false) {
