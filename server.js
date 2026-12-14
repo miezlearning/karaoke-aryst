@@ -1567,6 +1567,43 @@ setInterval(() => {
   broadcastPlayback();
 }, 2000);
 
+function peekNextSlot() {
+  const active = state.tickets
+    .filter((ticket) => ["waiting", "playing"].includes(ticket.status))
+    .sort((a, b) => a.number - b.number);
+
+  const inspectTicket = (ticket) => {
+    const slots = [...ticket.slots].sort((a, b) => a.slotNo - b.slotNo);
+    for (const slot of slots) {
+      if (state.current && state.current.ticketId === ticket.id && state.current.slotNo === slot.slotNo) {
+        continue;
+      }
+      if (slot.status === "ready") {
+        return slot.pending ? { ready: false, wait: true, ticket } : { ready: true, ticket, slot };
+      }
+      if (slot.status === "preparing" || slot.pending) {
+        return { ready: false, wait: true, ticket };
+      }
+    }
+    return null;
+  };
+
+  if (state.current) {
+    const currentTicket = active.find((ticket) => ticket.id === state.current.ticketId);
+    if (currentTicket) {
+      const ownNext = inspectTicket(currentTicket);
+      if (ownNext) return ownNext;
+    }
+  }
+
+  for (const ticket of active) {
+    if (state.current && ticket.id === state.current.ticketId) continue;
+    const found = inspectTicket(ticket);
+    if (found) return found;
+  }
+  return null;
+}
+
 function findNext() {
   const active = state.tickets
     .filter((ticket) => ["waiting", "playing"].includes(ticket.status))
