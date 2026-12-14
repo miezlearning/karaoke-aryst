@@ -32,6 +32,27 @@ const els = {
   cacheModeDesc: document.querySelector("#cache-mode-desc"),
   cacheUsageText: document.querySelector("#cache-usage-text"),
   clearCacheBtn: document.querySelector("#clear-cache-btn"),
+  bgmNavBtn: document.querySelector("#bgm-nav-btn"),
+  bgmNavLabel: document.querySelector("#bgm-nav-label"),
+  bgmDialog: document.querySelector("#bgm-dialog"),
+  bgmClose: document.querySelector("#bgm-close"),
+  bgmPlayerThumb: document.querySelector("#bgm-player-thumb"),
+  bgmPlayerDot: document.querySelector("#bgm-player-dot"),
+  bgmPlayerStateText: document.querySelector("#bgm-player-state-text"),
+  bgmPlayerTitle: document.querySelector("#bgm-player-title"),
+  bgmSeekSlider: document.querySelector("#bgm-seek-slider"),
+  bgmElapsed: document.querySelector("#bgm-elapsed"),
+  bgmRemaining: document.querySelector("#bgm-remaining"),
+  bgmPrevBtn: document.querySelector("#bgm-prev-btn"),
+  bgmNextBtn: document.querySelector("#bgm-next-btn"),
+  bgmTrackCount: document.querySelector("#bgm-track-count"),
+  bgmToggle: document.querySelector("#bgm-toggle"),
+  bgmVolumeSlider: document.querySelector("#bgm-volume-slider"),
+  bgmVolumeValue: document.querySelector("#bgm-volume-value"),
+  bgmTrackList: document.querySelector("#bgm-track-list"),
+  bgmAddForm: document.querySelector("#bgm-add-form"),
+  bgmUrlInput: document.querySelector("#bgm-url-input"),
+  bgmAddBtn: document.querySelector("#bgm-add-btn"),
   form: document.querySelector("#ticket-form"),
   label: document.querySelector("#label"),
   song1: document.querySelector("#song1"),
@@ -498,6 +519,18 @@ function connect() {
       // Frame rusak; laporan playback berikutnya akan menyusul.
     }
   });
+  events.addEventListener("bgm", (event) => {
+    try {
+      const bgm = JSON.parse(event.data);
+      if (latest) {
+        latest.bgm = bgm;
+        renderBgmSettings(latest);
+        if (!latest.current) renderNow(latest);
+      }
+    } catch {
+      // Abaikan frame rusak.
+    }
+  });
 }
 
 let nowCardKey = null;
@@ -763,6 +796,147 @@ function renderSettings(state) {
     const active = btn.dataset.themePick === theme;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
+  }
+
+  renderBgmSettings(state);
+}
+
+let bgmVolumeInteracting = false;
+let bgmScrubbing = false;
+
+function paintBgmTime(position, duration) {
+  const dur = Math.max(0, Math.floor(Number(duration) || 0));
+  const pos = dur > 0 ? Math.max(0, Math.min(dur, Math.floor(Number(position) || 0))) : 0;
+  if (els.bgmElapsed) els.bgmElapsed.textContent = formatDuration(pos);
+  if (els.bgmRemaining) els.bgmRemaining.textContent = dur ? `-${formatDuration(dur - pos)}` : "-0:00";
+}
+
+function renderBgmSettings(state) {
+  const bgm = state?.bgm || {};
+  const tracks = Array.isArray(bgm.tracks) ? bgm.tracks : [];
+  const readyTracks = tracks.filter((item) => item.status === "ready");
+  const playingTrack = bgm.playingTrack || null;
+  const activeTrack = bgm.currentTrack || playingTrack || readyTracks[0] || null;
+  const activeId = activeTrack?.id || null;
+  const enabled = Boolean(bgm.enabled);
+
+  if (els.bgmNavBtn) {
+    els.bgmNavBtn.classList.toggle("is-playing", Boolean(playingTrack));
+  }
+  if (els.bgmNavLabel) {
+    els.bgmNavLabel.textContent = playingTrack ? "Musik Aktif" : "Musik Latar";
+  }
+  if (els.bgmTrackCount) {
+    els.bgmTrackCount.textContent = `${tracks.length} Lagu`;
+  }
+  if (els.bgmPlayerDot) {
+    els.bgmPlayerDot.classList.toggle("is-playing", Boolean(playingTrack));
+  }
+  if (els.bgmPlayerThumb) {
+    const thumb = activeTrack?.thumbnail || "/karist-logo.svg";
+    if (els.bgmPlayerThumb.getAttribute("src") !== thumb) {
+      els.bgmPlayerThumb.src = thumb;
+    }
+  }
+  if (els.bgmPlayerStateText) {
+    els.bgmPlayerStateText.textContent = playingTrack
+      ? "Sedang Diputar di TV"
+      : bgm.pausedByQueue
+        ? "Dijeda Otomatis (Tamu Bernyanyi)"
+        : enabled
+          ? "Menunggu Lagu Siap"
+          : readyTracks.length
+            ? "Musik Latar Siap"
+            : "Musik Latar Mati";
+  }
+  if (els.bgmPlayerTitle) {
+    if (activeTrack) {
+      els.bgmPlayerTitle.textContent = activeTrack.title || "Musik Latar";
+    } else if (tracks.length) {
+      els.bgmPlayerTitle.textContent = "Menyiapkan lagu latar";
+    } else {
+      els.bgmPlayerTitle.textContent = "Tambahkan lagu latar di bawah";
+    }
+  }
+  if (els.bgmSeekSlider && !bgmScrubbing) {
+    const dur = Math.max(0, Math.floor(Number(activeTrack?.duration) || 0));
+    const pos = dur > 0 ? Math.max(0, Math.min(dur, Math.floor(Number(bgm.position) || 0))) : 0;
+    els.bgmSeekSlider.max = String(dur);
+    els.bgmSeekSlider.value = String(pos);
+    els.bgmSeekSlider.disabled = !activeTrack || dur <= 0;
+    setSliderFill(els.bgmSeekSlider);
+    paintBgmTime(pos, dur);
+  }
+  if (els.bgmToggle) {
+    els.bgmToggle.setAttribute("aria-pressed", String(enabled));
+    els.bgmToggle.classList.toggle("primary", !enabled);
+    els.bgmToggle.classList.toggle("deck-danger", enabled);
+    els.bgmToggle.innerHTML = enabled
+      ? `${ICONS.pause}<span>Hentikan</span>`
+      : `${ICONS.play}<span>Putar</span>`;
+    els.bgmToggle.disabled = !enabled && readyTracks.length === 0;
+  }
+  if (els.bgmPrevBtn) {
+    els.bgmPrevBtn.disabled = readyTracks.length === 0;
+  }
+  if (els.bgmNextBtn) {
+    els.bgmNextBtn.disabled = readyTracks.length === 0;
+  }
+  if (els.bgmVolumeSlider && !bgmVolumeInteracting) {
+    const vol = Math.max(10, Math.min(100, Number(bgm.volume) || 35));
+    els.bgmVolumeSlider.value = String(vol);
+    setSliderFill(els.bgmVolumeSlider);
+    if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${vol}%`;
+  }
+  if (els.bgmTrackList) {
+    if (!tracks.length) {
+      els.bgmTrackList.innerHTML = '<div class="bgm-track-empty">Belum ada musik latar. Klik Cari atau tempel tautan lagu di bawah</div>';
+      return;
+    }
+    els.bgmTrackList.innerHTML = tracks
+      .map((track) => {
+        const isCurrent = activeId === track.id;
+        const isPlayingNow = playingTrack?.id === track.id;
+        const isFailed = track.status === "failed";
+        const isReady = track.status === "ready";
+        const metaText = isPlayingNow
+          ? "Sedang diputar di TV"
+          : isCurrent && bgm.pausedByQueue
+            ? "Dijeda saat antrian aktif"
+            : isCurrent && !enabled
+              ? `${track.duration ? formatDuration(track.duration) + " · " : ""}Siap diputar`
+              : track.status === "preparing"
+                ? "Menyiapkan lagu"
+                : isFailed
+                  ? (track.error || "Gagal menyiapkan")
+                  : `${track.duration ? formatDuration(track.duration) + " · " : ""}Klik untuk putar`;
+        const thumb = track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(track.videoId)}/hqdefault.jpg` : "/karist-logo.svg");
+        return `
+          <div class="bgm-track ${isCurrent ? "is-active" : ""} ${isFailed ? "is-failed" : ""}">
+            <button
+              class="bgm-track-select"
+              type="button"
+              data-select-bgm="${escapeHtml(track.id)}"
+              ${isReady ? "" : "disabled"}
+              title="${isReady ? `Putar ${escapeHtml(track.title)}` : escapeHtml(metaText)}"
+            >
+              <img class="bgm-track-thumb" src="${escapeHtml(thumb)}" alt="" width="58" height="34" loading="lazy" referrerpolicy="no-referrer" />
+              <span class="bgm-track-main">
+                <span class="bgm-track-title" style="display:block">${escapeHtml(track.title)}</span>
+                <span class="bgm-track-meta" style="display:block">${escapeHtml(metaText)}</span>
+              </span>
+            </button>
+            <button
+              class="bgm-track-remove"
+              type="button"
+              data-remove-bgm="${escapeHtml(track.id)}"
+              aria-label="Hapus ${escapeHtml(track.title)}"
+              title="Hapus dari daftar musik latar"
+            >${ICONS.x}</button>
+          </div>
+        `;
+      })
+      .join("");
   }
 }
 
