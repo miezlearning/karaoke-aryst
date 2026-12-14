@@ -105,6 +105,14 @@ function freshState() {
     tickets: [],
     current: null,
     events: [],
+    bgm: {
+      enabled: false,
+      activeIndex: 0,
+      volume: 35,
+      position: 0,
+      seekId: 0,
+      tracks: [],
+    },
     settings: {
       settingsVersion: 2,
       tables: [...TABLES],
@@ -169,10 +177,23 @@ function loadState() {
       mergedSettings.maxHeight = MAX_HEIGHT;
       mergedSettings.tickerMode = parsed.settings?.showTicker === false ? "off" : "smart";
     }
+    const rawBgm = parsed.bgm && typeof parsed.bgm === "object" ? parsed.bgm : {};
+    const bgmTracks = Array.isArray(rawBgm.tracks)
+      ? rawBgm.tracks.filter((item) => item && typeof item.id === "string").slice(0, 15)
+      : [];
+    const bgmVol = Number(rawBgm.volume);
     return {
       ...freshState(),
       ...parsed,
       session: { ...freshState().session, ...(parsed.session || {}) },
+      bgm: {
+        enabled: Boolean(rawBgm.enabled),
+        activeIndex: Math.max(0, Math.floor(Number(rawBgm.activeIndex) || 0)),
+        volume: Number.isFinite(bgmVol) ? Math.max(10, Math.min(100, Math.round(bgmVol))) : 35,
+        position: Math.max(0, Number(rawBgm.position) || 0),
+        seekId: Math.max(0, Math.floor(Number(rawBgm.seekId) || 0)),
+        tracks: bgmTracks,
+      },
       settings: mergedSettings,
       tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
       events: Array.isArray(parsed.events) ? parsed.events : [],
@@ -549,6 +570,21 @@ function recoverAfterRestart() {
   if (state.current) {
     state.current = null;
     changed = true;
+  }
+  if (!state.bgm || typeof state.bgm !== "object") {
+    state.bgm = freshState().bgm;
+    changed = true;
+  }
+  for (const track of state.bgm.tracks || []) {
+    if (track.status === "preparing") {
+      if (isUsableFile(track.file)) {
+        track.status = "ready";
+      } else {
+        track.status = "failed";
+        track.error = "Server restart saat menyiapkan musik latar.";
+      }
+      changed = true;
+    }
   }
   if (changed) {
     logEvent("server.recovered", { message: "State dipulihkan setelah restart." });
