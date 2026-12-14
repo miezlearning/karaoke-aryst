@@ -1632,7 +1632,14 @@ if (els.addNextTable) {
 
 if (els.resetTables) {
   els.resetTables.addEventListener("click", async () => {
-    await updateSettings({ resetTables: true }, "Daftar meja dikembalikan ke default (Meja 1-12).");
+    const ok = await openConfirm({
+      title: "Reset Daftar Meja",
+      message: "Daftar meja akan dikembalikan ke Meja 1 sampai Meja 12",
+      confirmLabel: "Reset Meja",
+      danger: true,
+    });
+    if (!ok) return;
+    await updateSettings({ resetTables: true }, "Daftar meja dikembalikan ke Meja 1-12");
   });
 }
 
@@ -1703,7 +1710,13 @@ if (els.settingsChimeToggle) {
 
 if (els.clearCacheBtn) {
   els.clearCacheBtn.addEventListener("click", async () => {
-    if (!window.confirm("Hapus video cache yang sedang tidak diputar atau antri?")) return;
+    const ok = await openConfirm({
+      title: "Bersihkan Cache Video",
+      message: "Video yang sedang tidak diputar atau antri akan dihapus dari penyimpanan lokal",
+      confirmLabel: "Bersihkan Cache",
+      danger: true,
+    });
+    if (!ok) return;
     els.clearCacheBtn.disabled = true;
     try {
       const res = await post("/api/cache/clear", {});
