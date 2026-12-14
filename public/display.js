@@ -1,5 +1,7 @@
 const video = document.querySelector("#video");
 const bgmAudio = document.querySelector("#bgm-audio");
+const bgmAudioAlt = document.querySelector("#bgm-audio-alt");
+const bgmDecks = [bgmAudio, bgmAudioAlt].filter(Boolean);
 const idle = document.querySelector("#idle");
 const idleClock = document.querySelector("#idle-clock");
 const idleKicker = document.querySelector("#idle-kicker");
@@ -29,6 +31,14 @@ const screenSearch = document.querySelector("#screen-search");
 const screenSearchQuery = document.querySelector("#screen-search-query");
 const screenSearchPitch = document.querySelector("#screen-search-pitch");
 const screenSearchList = document.querySelector("#screen-search-list");
+const screenIntro = document.querySelector("#screen-intro");
+const introKicker = document.querySelector("#intro-kicker");
+const introTicket = document.querySelector("#intro-ticket");
+const introRingWrap = document.querySelector("#intro-ring-wrap");
+const introRingFg = document.querySelector("#intro-ring-fg");
+const introNum = document.querySelector("#intro-num");
+const introTitle = document.querySelector("#intro-title");
+const introSub = document.querySelector("#intro-sub");
 const displayGate = document.querySelector("#display-gate");
 const displayLicenseView = document.querySelector("#display-license-view");
 const displayLoginView = document.querySelector("#display-login-view");
@@ -44,6 +54,19 @@ const DOCK_ENDING_SEC = 25;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
+
+const VIDEO_FADE_IN_MS = 900;
+const VIDEO_RESUME_FADE_MS = 450;
+const VIDEO_PAUSE_FADE_MS = 380;
+const VIDEO_SKIP_FADE_MS = 750;
+const VIDEO_END_FADE_SEC = 3.0;
+
+const BGM_CROSSFADE_NATURAL_SEC = 3.2;
+const BGM_CROSSFADE_NATURAL_MS = 3000;
+const BGM_CROSSFADE_SWITCH_MS = 1400;
+const BGM_FADE_IN_IDLE_MS = 1800;
+const BGM_FADE_OUT_KARAOKE_MS = 1500;
+const BGM_TOGGLE_FADE_MS = 650;
 const displayId = typeof crypto !== "undefined" && crypto.randomUUID
   ? crypto.randomUUID()
   : `disp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -68,6 +91,66 @@ let lastChimedTicketId = null;
 let endingChimedKey = null;
 let lastTickerKey = "";
 let lastQueueSignature = "";
+
+const mediaFades = new WeakMap();
+let videoNeedsFadeIn = false;
+let videoPauseFading = false;
+let videoTransitioning = false;
+let videoTailFading = false;
+
+function isCrossfadeEnabled() {
+  return state?.displayPrefs?.crossfadeEnabled !== false;
+}
+
+function getVideoSettingVolume(playback = state?.playback) {
+  const volume = Number(playback?.volume);
+  return Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) / 100 : 1;
+}
+
+function getBgmSettingVolume(bgm = state?.bgm) {
+  const volume = Number(bgm?.volume);
+  return Number.isFinite(volume) ? Math.max(0.1, Math.min(1, volume / 100)) : 0.35;
+}
+
+function cancelMediaFade(el) {
+  if (!el) return;
+  const active = mediaFades.get(el);
+  if (active?.timer) clearInterval(active.timer);
+  mediaFades.delete(el);
+}
+
+function fadeMediaVolume(el, targetVol, durationMs, { onDone } = {}) {
+  if (!el) {
+    onDone?.();
+    return;
+  }
+  cancelMediaFade(el);
+  const safeTarget = Math.max(0, Math.min(1, Number(targetVol) || 0));
+  const startVol = Math.max(0, Math.min(1, Number(el.volume) || 0));
+  if (!isCrossfadeEnabled() || durationMs <= 20 || Math.abs(startVol - safeTarget) < 0.01) {
+    el.volume = safeTarget;
+    onDone?.();
+    return;
+  }
+  const startedAt = performance.now();
+  const stateFade = {
+    targetVol: safeTarget,
+    timer: null,
+  };
+  stateFade.timer = setInterval(() => {
+    const t = Math.min(1, (performance.now() - startedAt) / durationMs);
+    // Kurva kosinus halus tanpa beban filter audio
+    const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
+    el.volume = Math.max(0, Math.min(1, startVol + (safeTarget - startVol) * eased));
+    if (t >= 1) {
+      clearInterval(stateFade.timer);
+      mediaFades.delete(el);
+      el.volume = safeTarget;
+      onDone?.();
+    }
+  }, 45);
+  mediaFades.set(el, stateFade);
+}
 
 function formatDuration(seconds) {
   const value = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -160,6 +243,29 @@ function playBellChime() {
   }
 }
 
+function playCountdownTick(digit) {
+  if (!unlocked || video.muted) return;
+  try {
+    unlockAudio();
+    if (!audioCtx || audioCtx.state !== "running") return;
+    const now = audioCtx.currentTime + 0.01;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(digit === 1 ? 1046.5 : 783.99, now);
+    const level = Math.max(0.08, Math.min(0.24, (Number(video.volume) || 1) * 0.22));
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(level, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  } catch {
+    // Abaikan bila audio belum diizinkan.
+  }
+}
+
 function showBellBanner(bell) {
   if (!screenBell || !bell) return;
   clearTimeout(bellHideTimer);
@@ -224,12 +330,22 @@ function applyResume() {
 function applyPlayback(playback) {
   if (!playback) return;
 
-  const volume = Number(playback.volume);
-  video.volume = Number.isFinite(volume)
-    ? Math.max(0, Math.min(100, volume)) / 100
-    : 1;
+  const targetVol = getVideoSettingVolume(playback);
   video.muted = Boolean(playback.muted);
+  for (const deck of bgmDecks) deck.muted = Boolean(playback.muted);
   screenPause.hidden = !(playback.active && playback.paused);
+
+  if (videoTransitioning) return;
+
+  if (!videoPauseFading && !videoTailFading && !playback.paused) {
+    const activeFade = mediaFades.get(video);
+    if (!activeFade) {
+      video.volume = targetVol;
+    } else if (Math.abs(activeFade.targetVol - targetVol) > 0.015) {
+      cancelMediaFade(video);
+      video.volume = targetVol;
+    }
+  }
 
   if (!state?.current || !currentKey) return;
 
@@ -241,15 +357,41 @@ function applyPlayback(playback) {
 
   if (playback.paused) {
     playAfterSeek = false;
-    if (!video.paused) video.pause();
+    videoNeedsFadeIn = false;
+    if (!video.paused) {
+      if (isCrossfadeEnabled() && !video.muted && video.volume > 0.04) {
+        if (!videoPauseFading) {
+          videoPauseFading = true;
+          fadeMediaVolume(video, 0, VIDEO_PAUSE_FADE_MS, {
+            onDone: () => {
+              videoPauseFading = false;
+              if (state?.playback?.paused && !video.paused) {
+                video.pause();
+              }
+            },
+          });
+        }
+      } else {
+        cancelMediaFade(video);
+        videoPauseFading = false;
+        video.pause();
+      }
+    }
     return;
   }
+
+  if (videoPauseFading) {
+    videoPauseFading = false;
+    cancelMediaFade(video);
+    fadeMediaVolume(video, targetVol, VIDEO_RESUME_FADE_MS);
+  }
+
   if (!unlocked || video.ended) return;
   if (video.paused) {
     if (video.readyState < 1) {
       playAfterSeek = true;
     } else {
-      void playCurrent();
+      void playCurrent({ resumeFade: !videoNeedsFadeIn });
     }
   }
 }
@@ -282,8 +424,8 @@ async function reportProgress(keepalive = false) {
 
 setInterval(() => void reportProgress(), PROGRESS_MS);
 
-async function playCurrent() {
-  if (!state?.current) return;
+async function playCurrent({ resumeFade = false } = {}) {
+  if (!state?.current || videoTransitioning) return;
   if (!unlocked) {
     showUnlock();
     return;
@@ -299,9 +441,22 @@ async function playCurrent() {
     }
     applyResume();
   }
+  const targetVol = getVideoSettingVolume(state?.playback);
+  const useFadeIn = isCrossfadeEnabled() && !state?.playback?.muted && (videoNeedsFadeIn || resumeFade);
+  const fadeMs = videoNeedsFadeIn && resumeAt <= 1 ? VIDEO_FADE_IN_MS : VIDEO_RESUME_FADE_MS;
+  videoNeedsFadeIn = false;
+  if (useFadeIn) {
+    cancelMediaFade(video);
+    video.volume = 0;
+  } else if (!videoTailFading) {
+    video.volume = targetVol;
+  }
   try {
     await video.play();
     hideUnlock();
+    if (useFadeIn && !videoPauseFading && !videoTransitioning && !state?.playback?.paused) {
+      fadeMediaVolume(video, targetVol, fadeMs);
+    }
   } catch {
     showUnlock();
   }
@@ -687,95 +842,353 @@ function updateTvClock() {
 updateTvClock();
 setInterval(updateTvClock, 15000);
 
-let currentBgmTrackId = null;
-let bgmEndedId = null;
-let bgmPendingSeek = 0;
+let activeBgmIndex = 0;
+const bgmDeckMeta = new Map(
+  bgmDecks.map((deck) => [
+    deck,
+    { trackId: null, pendingSeek: 0, needsFadeIn: false, fadeInMs: BGM_FADE_IN_IDLE_MS },
+  ]),
+);
+let appliedBgmTrackId = null;
 let appliedBgmSeekId = 0;
+let appliedBgmTransitionSeq = -1;
+let bgmEndedKey = null;
+let bgmNaturalNextPending = false;
+let bgmFadeOutPending = false;
 let lastBgmProgressAt = 0;
 
-function seekBgmTo(position) {
-  if (!bgmAudio) return;
+function getActiveBgmDeck() {
+  return bgmDecks[activeBgmIndex] || null;
+}
+
+function getDeckMeta(deck) {
+  return bgmDeckMeta.get(deck);
+}
+
+function isDeckAudible(deck) {
+  return Boolean(deck && !deck.paused && !deck.ended && deck.readyState >= 1 && deck.volume > 0.02);
+}
+
+function seekBgmDeckTo(deck, position) {
+  const meta = getDeckMeta(deck);
+  if (!deck || !meta) return;
   const target = Math.max(0, Number(position) || 0);
-  if (bgmAudio.readyState < 1) {
-    bgmPendingSeek = target;
+  if (deck.readyState < 1) {
+    meta.pendingSeek = target;
     return;
   }
-  const dur = Number.isFinite(bgmAudio.duration) && bgmAudio.duration > 0 ? bgmAudio.duration : 0;
+  const dur = Number.isFinite(deck.duration) && deck.duration > 0 ? deck.duration : 0;
   const safe = dur > 0 ? Math.min(target, Math.max(0, dur - 1)) : target;
   try {
-    bgmAudio.currentTime = safe;
-    bgmPendingSeek = 0;
+    deck.currentTime = safe;
+    meta.pendingSeek = 0;
   } catch {
-    bgmPendingSeek = target;
+    meta.pendingSeek = target;
   }
 }
 
-function stopBgm() {
+function resetBgmDeck(deck) {
+  const meta = getDeckMeta(deck);
+  if (!deck || !meta) return;
+  cancelMediaFade(deck);
+  meta.trackId = null;
+  meta.pendingSeek = 0;
+  meta.needsFadeIn = false;
+  deck.pause();
+  deck.removeAttribute("src");
+  deck.load();
+}
+
+function resetAllBgmDecks() {
+  for (const deck of bgmDecks) resetBgmDeck(deck);
+  appliedBgmTrackId = null;
+  bgmEndedKey = null;
+  bgmNaturalNextPending = false;
+}
+
+async function playBgmDeck(deck) {
+  const meta = getDeckMeta(deck);
+  if (!deck || !meta || !meta.trackId) return;
+  if (!unlocked) {
+    showUnlock();
+    return;
+  }
+  if (meta.pendingSeek > 0.5 && deck.readyState < 1) return;
+  const targetVol = getBgmSettingVolume(state?.bgm);
+  const fadeIn = Boolean(meta.needsFadeIn && isCrossfadeEnabled() && !state?.playback?.muted);
+  const fadeMs = meta.fadeInMs || BGM_FADE_IN_IDLE_MS;
+  meta.needsFadeIn = false;
+  if (fadeIn) {
+    cancelMediaFade(deck);
+    deck.volume = 0;
+  } else if (!mediaFades.has(deck)) {
+    deck.volume = targetVol;
+  }
+  try {
+    await deck.play();
+    if (fadeIn && !bgmFadeOutPending && deck === getActiveBgmDeck() && state?.bgm?.playingTrack) {
+      fadeMediaVolume(deck, targetVol, fadeMs);
+    }
+  } catch {
+    showUnlock();
+  }
+}
+
+function stopBgm(nextBgm = state?.bgm) {
   if (idleBgm) idleBgm.hidden = true;
-  if (!bgmAudio || !currentBgmTrackId) return;
-  bgmAudio.pause();
-  bgmAudio.removeAttribute("src");
-  bgmAudio.load();
-  currentBgmTrackId = null;
-  bgmEndedId = null;
-  bgmPendingSeek = 0;
+  if (!bgmDecks.length) return;
+  const audibleDecks = bgmDecks.filter((deck) => isDeckAudible(deck));
+  if (!audibleDecks.length || !isCrossfadeEnabled() || state?.playback?.muted) {
+    bgmFadeOutPending = false;
+    resetAllBgmDecks();
+    return;
+  }
+  if (bgmFadeOutPending) return;
+  bgmFadeOutPending = true;
+  const fadeMs = nextBgm?.pausedByQueue ? BGM_FADE_OUT_KARAOKE_MS : BGM_TOGGLE_FADE_MS;
+  let remaining = audibleDecks.length;
+  for (const deck of audibleDecks) {
+    fadeMediaVolume(deck, 0, fadeMs, {
+      onDone: () => {
+        if (bgmFadeOutPending) resetBgmDeck(deck);
+        remaining -= 1;
+        if (remaining <= 0 && bgmFadeOutPending) {
+          bgmFadeOutPending = false;
+          resetAllBgmDecks();
+        }
+      },
+    });
+  }
 }
 
 function syncBgm(nextState) {
-  if (!bgmAudio) return;
+  if (!bgmDecks.length) return;
   const bgm = nextState?.bgm || {};
   const track = !nextState?.current ? bgm.playingTrack : null;
-  const vol = Number(bgm.volume);
-  bgmAudio.volume = Number.isFinite(vol) ? Math.max(0.1, Math.min(1, vol / 100)) : 0.35;
-  bgmAudio.muted = Boolean(nextState?.playback?.muted);
+  const targetVol = getBgmSettingVolume(bgm);
+  const muted = Boolean(nextState?.playback?.muted);
+  for (const deck of bgmDecks) deck.muted = muted;
 
   if (!track) {
-    stopBgm();
+    stopBgm(bgm);
     return;
   }
+
+  const wasFadingOut = bgmFadeOutPending;
+  bgmFadeOutPending = false;
 
   if (idleBgm) idleBgm.hidden = false;
   if (idleBgmTitle) idleBgmTitle.textContent = track.title || "Musik Latar";
 
+  let activeDeck = getActiveBgmDeck();
+  let activeMeta = getDeckMeta(activeDeck);
   const nextSeekId = Number(bgm.seekId) || 0;
-  if (currentBgmTrackId !== track.id) {
-    currentBgmTrackId = track.id;
-    bgmEndedId = null;
-    appliedBgmSeekId = nextSeekId;
-    bgmPendingSeek = Math.max(0, Number(bgm.position) || 0);
-    bgmAudio.src = track.mediaUrl;
-    bgmAudio.load();
+  const nextTransitionSeq = Number(bgm.transitionSeq) || 0;
+  const hasLoaded = Boolean(activeMeta?.trackId);
+  const isTrackSwitch =
+    hasLoaded &&
+    (activeMeta.trackId !== track.id ||
+      (appliedBgmTransitionSeq >= 0 && nextTransitionSeq !== appliedBgmTransitionSeq));
+
+  if (isTrackSwitch && bgmDecks.length > 1 && isCrossfadeEnabled() && !muted && isDeckAudible(activeDeck)) {
+    const oldDeck = activeDeck;
+    activeBgmIndex = 1 - activeBgmIndex;
+    activeDeck = getActiveBgmDeck();
+    activeMeta = getDeckMeta(activeDeck);
+
+    const crossfadeMs = bgmNaturalNextPending ? BGM_CROSSFADE_NATURAL_MS : BGM_CROSSFADE_SWITCH_MS;
+    bgmNaturalNextPending = false;
+
+    fadeMediaVolume(oldDeck, 0, crossfadeMs, {
+      onDone: () => {
+        if (oldDeck !== getActiveBgmDeck()) resetBgmDeck(oldDeck);
+      },
+    });
+
+    cancelMediaFade(activeDeck);
+    activeMeta.trackId = track.id;
+    activeMeta.pendingSeek = Math.max(0, Number(bgm.position) || 0);
+    activeMeta.needsFadeIn = true;
+    activeMeta.fadeInMs = crossfadeMs;
+    activeDeck.volume = 0;
+    activeDeck.src = track.mediaUrl;
+    activeDeck.load();
+    bgmEndedKey = null;
+  } else if (!hasLoaded || activeMeta.trackId !== track.id || (appliedBgmTransitionSeq >= 0 && nextTransitionSeq !== appliedBgmTransitionSeq)) {
+    bgmNaturalNextPending = false;
+    const otherDeck = bgmDecks[1 - activeBgmIndex];
+    if (otherDeck) resetBgmDeck(otherDeck);
+    cancelMediaFade(activeDeck);
+    activeMeta.trackId = track.id;
+    activeMeta.pendingSeek = Math.max(0, Number(bgm.position) || 0);
+    activeMeta.needsFadeIn = isCrossfadeEnabled() && !muted;
+    activeMeta.fadeInMs = BGM_FADE_IN_IDLE_MS;
+    activeDeck.volume = activeMeta.needsFadeIn ? 0 : targetVol;
+    activeDeck.src = track.mediaUrl;
+    activeDeck.load();
+    bgmEndedKey = null;
   } else if (nextSeekId !== appliedBgmSeekId) {
-    appliedBgmSeekId = nextSeekId;
-    bgmEndedId = null;
-    seekBgmTo(bgm.position);
+    bgmEndedKey = null;
+    seekBgmDeckTo(activeDeck, bgm.position);
+    if (wasFadingOut) {
+      fadeMediaVolume(activeDeck, targetVol, BGM_TOGGLE_FADE_MS);
+    }
+  } else {
+    if (wasFadingOut) {
+      fadeMediaVolume(activeDeck, targetVol, BGM_TOGGLE_FADE_MS);
+    } else if (!activeMeta.needsFadeIn) {
+      const activeFade = mediaFades.get(activeDeck);
+      if (!activeFade) {
+        activeDeck.volume = targetVol;
+      } else if (Math.abs(activeFade.targetVol - targetVol) > 0.015) {
+        cancelMediaFade(activeDeck);
+        activeDeck.volume = targetVol;
+      }
+    }
   }
 
+  appliedBgmTrackId = track.id;
+  appliedBgmSeekId = nextSeekId;
+  appliedBgmTransitionSeq = nextTransitionSeq;
+
   if (unlocked) {
-    if (bgmAudio.paused) {
-      if (bgmPendingSeek > 0.5 && bgmAudio.readyState < 1) {
-        return;
-      }
-      void bgmAudio.play().catch(() => showUnlock());
+    if (activeDeck.paused) {
+      void playBgmDeck(activeDeck);
     }
   } else {
     showUnlock();
   }
 }
 
-function render(nextState) {
-  const current = nextState.current;
-  document.body.classList.toggle("has-current", Boolean(current));
-  if (screenProgress) screenProgress.hidden = !current;
+let activeIntroKey = null;
+let introTickTimer = null;
+let lastIntroDigit = null;
+let introLocalEndsAt = 0;
+let introMaxSec = 8;
+let preloadedIntroUrl = null;
 
-  renderSearchMirror(nextState.searchMirror);
-  renderDock(nextState);
-  syncBgm(nextState);
+function stopIntroOverlay() {
+  if (introTickTimer) {
+    clearInterval(introTickTimer);
+    introTickTimer = null;
+  }
+  activeIntroKey = null;
+  lastIntroDigit = null;
+  introLocalEndsAt = 0;
+  if (screenIntro) screenIntro.hidden = true;
+  if (introRingFg) introRingFg.classList.remove("is-animating");
+  if (introRingWrap) introRingWrap.classList.remove("is-urgent");
+}
+
+function updateIntroCounter() {
+  if (!introNum || !introRingWrap || !introLocalEndsAt) return;
+  const digit = Math.max(1, Math.min(introMaxSec, Math.ceil((introLocalEndsAt - performance.now()) / 1000)));
+  if (digit === lastIntroDigit) return;
+  lastIntroDigit = digit;
+  introNum.textContent = String(digit);
+  introNum.classList.remove("is-tick");
+  void introNum.offsetWidth;
+  introNum.classList.add("is-tick");
+  introRingWrap.classList.toggle("is-urgent", digit <= 3);
+  if (digit <= 3) playCountdownTick(digit);
+}
+
+function renderIntro(nextState) {
+  const intro = !nextState.current ? nextState.intro : null;
+  if (!intro || !screenIntro) {
+    stopIntroOverlay();
+    return;
+  }
+
+  clearIdleTimer();
+  idle.hidden = true;
+  screenIntro.hidden = false;
+
+  if (!videoTransitioning && preloadedIntroUrl !== intro.mediaUrl) {
+    preloadedIntroUrl = intro.mediaUrl;
+    video.pause();
+    video.src = intro.mediaUrl;
+    video.load();
+  }
+
+  if (introKicker) {
+    introKicker.textContent = intro.sameTicket ? "Lagu Berikutnya" : "Bersiap di Mic";
+  }
+  if (introTicket) {
+    introTicket.textContent = `#${padNumber(intro.number)} · ${intro.label}`;
+  }
+  if (introTitle) {
+    introTitle.textContent = intro.title || "Judul Lagu";
+  }
+  if (introSub) {
+    introSub.textContent = intro.sameTicket
+      ? "Tarik napas sebentar, lagu ke-2 segera diputar"
+      : "Silakan menuju ke mic, lagu segera dimulai";
+  }
+
+  const key = `${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
+  if (key !== activeIntroKey) {
+    activeIntroKey = key;
+    lastIntroDigit = null;
+    introMaxSec = Math.max(1, Number(intro.totalSec) || 8);
+    const remMs = Number.isFinite(Number(intro.remainingMs))
+      ? Math.max(0, Number(intro.remainingMs))
+      : introMaxSec * 1000;
+    introLocalEndsAt = performance.now() + remMs;
+
+    if (introRingFg) {
+      const remSec = Math.max(1, remMs / 1000);
+      introRingFg.style.setProperty("--intro-dur", `${remSec.toFixed(2)}s`);
+      introRingFg.classList.remove("is-animating");
+      void introRingFg.offsetWidth;
+      introRingFg.classList.add("is-animating");
+    }
+    if (
+      unlocked &&
+      !intro.sameTicket &&
+      state?.displayPrefs?.chimeEnabled !== false &&
+      intro.ticketId !== lastChimedTicketId
+    ) {
+      lastChimedTicketId = intro.ticketId;
+      playBellChime();
+    }
+
+    updateIntroCounter();
+    if (introTickTimer) clearInterval(introTickTimer);
+    introTickTimer = setInterval(() => {
+      if (!state?.intro || state?.current) {
+        stopIntroOverlay();
+        return;
+      }
+      updateIntroCounter();
+    }, 100);
+  }
+}
+
+function getCurrentKeyFor(current) {
+  if (!current) return null;
+  return `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt}`;
+}
+
+function applyVideoState(nextState) {
+  if (!nextState || videoTransitioning) return;
+  const current = nextState.current;
+  const intro = !current ? nextState.intro : null;
 
   if (current) {
     clearIdleTimer();
     idle.hidden = true;
     loadCurrent(current);
+    applyPlayback(nextState.playback);
+  } else if (intro) {
+    endingChimedKey = null;
+    screenPause.hidden = true;
+    if (preloadedIntroUrl !== intro.mediaUrl) {
+      preloadedIntroUrl = intro.mediaUrl;
+      video.pause();
+      video.src = intro.mediaUrl;
+      video.load();
+    }
     applyPlayback(nextState.playback);
   } else {
     endingChimedKey = null;
@@ -791,16 +1204,75 @@ function render(nextState) {
         releaseVideo();
       }
     } else {
+      if (preloadedIntroUrl) {
+        preloadedIntroUrl = null;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
       showIdle();
       renderIdle(nextState);
     }
   }
 }
 
+function render(nextState) {
+  const current = nextState.current;
+  const intro = !current ? nextState.intro : null;
+  document.body.classList.toggle("has-current", Boolean(current));
+  if (screenProgress) screenProgress.hidden = !current;
+
+  if (!isCrossfadeEnabled() && videoTransitioning) {
+    cancelMediaFade(video);
+    videoTransitioning = false;
+  }
+
+  const desiredKey = getCurrentKeyFor(current);
+  const isSwitchingOutPlayingVideo =
+    !videoTransitioning &&
+    currentKey !== null &&
+    desiredKey !== currentKey &&
+    isCrossfadeEnabled() &&
+    !nextState.playback?.muted &&
+    !video.paused &&
+    !video.ended &&
+    video.readyState >= 1 &&
+    video.volume > 0.04;
+
+  if (isSwitchingOutPlayingVideo) {
+    videoTransitioning = true;
+    videoPauseFading = false;
+    videoTailFading = false;
+    clearIdleTimer();
+    fadeMediaVolume(video, 0, VIDEO_SKIP_FADE_MS, {
+      onDone: () => {
+        videoTransitioning = false;
+        applyVideoState(state);
+      },
+    });
+  }
+
+  renderSearchMirror(nextState.searchMirror);
+  renderDock(nextState);
+  syncBgm(nextState);
+  renderIntro(nextState);
+
+  if (!videoTransitioning) {
+    applyVideoState(nextState);
+  } else if (!current && !intro) {
+    renderIdle(nextState);
+    if (!nextState.queue.length) showIdle();
+  }
+}
+
 function loadCurrent(current) {
-  const key = `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt}`;
+  const key = getCurrentKeyFor(current);
   if (key === currentKey) return;
 
+  cancelMediaFade(video);
+  videoPauseFading = false;
+  videoTailFading = false;
+  videoNeedsFadeIn = isCrossfadeEnabled();
   currentKey = key;
   endingChimedKey = null;
   endedKey = null;
@@ -810,8 +1282,12 @@ function loadCurrent(current) {
   appliedSeekId = Number(playback?.seekId) || 0;
   playAfterSeek = false;
   progressBar.style.width = "0%";
-  video.src = current.mediaUrl;
-  video.load();
+  const alreadyPreloaded = preloadedIntroUrl === current.mediaUrl;
+  preloadedIntroUrl = null;
+  if (!alreadyPreloaded) {
+    video.src = current.mediaUrl;
+    video.load();
+  }
   if (unlocked) {
     if (playback?.paused) {
       screenPause.hidden = false;
@@ -848,6 +1324,10 @@ function showIdle() {
 }
 
 function releaseVideo() {
+  cancelMediaFade(video);
+  videoPauseFading = false;
+  videoTailFading = false;
+  videoNeedsFadeIn = false;
   currentKey = null;
   endedKey = null;
   errorKey = null;
@@ -939,6 +1419,30 @@ video.addEventListener("playing", () => {
 video.addEventListener("timeupdate", () => {
   updateProgress();
   updateDockVisibility();
+  if (
+    state?.current &&
+    isCrossfadeEnabled() &&
+    !state?.playback?.muted &&
+    !videoTransitioning &&
+    !videoPauseFading &&
+    !video.paused &&
+    Number.isFinite(video.duration) &&
+    video.duration > 12
+  ) {
+    const rem = video.duration - video.currentTime;
+    const targetVol = getVideoSettingVolume(state?.playback);
+    if (rem > 0 && rem <= VIDEO_END_FADE_SEC) {
+      videoTailFading = true;
+      cancelMediaFade(video);
+      const ratio = Math.max(0.02, Math.min(1, rem / VIDEO_END_FADE_SEC));
+      video.volume = targetVol * Math.pow(ratio, 1.35);
+    } else if (videoTailFading) {
+      videoTailFading = false;
+      fadeMediaVolume(video, targetVol, 320);
+    }
+  } else if (videoTailFading) {
+    videoTailFading = false;
+  }
   if (Date.now() - lastProgressSentAt >= 1000) {
     void reportProgress();
   }
@@ -971,7 +1475,7 @@ video.addEventListener("play", () => {
 });
 
 video.addEventListener("ended", () => {
-  if (!state?.current || endedKey === currentKey) return;
+  if (!state?.current || videoTransitioning || endedKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
   endedKey = currentKey;
   void post("/api/play/ended").catch(() => {
     endedKey = null;
@@ -979,7 +1483,7 @@ video.addEventListener("ended", () => {
 });
 
 video.addEventListener("error", () => {
-  if (!state?.current || errorKey === currentKey) return;
+  if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
   errorKey = currentKey;
   const message = video.error?.message || "Video gagal diputar.";
   void post("/api/play/error", { message }).catch(() => {
@@ -987,43 +1491,103 @@ video.addEventListener("error", () => {
   });
 });
 
-if (bgmAudio) {
-  bgmAudio.addEventListener("loadedmetadata", () => {
-    if (bgmPendingSeek > 0.5) {
-      seekBgmTo(bgmPendingSeek);
+for (const deck of bgmDecks) {
+  deck.addEventListener("loadedmetadata", () => {
+    const meta = getDeckMeta(deck);
+    if (!meta || !meta.trackId || bgmFadeOutPending) return;
+    if (meta.pendingSeek > 0.5) {
+      seekBgmDeckTo(deck, meta.pendingSeek);
     }
-    if (unlocked && bgmAudio.paused && state?.bgm?.playingTrack && !state?.current) {
-      void bgmAudio.play().catch(() => showUnlock());
+    if (
+      unlocked &&
+      deck === getActiveBgmDeck() &&
+      deck.paused &&
+      state?.bgm?.playingTrack &&
+      !state?.current
+    ) {
+      void playBgmDeck(deck);
     }
   });
 
-  bgmAudio.addEventListener("timeupdate", () => {
+  deck.addEventListener("timeupdate", () => {
     const track = state?.bgm?.playingTrack;
-    if (!track || state?.current || bgmAudio.paused || !currentBgmTrackId) return;
+    const meta = getDeckMeta(deck);
+    if (
+      deck !== getActiveBgmDeck() ||
+      !track ||
+      state?.current ||
+      deck.paused ||
+      !meta?.trackId ||
+      meta.trackId !== track.id ||
+      bgmFadeOutPending
+    ) {
+      return;
+    }
+
+    if (
+      isCrossfadeEnabled() &&
+      bgmDecks.length > 1 &&
+      !state?.playback?.muted &&
+      Number.isFinite(deck.duration) &&
+      deck.duration > 15
+    ) {
+      const rem = deck.duration - deck.currentTime;
+      const trigKey = `${track.id}:${appliedBgmSeekId}`;
+      if (rem > 0 && rem <= BGM_CROSSFADE_NATURAL_SEC && bgmEndedKey !== trigKey) {
+        bgmEndedKey = trigKey;
+        bgmNaturalNextPending = true;
+        void post("/api/bgm/next", {
+          fromTrackId: track.id,
+          fromSeekId: appliedBgmSeekId,
+        }).catch(() => {
+          bgmEndedKey = null;
+          bgmNaturalNextPending = false;
+        });
+      }
+    }
+
     if (Date.now() - lastBgmProgressAt < 1000) return;
     lastBgmProgressAt = Date.now();
     void post("/api/bgm/progress", {
-      trackId: currentBgmTrackId,
-      position: Math.max(0, Number(bgmAudio.currentTime) || 0),
+      trackId: meta.trackId,
+      position: Math.max(0, Number(deck.currentTime) || 0),
     }).catch(() => {});
   });
 
-  bgmAudio.addEventListener("ended", () => {
+  deck.addEventListener("ended", () => {
+    if (deck !== getActiveBgmDeck()) {
+      resetBgmDeck(deck);
+      return;
+    }
     const track = state?.bgm?.playingTrack;
     if (!track || state?.current) return;
-    if (bgmEndedId === track.id) return;
-    bgmEndedId = track.id;
-    void post("/api/bgm/next", { fromTrackId: track.id }).catch(() => {
-      bgmEndedId = null;
+    const trigKey = `${track.id}:${appliedBgmSeekId}`;
+    if (bgmEndedKey === trigKey) return;
+    bgmEndedKey = trigKey;
+    bgmNaturalNextPending = false;
+    void post("/api/bgm/next", {
+      fromTrackId: track.id,
+      fromSeekId: appliedBgmSeekId,
+    }).catch(() => {
+      bgmEndedKey = null;
     });
   });
 
-  bgmAudio.addEventListener("error", () => {
+  deck.addEventListener("error", () => {
+    if (deck !== getActiveBgmDeck()) {
+      resetBgmDeck(deck);
+      return;
+    }
     const track = state?.bgm?.playingTrack;
-    if (!track || state?.current || bgmEndedId === track.id) return;
-    bgmEndedId = track.id;
-    void post("/api/bgm/next", { fromTrackId: track.id }).catch(() => {
-      bgmEndedId = null;
+    const trigKey = track ? `${track.id}:${appliedBgmSeekId}` : "";
+    if (!track || state?.current || bgmEndedKey === trigKey) return;
+    bgmEndedKey = trigKey;
+    bgmNaturalNextPending = false;
+    void post("/api/bgm/next", {
+      fromTrackId: track.id,
+      fromSeekId: appliedBgmSeekId,
+    }).catch(() => {
+      bgmEndedKey = null;
     });
   });
 }
@@ -1034,8 +1598,9 @@ unlockButton.addEventListener("click", () => {
   if (state?.current) {
     void reportProgress();
     void playCurrent();
-  } else if (bgmAudio && state?.bgm?.playingTrack) {
-    void bgmAudio.play().catch(() => {});
+  } else if (state?.bgm?.playingTrack) {
+    const deck = getActiveBgmDeck();
+    if (deck) void playBgmDeck(deck);
   }
 });
 
