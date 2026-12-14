@@ -1,7 +1,10 @@
 node_modules/
 cache/
 data/
+owner-keys/
 tools/*.exe
+tools/ffmpeg/
+tools/node/
 tools/test.mp4
 *.log
 .DS_Store
