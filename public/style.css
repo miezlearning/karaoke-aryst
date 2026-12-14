@@ -1614,6 +1614,59 @@ dialog::backdrop {
   font-size: 14px;
 }
 
+.confirm-dialog {
+  width: min(460px, calc(100vw - 24px));
+}
+
+.confirm-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.confirm-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-text);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.confirm-dialog.is-danger .confirm-icon {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.confirm-copy {
+  min-width: 0;
+}
+
+.confirm-copy h2 {
+  margin-bottom: 6px;
+}
+
+.confirm-message {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.confirm-dialog.is-danger #confirm-ok {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.confirm-dialog.is-danger #confirm-ok:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
 #search-dialog {
   width: min(740px, calc(100vw - 24px));
   max-height: min(88vh, 820px);
