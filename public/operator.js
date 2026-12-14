@@ -244,10 +244,10 @@ const TICKER_MODE_DESC = {
   off: "Bar antrian disembunyikan dari TV. Bel panggil tetap bisa dibunyikan manual",
 };
 const CACHE_MODE_DESC = {
-  0: "Video otomatis dihapus setelah selesai diputar dan tidak sedang antri (paling hemat storage).",
-  1024: "Menyimpan hingga 1 GB video populer; file terlama otomatis dihapus bila melebihi batas.",
-  2048: "Menyimpan hingga 2 GB video populer agar cepat diputar ulang tanpa memenuhi disk.",
-  5120: "Menyimpan hingga 5 GB video populer untuk perpustakaan lagu yang lebih besar.",
+  0: "Video otomatis dihapus setelah selesai diputar dan tidak sedang antri",
+  1024: "Menyimpan hingga 1 GB video populer; file terlama dihapus otomatis jika penuh",
+  2048: "Menyimpan hingga 2 GB video populer agar cepat diputar ulang tanpa memenuhi disk",
+  5120: "Menyimpan hingga 5 GB video populer untuk koleksi lagu lebih banyak",
 };
 
 function formatBytes(bytes) {
@@ -1004,7 +1004,7 @@ function formatClockTime(iso) {
 
 function renderHistory(state) {
   if (!state.history.length) {
-    els.historyList.innerHTML = '<p class="muted">Belum ada tiket selesai pada sesi ini.</p>';
+    els.historyList.innerHTML = '<p class="muted">Belum ada tiket selesai pada sesi ini</p>';
     return;
   }
 
@@ -1039,7 +1039,7 @@ function renderEvents(state) {
     .reverse()
     .map((event) => {
       const label = EVENT_LABEL[event.type] || event.type;
-      const num = event.number ? padNumber(event.number) : "SYS";
+      const num = event.number ? padNumber(event.number) : "Sistem";
       const detail = event.title || event.error || event.message || event.label || "";
       const time = formatClockTime(event.at);
       return `
@@ -1491,7 +1491,7 @@ function chooseSearchResult(result) {
     els.replaceUrl.value = result.title;
     els.replaceUrl.dataset.videoId = result.videoId;
     els.searchDialog.close();
-    toast("Lagu pengganti dipilih. Tekan Ganti lagu untuk memproses.");
+    toast("Lagu pengganti dipilih. Tekan Ganti Lagu untuk memproses");
     els.replaceSubmit.focus();
     return;
   }
@@ -2064,7 +2064,7 @@ els.replaceForm.addEventListener("submit", async (event) => {
     toast(error.message, true);
   } finally {
     els.replaceSubmit.disabled = false;
-    els.replaceSubmit.textContent = "Ganti lagu";
+    els.replaceSubmit.textContent = "Ganti Lagu";
   }
 });
 
