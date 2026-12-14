@@ -2095,6 +2095,23 @@ function serveMedia(request, response, ticketId, slotNo) {
   return streamLocalFileRange(request, response, file);
 }
 
+function serveBgmMedia(request, response, trackId) {
+  const track = findBgmTrack(trackId);
+  if (!track?.file) {
+    return sendJson(response, 404, { error: "Musik latar belum siap." });
+  }
+
+  const cacheRoot = path.resolve(CACHE_DIR) + path.sep;
+  const file = path.resolve(track.file);
+  if (!file.startsWith(cacheRoot)) {
+    response.writeHead(403);
+    return response.end();
+  }
+
+  touchCacheFile(file);
+  return streamLocalFileRange(request, response, file);
+}
+
 async function servePreview(request, response, videoId) {
   if (!VIDEO_ID_RE.test(videoId)) {
     return sendJson(response, 400, { error: "ID lagu tidak valid." });
@@ -2290,7 +2307,7 @@ async function handleRequest(request, response) {
   }
 
   let currentSession = null;
-  if (pathname.startsWith("/api/") || pathname.startsWith("/media/")) {
+  if (pathname.startsWith("/api/") || pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/")) {
     const lic = getLicenseStatus();
     if (!lic.valid) {
       return sendJson(response, 402, {
@@ -2310,8 +2327,8 @@ async function handleRequest(request, response) {
 
     const isDisplayAllowed =
       (method === "GET" && pathname === "/api/events" && url.searchParams.get("role") === "display") ||
-      ((method === "GET" || method === "HEAD") && pathname.startsWith("/media/")) ||
-      (method === "POST" && ["/api/play/progress", "/api/play/ended", "/api/play/error"].includes(pathname));
+      ((method === "GET" || method === "HEAD") && (pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/"))) ||
+      (method === "POST" && ["/api/play/progress", "/api/play/ended", "/api/play/error", "/api/bgm/next", "/api/bgm/progress"].includes(pathname));
 
     if (!isDisplayAllowed && currentSession.role !== "operator") {
       return sendJson(response, 403, {
@@ -3103,6 +3120,16 @@ async function handleRequest(request, response) {
     broadcast();
     broadcastSearchMirror();
     return sendJson(response, 200, { ok: true });
+  }
+
+  const bgmMediaMatch =
+    (method === "GET" || method === "HEAD") && pathname.match(/^\/bgm\/media\/([^/]+)$/);
+  if (bgmMediaMatch) {
+    return serveBgmMedia(
+      request,
+      response,
+      decodeURIComponent(bgmMediaMatch[1]),
+    );
   }
 
   const mediaMatch =
