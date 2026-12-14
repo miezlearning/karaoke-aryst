@@ -966,7 +966,6 @@ function renderQueue(state) {
 
       const actions = current
         ? `
-          <button class="btn small danger" type="button" data-action="skip" data-ticket="${ticket.id}">${ICONS.skip}<span>Lewati Lagu</span></button>
           <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
         : `
