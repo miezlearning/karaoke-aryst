@@ -367,12 +367,32 @@
                     <button class="seg-btn" type="button" data-ticker-mode="off">Sembunyikan</button>
                   </div>
                 </div>
+                <div class="settings-row">
+                  <div class="settings-copy">
+                    <strong>Jeda Hitungan Mundur</strong>
+                    <p class="muted settings-desc" id="intro-mode-desc">
+                      8 detik saat ganti meja, 4 detik sebelum lagu kedua dimulai
+                    </p>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="Jeda Hitungan Mundur">
+                    <button class="seg-btn" type="button" data-intro-mode="smart">Normal (8/4 dtk)</button>
+                    <button class="seg-btn" type="button" data-intro-mode="short">5 Detik</button>
+                    <button class="seg-btn" type="button" data-intro-mode="off">Matikan</button>
+                  </div>
+                </div>
                 <div class="settings-row settings-row-inline">
                   <div class="settings-copy">
                     <strong>Bel Panggil Otomatis</strong>
                     <p class="muted settings-desc">Bunyikan nada lembut saat giliran tiket berganti</p>
                   </div>
                   <button class="btn small surface" type="button" id="settings-chime-toggle" aria-pressed="true">Aktif</button>
+                </div>
+                <div class="settings-row settings-row-inline">
+                  <div class="settings-copy">
+                    <strong>Efek Transisi Audio</strong>
+                    <p class="muted settings-desc">Mengecil halus saat ganti lagu, jeda, dan musik latar</p>
+                  </div>
+                  <button class="btn small surface" type="button" id="settings-crossfade-toggle" aria-pressed="true">Aktif</button>
                 </div>
               </div>
             </section>

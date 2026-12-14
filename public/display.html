@@ -28,6 +28,7 @@
         <div id="stage-video-wrap" class="stage-video-wrap">
           <video id="video" playsinline preload="auto" width="1920" height="1080"></video>
           <audio id="bgm-audio" preload="auto"></audio>
+          <audio id="bgm-audio-alt" preload="auto"></audio>
 
           <div id="screen-pause" class="screen-pause" hidden aria-live="polite">
             <span class="screen-pause-icon" aria-hidden="true"></span>
@@ -35,7 +36,7 @@
           </div>
         </div>
 
-        <section id="screen-search" class="screen-search" hidden aria-live="polite" aria-labelledby="screen-search-query">
+          <section id="screen-search" class="screen-search" hidden aria-live="polite" aria-labelledby="screen-search-query">
           <header class="screen-search-head">
             <div>
               <p class="screen-kicker screen-search-kicker">
@@ -55,6 +56,29 @@
           <div id="screen-search-list" class="screen-search-list"></div>
         </section>
       </div>
+
+      <section id="screen-intro" class="screen-intro" hidden aria-live="polite" aria-labelledby="intro-title">
+        <div class="intro-stage">
+          <div class="intro-head">
+            <span class="intro-kicker" id="intro-kicker">Bersiap di Mic</span>
+            <span class="intro-ticket" id="intro-ticket">#000 · Meja</span>
+          </div>
+
+          <div class="intro-ring-wrap" id="intro-ring-wrap">
+            <svg class="intro-ring-svg" viewBox="0 0 120 120" width="180" height="180" aria-hidden="true">
+              <circle class="intro-ring-bg" cx="60" cy="60" r="52" />
+              <circle class="intro-ring-fg" id="intro-ring-fg" cx="60" cy="60" r="52" />
+            </svg>
+            <div class="intro-num-wrap">
+              <span class="intro-num" id="intro-num">8</span>
+              <span class="intro-unit">Detik</span>
+            </div>
+          </div>
+
+          <h2 class="intro-title" id="intro-title">Judul Lagu</h2>
+          <p class="intro-sub" id="intro-sub">Silakan menuju ke mic, lagu segera dimulai</p>
+        </div>
+      </section>
 
       <div id="screen-progress" class="screen-progress" hidden aria-hidden="true"><span id="screen-progress-bar"></span></div>
 
