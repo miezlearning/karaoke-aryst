@@ -1,14 +1,11 @@
 {
-  "name": "karaoke-streamtube-prototype",
-  "version": "0.1.0",
+  "name": "karist",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Prototype antrian karaoke dengan playback langsung via yt-dlp, pendekatan Stream Tube.",
+  "description": "Karist - Aplikasi antrian karaoke lokal ringan tanpa dependensi npm.",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js"
-  },
-  "dependencies": {
-    "express": "^5.1.0"
   }
 }
