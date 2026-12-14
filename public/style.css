@@ -1381,7 +1381,7 @@ input[type="range"]:not(:disabled) {
 
 .log-row {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) auto auto;
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
@@ -3142,7 +3142,7 @@ body.display.has-current .screen-search-item-title {
   }
 
   .log-row {
-    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-columns: 64px minmax(0, 1fr);
     gap: 8px 12px;
   }
 
