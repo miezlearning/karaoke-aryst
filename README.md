@@ -1,8 +1,6 @@
-# Karaoke Queue Prototype
+# Karaoke Queue
 
-Prototype antrian karaoke dengan playback langsung dari YouTube memakai `yt-dlp`, bukan iframe. Ini pendekatan yang sama secara kategori dengan Stream Tube: ambil stream langsung, tanpa iklan, lalu putar sendiri.
-
-Status: **prototype lokal, bukan produk siap jual.**
+Aplikasi antrian karaoke lokal dengan playback langsung dari YouTube memakai `yt-dlp`, tanpa iklan dan tanpa dependensi npm (`node:http` native). Dirancang mengikuti panduan visual di [DESIGN.md](DESIGN.md) dengan mode tema gelap dan terang di konsol operator.
 
 ## Peringatan penting
 
@@ -49,11 +47,12 @@ Kalau nanti butuh true streaming, player bisa diganti ke adapter `mpv` tanpa men
 
 ## Instalasi di komputer baru (rekomendasi)
 
-Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg sama sekali), cukup:
+Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg/Git/winget sama sekali), cukup:
 
-1. Clone atau unduh repo ini, lalu ekstrak di folder pilihan, misalnya `C:\karaoke`.
-2. Klik dua kali **`1-setup.bat`** — sekali saja. Script ini memasang Node.js LTS dan ffmpeg (lewat `winget`, atau unduhan resmi bila `winget` tidak ada), mengunduh `yt-dlp.exe`, memasang dependensi npm, dan membuat shortcut **Operator Karaoke** + **Layar TV Karaoke** di Desktop. Butuh internet dan izin admin untuk pemasangan Node.js/ffmpeg.
+1. Unduh repo ini (bisa lewat tombol **Code → Download ZIP** di GitHub tanpa perlu Git), lalu ekstrak di folder pilihan, misalnya `C:\karaoke`.
+2. Klik dua kali **`1-setup.bat`** — sekali saja. Script ini bekerja **tanpa `winget` dan tanpa `git`**: bila `winget` tidak ada, otomatis mengunduh Node.js LTS resmi (atau versi portabel ke `tools\node\` bila tanpa izin admin), mengunduh ffmpeg resmi (atau memakai salinan lokal yang sudah ada), mengunduh `yt-dlp.exe`, dan membuat shortcut **Operator Karaoke** + **Layar TV Karaoke** di Desktop. Karena server kini berjalan dengan Node.js murni (zero-dependency), tidak perlu `npm install`.
 3. Klik dua kali **`2-mulai.bat`** setiap acara. Server berjalan di jendela itu (jangan ditutup selama acara) dan browser operator terbuka otomatis.
+4. Untuk memperbarui aplikasi di kemudian hari tanpa perlu Git, klik dua kali **`3-update.bat`** (file di `data/`, `cache/`, `tools/`, dan `node_modules/` tetap aman).
 
 Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages atau Vercel. Keduanya adalah hosting statis/serverless, sedangkan aplikasi butuh server lokal yang berjalan terus-menerus, menjalankan `yt-dlp`/`ffmpeg`, mengunduh lagu di background (bisa bermenit-menit), menyimpan antrean, dan melayani file video. Hosting statis/serverless hanya cocok sebagai halaman unduhan menuju repo/release ini.
 
@@ -65,8 +64,7 @@ Prasyarat: Node.js 20+, `ffmpeg` di PATH, `yt-dlp.exe` di `tools/`.
 
 ```powershell
 cd "C:\Users\Miez\Documents\Programming\Karaoke System"
-npm ci
-npm start
+node server.js
 ```
 
 Buka:
@@ -101,7 +99,7 @@ Environment variable:
 | Variable | Default | Arti |
 |---|---|---|
 | `PORT` | `3000` | Port server |
-| `MAX_HEIGHT` | `720` | Batas tinggi video |
+| `MAX_HEIGHT` | `1080` | Batas tinggi video |
 | `MAX_SONG_SECONDS` | `600` | Batas durasi lagu |
 | `YTDLP_PATH` | `tools/yt-dlp.exe` | Lokasi binary yt-dlp |
 | `TABLES` | `1-12` | Daftar tombol meja. Bisa rentang (`1-12`) atau label dipisah koma (`Meja 1,VIP 1,Outdoor`) |
