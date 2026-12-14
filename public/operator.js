@@ -1035,7 +1035,7 @@ function renderHistory(state) {
 
 function renderEvents(state) {
   if (!state.events.length) {
-    els.eventList.innerHTML = '<p class="muted">Belum ada aktivitas tercatat.</p>';
+    els.eventList.innerHTML = '<p class="muted">Belum ada aktivitas tercatat</p>';
     return;
   }
 
