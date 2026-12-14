@@ -776,10 +776,9 @@ function collectVideoRenderers(root) {
   return out;
 }
 
-async function resolveMetadata(videoId) {
+async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {}) {
   const cached = metadataCache.get(videoId);
   if (cached && Date.now() - cached.at < METADATA_TTL_MS) {
-    const maxSeconds = getMaxSongSeconds();
     if (cached.duration > maxSeconds) {
       throw new Error(
         `Durasi ${formatDuration(cached.duration)} melebihi batas ${formatDuration(maxSeconds)}.`,
@@ -826,7 +825,6 @@ async function resolveMetadata(videoId) {
   }
 
   const duration = Number(info.duration) || 0;
-  const maxSeconds = getMaxSongSeconds();
   if (!duration) throw new Error("Durasi video tidak diketahui.");
   if (duration > maxSeconds) {
     throw new Error(
@@ -1155,6 +1153,10 @@ function getProtectedCache() {
       if (slot.pending?.videoId) ids.add(slot.pending.videoId);
       if (slot.pending?.file) paths.add(path.resolve(slot.pending.file).toLowerCase());
     }
+  }
+  for (const track of state.bgm?.tracks || []) {
+    if (track.videoId) ids.add(track.videoId);
+    if (track.file) paths.add(path.resolve(track.file).toLowerCase());
   }
   return { paths, ids };
 }
@@ -1503,6 +1505,112 @@ function settingsView() {
 
 function displayPrefsView() {
   return settingsView();
+}
+
+let lastSavedBgmPos = 0;
+
+function ensureBgm() {
+  if (!state.bgm || typeof state.bgm !== "object") {
+    state.bgm = freshState().bgm;
+  }
+  if (!Array.isArray(state.bgm.tracks)) state.bgm.tracks = [];
+  return state.bgm;
+}
+
+function findBgmTrack(trackId) {
+  return ensureBgm().tracks.find((item) => item.id === trackId) || null;
+}
+
+function getReadyBgmTracks() {
+  return ensureBgm().tracks.filter((item) => item.status === "ready" && isUsableFile(item.file));
+}
+
+function getActiveBgmTrack() {
+  const bgm = ensureBgm();
+  const ready = getReadyBgmTracks();
+  if (!ready.length) return null;
+  const idx = ((Number(bgm.activeIndex) || 0) % ready.length + ready.length) % ready.length;
+  return ready[idx];
+}
+
+function bgmView() {
+  const bgm = ensureBgm();
+  const ready = getReadyBgmTracks();
+  const hasKaraoke =
+    Boolean(state.current) ||
+    state.tickets.some((ticket) => ["waiting", "playing"].includes(ticket.status));
+  const selectedTrack = getActiveBgmTrack();
+  const activeTrack = bgm.enabled && !hasKaraoke ? selectedTrack : null;
+  const volume = Number(bgm.volume);
+  const duration = Math.max(0, Number(selectedTrack?.duration) || 0);
+  const rawPos = Math.max(0, Number(bgm.position) || 0);
+  const position = duration > 0 ? Math.min(rawPos, duration) : rawPos;
+
+  const trackSummary = (track) =>
+    track
+      ? {
+          id: track.id,
+          videoId: track.videoId,
+          title: track.title,
+          duration: track.duration,
+          thumbnail: track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : ""),
+          mediaUrl: `/bgm/media/${encodeURIComponent(track.id)}?v=${encodeURIComponent(track.videoId)}`,
+        }
+      : null;
+
+  return {
+    enabled: Boolean(bgm.enabled),
+    volume: Number.isFinite(volume) ? Math.max(10, Math.min(100, Math.round(volume))) : 35,
+    position,
+    seekId: Number(bgm.seekId) || 0,
+    pausedByQueue: Boolean(bgm.enabled && hasKaraoke && ready.length > 0),
+    currentTrack: trackSummary(selectedTrack),
+    playingTrack: trackSummary(activeTrack),
+    tracks: bgm.tracks.map((track) => ({
+      id: track.id,
+      videoId: track.videoId,
+      title: track.title,
+      duration: track.duration,
+      thumbnail: track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : ""),
+      status: track.status,
+      error: track.error || null,
+    })),
+  };
+}
+
+async function prepareBgmTrack(trackId, videoId) {
+  const track = findBgmTrack(trackId);
+  if (!track) return;
+  try {
+    const meta = await resolveMetadata(videoId, { maxSeconds: 3600 });
+    if (!findBgmTrack(trackId)) return;
+    track.title = meta.title;
+    track.duration = meta.duration;
+    track.thumbnail = meta.thumbnail;
+    saveState();
+    broadcast();
+
+    const file = await ensureDownload(meta.videoId);
+    if (!findBgmTrack(trackId)) return;
+    Object.assign(track, {
+      videoId: meta.videoId,
+      title: meta.title,
+      duration: meta.duration,
+      thumbnail: meta.thumbnail,
+      file,
+      status: "ready",
+      error: null,
+    });
+    saveState();
+    broadcast();
+  } catch (error) {
+    const still = findBgmTrack(trackId);
+    if (!still) return;
+    still.status = "failed";
+    still.error = cleanError(error);
+    saveState();
+    broadcast();
+  }
 }
 
 function publicState() {
