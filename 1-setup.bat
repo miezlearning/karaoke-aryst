@@ -1,13 +1,11 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title Setup Karaoke Queue (sekali saja) - JANGAN DITUTUP
+title Setup Karist (sekali saja) - JANGAN DITUTUP
 echo ============================================================
-echo  SETUP KARAOKE DIMULAI
-echo  Jendela hitam ini sedang bekerja. Tahap yang sedang
-echo  berjalan selalu tertulis di bawah. Jangan ditutup dan
-echo  jangan tekan Ctrl+C. Bila muncul izin admin, klik YES.
-echo  Tunggu sampai tertulis SELESAI, baru tekan tombol apa saja.
+echo  SETUP KARIST DIMULAI (MODE PORTABEL TANPA ADMIN)
+echo  Jendela ini sedang menyiapkan Node.js, ffmpeg, dan komponen
+echo  lagu ke folder tools\. Tunggu sampai tertulis SELESAI.
 echo ============================================================
 echo.
 powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1"
