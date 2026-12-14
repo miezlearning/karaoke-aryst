@@ -2159,10 +2159,16 @@ els.replaceDialog.addEventListener("close", () => {
 });
 
 els.reset.addEventListener("click", async () => {
-  if (!window.confirm("Hapus semua tiket dan mulai sesi baru?")) return;
+  const ok = await openConfirm({
+    title: "Reset Sesi Karaoke",
+    message: "Seluruh antrian dan riwayat sesi hari ini akan dihapus untuk memulai hari baru",
+    confirmLabel: "Reset Sesi",
+    danger: true,
+  });
+  if (!ok) return;
   try {
     await post("/api/session/reset");
-    toast("Sesi baru dimulai.");
+    toast("Sesi baru dimulai");
   } catch (error) {
     toast(error.message, true);
   }
@@ -2291,7 +2297,13 @@ if (els.secRotateCode) {
 
 if (els.secRevokeOthers) {
   els.secRevokeOthers.addEventListener("click", async () => {
-    if (!window.confirm("Keluarkan semua perangkat lain dan buat kode akses baru?")) return;
+    const ok = await openConfirm({
+      title: "Keluarkan Perangkat Lain",
+      message: "Semua perangkat Operator dan Layar TV lain harus memasukkan kode akses baru untuk terhubung kembali",
+      confirmLabel: "Keluarkan Lainnya",
+      danger: true,
+    });
+    if (!ok) return;
     els.secRevokeOthers.disabled = true;
     try {
       const data = await post("/api/auth/revoke-all", { keepCurrent: true });
@@ -2307,6 +2319,13 @@ if (els.secRevokeOthers) {
 
 if (els.secLogout) {
   els.secLogout.addEventListener("click", async () => {
+    const ok = await openConfirm({
+      title: "Keluar dari Operator",
+      message: "Anda perlu memasukkan 6 digit kode akses lagi untuk membuka halaman Operator",
+      confirmLabel: "Keluar",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
