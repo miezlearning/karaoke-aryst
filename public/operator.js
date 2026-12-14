@@ -1,13 +1,37 @@
 const els = {
+  workspace: document.querySelector("#app-workspace"),
   live: document.querySelector("#live"),
   liveText: document.querySelector("#live-text"),
+  connBanner: document.querySelector("#conn-banner"),
   clock: document.querySelector("#clock"),
+  themeToggle: document.querySelector("#theme-toggle"),
   queueList: document.querySelector("#queue-list"),
   queueCount: document.querySelector("#queue-count"),
+  navQueueCount: document.querySelector("#nav-queue-count"),
   nowCard: document.querySelector("#now-card"),
   playNext: document.querySelector("#play-next"),
+  ringBell: document.querySelector("#ring-bell"),
   historyList: document.querySelector("#history-list"),
   eventList: document.querySelector("#event-list"),
+  tabQueue: document.querySelector("#tab-queue"),
+  tabHistory: document.querySelector("#tab-history"),
+  tabEvents: document.querySelector("#tab-events"),
+  tabSettings: document.querySelector("#tab-settings"),
+  viewQueue: document.querySelector("#view-queue"),
+  viewHistory: document.querySelector("#view-history"),
+  viewEvents: document.querySelector("#view-events"),
+  viewSettings: document.querySelector("#view-settings"),
+  settingsTableList: document.querySelector("#settings-table-list"),
+  settingsTableCount: document.querySelector("#settings-table-count"),
+  addTableForm: document.querySelector("#add-table-form"),
+  newTableInput: document.querySelector("#new-table-input"),
+  addNextTable: document.querySelector("#add-next-table"),
+  resetTables: document.querySelector("#reset-tables"),
+  settingsChimeToggle: document.querySelector("#settings-chime-toggle"),
+  tickerModeDesc: document.querySelector("#ticker-mode-desc"),
+  cacheModeDesc: document.querySelector("#cache-mode-desc"),
+  cacheUsageText: document.querySelector("#cache-usage-text"),
+  clearCacheBtn: document.querySelector("#clear-cache-btn"),
   form: document.querySelector("#ticket-form"),
   label: document.querySelector("#label"),
   song1: document.querySelector("#song1"),
@@ -26,12 +50,61 @@ const els = {
   searchContext: document.querySelector("#search-context"),
   searchQuery: document.querySelector("#search-query"),
   searchKaraoke: document.querySelector("#search-karaoke"),
+  searchSuggestions: document.querySelector("#search-suggestions"),
+  searchPreview: document.querySelector("#search-preview"),
+  searchPreviewVideo: document.querySelector("#search-preview-video"),
+  searchPreviewStatus: document.querySelector("#search-preview-status"),
+  searchPreviewTitle: document.querySelector("#search-preview-title"),
+  searchPreviewMeta: document.querySelector("#search-preview-meta"),
+  searchPreviewPick: document.querySelector("#search-preview-pick"),
+  searchPreviewClose: document.querySelector("#search-preview-close"),
   searchResults: document.querySelector("#search-results"),
   searchSubmit: document.querySelector("#search-submit"),
   searchClose: document.querySelector("#search-close"),
+  searchMirrorToggle: document.querySelector("#search-mirror-toggle"),
+  searchMirrorStatus: document.querySelector("#search-mirror-status"),
   tablePicker: document.querySelector("#table-picker"),
   tableCustomToggle: document.querySelector("#table-custom-toggle"),
   pitchPicker: document.querySelector("#pitch-picker"),
+  authGate: document.querySelector("#auth-gate"),
+  gateLicenseView: document.querySelector("#gate-license-view"),
+  gateLoginView: document.querySelector("#gate-login-view"),
+  gateDeviceId: document.querySelector("#gate-device-id"),
+  gateCopyDevice: document.querySelector("#gate-copy-device"),
+  licenseForm: document.querySelector("#license-form"),
+  licenseCodeInput: document.querySelector("#license-code-input"),
+  licenseError: document.querySelector("#license-error"),
+  licenseSubmit: document.querySelector("#license-submit"),
+  gateOutletBadge: document.querySelector("#gate-outlet-badge"),
+  loginForm: document.querySelector("#login-form"),
+  accessCodeInput: document.querySelector("#access-code-input"),
+  loginError: document.querySelector("#login-error"),
+  loginSubmit: document.querySelector("#login-submit"),
+  secOutlet: document.querySelector("#sec-outlet"),
+  secDeviceId: document.querySelector("#sec-device-id"),
+  secExpiry: document.querySelector("#sec-expiry"),
+  secNextCode: document.querySelector("#sec-next-code"),
+  secCopyCode: document.querySelector("#sec-copy-code"),
+  secRotateCode: document.querySelector("#sec-rotate-code"),
+  secSessionCount: document.querySelector("#sec-session-count"),
+  secRevokeOthers: document.querySelector("#sec-revoke-others"),
+  secLogout: document.querySelector("#sec-logout"),
+};
+
+const ICONS = {
+  play: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M4 3.2v9.6L12.5 8 4 3.2Z"/></svg>',
+  pause: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3" width="3.2" height="10" rx="0.8"/><rect x="9.3" y="3" width="3.2" height="10" rx="0.8"/></svg>',
+  restart: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 7.5A4.8 4.8 0 1 1 4.6 11"/><path d="M3.2 4.2v3.3h3.3"/></svg>',
+  volumeOn: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5z"/><path d="M11.2 5.7a3.2 3.2 0 0 1 0 4.6"/><path d="M13.2 4a5.6 5.6 0 0 1 0 8"/></svg>',
+  volumeOff: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5z"/><path d="M11.2 6l3 4m0-4l-3 4"/></svg>',
+  sun: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/></svg>',
+  moon: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 9.8A5.2 5.2 0 0 1 6.2 3a5.2 5.2 0 1 0 6.8 6.8Z"/></svg>',
+  tv: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3" width="12.4" height="8.2" rx="1.4"/><path d="M5.5 13.5h5M8 11.2v2.3"/></svg>',
+  bell: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.5a3.8 3.8 0 0 1 7.6 0c0 2.7.9 3.9 1.6 4.6H2.6c.7-.7 1.6-1.9 1.6-4.6Z"/><path d="M6.6 13.1a1.6 1.6 0 0 0 2.8 0"/></svg>',
+  skip: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3.2 3.5v9L10.2 8 3.2 3.5Z"/><rect x="11.2" y="3.5" width="1.8" height="9" rx="0.6"/></svg>',
+  swap: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9.5l-2.3-2.3M13 10.5H3.5l2.3 2.3"/></svg>',
+  x: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
+  search: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>',
 };
 
 const DEFAULT_TABLES = Array.from({ length: 12 }, (_, index) => `Meja ${index + 1}`);
@@ -40,7 +113,7 @@ const TICKET_STATUS = {
   waiting: "Menunggu",
   playing: "Diputar",
   done: "Selesai",
-  no_show: "No-show",
+  no_show: "Lewat",
   void: "Dibatalkan",
 };
 
@@ -54,9 +127,9 @@ const SLOT_STATUS = {
 };
 
 const EVENT_LABEL = {
-  "ticket.created": "Kertas diterbitkan",
+  "ticket.created": "Tiket diterbitkan",
   "ticket.done_auto": "Tiket selesai",
-  "ticket.no_show": "Tiket no-show",
+  "ticket.no_show": "Tiket dilewati",
   "ticket.void": "Tiket dibatalkan",
   "slot.ready": "Lagu siap",
   "slot.failed": "Lagu gagal disiapkan",
@@ -73,11 +146,39 @@ const EVENT_LABEL = {
 
 let latest = null;
 let events = null;
+let operatorBooted = false;
 let replaceTarget = null;
 let toastTimer = null;
 let searchTarget = null;
 let searchToken = 0;
+let suggestTimer = null;
+let suggestToken = 0;
+let liveSearchTimer = null;
+let typingMirrorTimer = null;
+let searchAbort = null;
+let lastSearchKey = "";
+let mirrorSyncToken = 0;
+let previewResult = null;
 let selectedTable = "";
+let hasConnectedOnce = false;
+let mirrorPreferred = true;
+try {
+  mirrorPreferred = localStorage.getItem("karaoke_search_mirror") !== "0";
+} catch {
+  mirrorPreferred = true;
+}
+let mirrorActive = false;
+let highlightTimer = null;
+let scrollMirrorTimer = null;
+let lastSearchState = {
+  query: "",
+  pitch: "",
+  loading: false,
+  error: null,
+  highlightedIndex: -1,
+  scrollRatio: 0,
+  results: [],
+};
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => {
@@ -104,8 +205,12 @@ function formatDuration(seconds) {
 }
 
 function setLive(on) {
+  if (on) hasConnectedOnce = true;
   els.live.classList.toggle("on", on);
   els.liveText.textContent = on ? "Live" : "Menyambung ulang";
+  if (els.connBanner) {
+    els.connBanner.hidden = on || !hasConnectedOnce;
+  }
 }
 
 function toast(message, isError = false) {
@@ -124,9 +229,69 @@ async function post(url, body = {}) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 || response.status === 402) {
+      void bootOperator();
+    }
     throw new Error(data.error || "Terjadi kesalahan.");
   }
   return data;
+}
+
+let lastTablesKey = "";
+const TICKER_MODE_DESC = {
+  smart: "Bar antrian tampil otomatis di awal lagu, saat tiket masuk, saat dijeda, dan 25 detik menjelang selesai",
+  always: "Bar antrian selalu tampil di bagian bawah layar TV tanpa menutupi lirik",
+  off: "Bar antrian disembunyikan dari TV. Bel panggil tetap bisa dibunyikan manual",
+};
+const CACHE_MODE_DESC = {
+  0: "Video otomatis dihapus setelah selesai diputar dan tidak sedang antri (paling hemat storage).",
+  1024: "Menyimpan hingga 1 GB video populer; file terlama otomatis dihapus bila melebihi batas.",
+  2048: "Menyimpan hingga 2 GB video populer agar cepat diputar ulang tanpa memenuhi disk.",
+  5120: "Menyimpan hingga 5 GB video populer untuk perpustakaan lagu yang lebih besar.",
+};
+
+function formatBytes(bytes) {
+  const val = Math.max(0, Number(bytes) || 0);
+  if (val >= 1024 * 1024 * 1024) {
+    return `${(val / (1024 * 1024 * 1024)).toFixed(2).replace(".", ",")} GB`;
+  }
+  return `${(val / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+function applyTheme(theme) {
+  const next = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("karaoke_ui_theme", next);
+  } catch {
+    // Abaikan jika penyimpanan lokal diblokir.
+  }
+  for (const btn of document.querySelectorAll("[data-theme-pick]")) {
+    const active = btn.dataset.themePick === next;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function activateTab(tabName) {
+  const views = [
+    { name: "queue", tab: els.tabQueue, panel: els.viewQueue },
+    { name: "history", tab: els.tabHistory, panel: els.viewHistory },
+    { name: "events", tab: els.tabEvents, panel: els.viewEvents },
+    { name: "settings", tab: els.tabSettings, panel: els.viewSettings },
+  ];
+  const activeName = views.some((v) => v.name === tabName) ? tabName : "queue";
+  if (els.workspace) els.workspace.dataset.tab = activeName;
+  for (const item of views) {
+    const selected = item.name === activeName;
+    if (item.tab) {
+      item.tab.setAttribute("aria-selected", String(selected));
+      item.tab.tabIndex = selected ? 0 : -1;
+    }
+    if (item.panel) {
+      item.panel.hidden = !selected;
+    }
+  }
 }
 
 function paintTableSelection(table) {
@@ -157,7 +322,7 @@ function selectTable(table) {
   selectedTable = table;
   els.label.value = table;
   els.label.hidden = true;
-  els.tableCustomToggle.textContent = "Nama meja lain...";
+  els.tableCustomToggle.textContent = "Nama Meja Lain";
   paintTableSelection(table);
 }
 
@@ -165,7 +330,7 @@ function resetTablePicker() {
   selectedTable = "";
   els.label.value = "";
   els.label.hidden = true;
-  els.tableCustomToggle.textContent = "Nama meja lain...";
+  els.tableCustomToggle.textContent = "Nama Meja Lain";
   paintTableSelection("");
 }
 
@@ -175,7 +340,7 @@ function toggleCustomTable() {
     paintTableSelection("");
     els.label.hidden = false;
     els.label.value = "";
-    els.tableCustomToggle.textContent = "Kembali ke daftar meja";
+    els.tableCustomToggle.textContent = "Kembali ke Daftar Meja";
     els.label.focus();
     return;
   }
@@ -205,11 +370,109 @@ function paintPitch() {
   }
 }
 
+function formatAccessCode(code) {
+  const digits = String(code || "").replace(/\D/g, "");
+  if (digits.length !== 6) return digits || "000 000";
+  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+}
+
+function updateSecurityPanel(data) {
+  if (!data) return;
+  if (els.secOutlet && data.outlet) els.secOutlet.textContent = data.outlet;
+  if (els.secDeviceId && data.deviceId) els.secDeviceId.textContent = data.deviceId;
+  if (els.secExpiry && data.expiresAt !== undefined) {
+    els.secExpiry.textContent = data.expiresAt ? `Aktif s.d. ${data.expiresAt}` : "Selamanya";
+  }
+  if (els.secNextCode && data.nextCode) {
+    els.secNextCode.textContent = formatAccessCode(data.nextCode);
+    els.secNextCode.dataset.raw = String(data.nextCode);
+  }
+  if (els.secSessionCount && data.activeSessions !== undefined) {
+    const count = Math.max(1, Number(data.activeSessions) || 1);
+    els.secSessionCount.textContent = `${count} Perangkat Terhubung`;
+  }
+}
+
+function closeEventStream() {
+  if (events) {
+    events.close();
+    events = null;
+  }
+  operatorBooted = false;
+  setLive(false);
+}
+
+function applyAuthStatus(status) {
+  if (!els.authGate) return true;
+  if (!status?.licensed) {
+    closeEventStream();
+    els.authGate.hidden = false;
+    els.gateLicenseView.hidden = false;
+    els.gateLoginView.hidden = true;
+    if (els.gateDeviceId) els.gateDeviceId.textContent = status?.deviceId || "KRS-0000-0000-0000";
+    if (els.licenseError) {
+      const msg = status?.licenseError && status.licenseError !== "Perangkat belum diaktivasi."
+        ? status.licenseError
+        : "";
+      els.licenseError.textContent = msg;
+      els.licenseError.hidden = !msg;
+    }
+    return false;
+  }
+
+  if (status.role !== "operator") {
+    closeEventStream();
+    els.authGate.hidden = false;
+    els.gateLicenseView.hidden = true;
+    els.gateLoginView.hidden = false;
+    if (els.gateOutletBadge) els.gateOutletBadge.textContent = status.outlet || "Karist Outlet";
+    if (els.loginError) {
+      els.loginError.hidden = true;
+      els.loginError.textContent = "";
+    }
+    els.accessCodeInput?.focus();
+    return false;
+  }
+
+  els.authGate.hidden = true;
+  els.gateLicenseView.hidden = true;
+  els.gateLoginView.hidden = true;
+  updateSecurityPanel(status);
+  return true;
+}
+
+async function bootOperator() {
+  try {
+    const response = await fetch("/api/auth/status", { cache: "no-store" });
+    const status = await response.json().catch(() => null);
+    if (!status) return;
+    const allowed = applyAuthStatus(status);
+    if (allowed && !operatorBooted) {
+      operatorBooted = true;
+      void loadTables();
+      connect();
+    }
+  } catch {
+    setLive(false);
+  }
+}
+
 function connect() {
   if (events) events.close();
   events = new EventSource("/api/events");
   events.onopen = () => setLive(true);
-  events.onerror = () => setLive(false);
+  events.onerror = () => {
+    setLive(false);
+    void bootOperator();
+  };
+  events.addEventListener("auth_updated", (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      updateSecurityPanel(data);
+    } catch {
+      // Abaikan frame rusak.
+    }
+  });
   events.onmessage = (event) => {
     try {
       latest = JSON.parse(event.data);
@@ -253,29 +516,38 @@ function nextUpText(state, current) {
       .sort((a, b) => a.slotNo - b.slotNo)
       .find((item) => item.status === "ready" || item.status === "preparing" || item.pending);
     if (slot) {
-      return `Berikutnya: <strong>${padNumber(ticket.number)} · ${escapeHtml(ticket.label)}</strong> — ${escapeHtml(slot.title || "...")}`;
+      return `Berikutnya: <strong>${padNumber(ticket.number)} · ${escapeHtml(ticket.label)}</strong>: ${escapeHtml(slot.title || "...")}`;
     }
   }
-  return "Berikutnya: belum ada lagu lain di antrian.";
+  return "Berikutnya: belum ada lagu lain di antrian";
 }
 
 function playerStatusText(playback) {
   if (!playback?.displayConnected) {
     return {
       warning: true,
-      text: "Layar TV tidak melapor (tertutup, mati, atau jaringan putus). Kontrol pause/seek tidak akan sampai ke TV — buka kembali /display di TV. Volume/mute tetap tersimpan dan diterapkan saat layar kembali.",
+      text: "Layar TV belum terhubung. Buka /display di TV",
     };
   }
   if (playback.paused) {
-    return { warning: false, paused: true, text: "Lagu dijeda dari operator. Tekan Lanjutkan untuk memutar lagi." };
+    return { warning: false, paused: true, text: "Lagu dijeda. Tekan Lanjutkan untuk memutar lagi" };
   }
   if (playback.displayBlocked) {
-    return { warning: true, text: "Layar TV belum diaktifkan. Klik “Aktifkan layar” di TV sekali, lalu pause/seek bisa bekerja." };
+    return { warning: true, text: "Klik Aktifkan Layar di TV sekali agar video bisa diputar" };
   }
   if (!playback.displayPlaying) {
-    return { warning: false, text: "Layar terhubung, lagu belum benar-benar berbunyi (buffering atau menunggu metadata)." };
+    return { warning: false, text: "Menyiapkan video di layar TV" };
   }
-  return { warning: false, text: "Layar TV terhubung dan lagu sedang diputar." };
+  return { warning: false, text: "Video sedang diputar di layar TV" };
+}
+
+function setSliderFill(input) {
+  if (!input) return;
+  const min = Number(input.min) || 0;
+  const max = Number(input.max) || 100;
+  const val = Number(input.value) || 0;
+  const pct = max > min ? Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100)) : 0;
+  input.style.setProperty("--pct", `${pct.toFixed(2)}%`);
 }
 
 function updatePlayerUI(playback) {
@@ -289,29 +561,53 @@ function updatePlayerUI(playback) {
   const volume = card.querySelector("[data-player-volume]");
   const volumeValue = card.querySelector("[data-player-volume-value]");
   const muteBtn = card.querySelector("[data-player-mute]");
+  const artState = card.querySelector("[data-art-state]");
   const duration = Number(latest?.current?.duration) || 0;
   const position = Math.max(0, Number(playback.position) || 0);
+  const isPlaying = Boolean(
+    playback.displayConnected && !playback.paused && !playback.displayBlocked && playback.displayPlaying
+  );
+
+  card.classList.toggle("is-playing", isPlaying);
+  card.classList.toggle("is-paused", Boolean(playback.paused));
+
+  if (artState) {
+    artState.textContent = playback.paused ? "Dijeda" : isPlaying ? "Diputar" : "Menyiapkan";
+  }
 
   if (seek && duration > 0) {
     seek.max = String(Math.floor(duration));
     if (!scrubbing) seek.value = String(Math.floor(Math.min(position, duration)));
+    setSliderFill(seek);
     if (elapsed) elapsed.textContent = formatDuration(scrubbing ? Number(seek.value) : position);
     if (remaining) remaining.textContent = `-${formatDuration(Math.max(0, duration - (scrubbing ? Number(seek.value) : position)))}`;
+  } else if (seek) {
+    setSliderFill(seek);
   }
   if (pauseBtn) {
-    pauseBtn.textContent = playback.paused ? "▶ Lanjutkan" : "⏸ Jeda";
+    pauseBtn.innerHTML = playback.paused
+      ? `${ICONS.play}<span>Lanjutkan</span>`
+      : `${ICONS.pause}<span>Jeda</span>`;
     pauseBtn.setAttribute("aria-pressed", String(Boolean(playback.paused)));
   }
   for (const btn of card.querySelectorAll("[data-player-control]")) {
     btn.disabled = !playback.displayConnected;
     btn.title = playback.displayConnected ? "" : "Layar TV tidak terhubung";
   }
-  if (volume && !volumeInteracting) volume.value = String(playback.volume ?? 100);
+  if (volume && !volumeInteracting) {
+    volume.value = String(playback.volume ?? 100);
+    setSliderFill(volume);
+  }
   if (volumeValue) volumeValue.textContent = `${playback.volume ?? 100}%`;
-  if (muteBtn) muteBtn.textContent = playback.muted ? "🔇 Suara mati" : "🔊 Suara";
+  if (muteBtn) {
+    muteBtn.innerHTML = playback.muted ? ICONS.volumeOff : ICONS.volumeOn;
+    muteBtn.setAttribute("aria-pressed", String(Boolean(playback.muted)));
+    muteBtn.setAttribute("aria-label", playback.muted ? "Suara mati" : "Suara");
+    muteBtn.title = playback.muted ? "Nyalakan suara" : "Matikan suara";
+  }
   if (status) {
     const info = playerStatusText(playback);
-    status.textContent = info.text;
+    if (status.textContent !== info.text) status.textContent = info.text;
     status.classList.toggle("is-warning", info.warning);
     status.classList.toggle("is-paused", Boolean(info.paused));
     status.hidden = false;
@@ -337,14 +633,126 @@ function seekRelative(delta) {
   void postPlayback("seek", { position: target });
 }
 
+function renderDisplayPrefs(state) {
+  if (els.ringBell) {
+    const hasTarget = Boolean(state?.current || state?.queue?.length);
+    els.ringBell.innerHTML = `${ICONS.bell}<span>Bel Panggil</span>`;
+    els.ringBell.disabled = !hasTarget;
+    els.ringBell.title = hasTarget ? "Bunyikan bel panggilan di layar TV" : "Belum ada antrian";
+  }
+}
+
+function syncDynamicTables(state) {
+  const tables = Array.isArray(state?.settings?.tables)
+    ? state.settings.tables.filter((t) => typeof t === "string" && t.trim())
+    : [];
+  if (!tables.length) return;
+  const key = tables.join("|");
+  if (key === lastTablesKey) return;
+  lastTablesKey = key;
+  if (selectedTable && !tables.includes(selectedTable)) {
+    selectedTable = "";
+    if (els.label.hidden) els.label.value = "";
+  }
+  renderTablePicker(tables);
+}
+
+function renderSettings(state) {
+  const settings = state?.settings || state?.displayPrefs || {};
+  const tables = Array.isArray(settings.tables) ? settings.tables : DEFAULT_TABLES;
+
+  if (els.settingsTableCount) {
+    els.settingsTableCount.textContent = `${tables.length} Meja`;
+  }
+  if (els.settingsTableList) {
+    const canDelete = tables.length > 1;
+    els.settingsTableList.innerHTML = tables
+      .map(
+        (table) => `
+          <span class="table-chip">
+            <span class="table-chip-label" title="${escapeHtml(table)}">${escapeHtml(table)}</span>
+            ${canDelete ? `<button class="table-chip-remove" type="button" data-remove-table="${escapeHtml(table)}" aria-label="Hapus ${escapeHtml(table)}" title="Hapus ${escapeHtml(table)}">${ICONS.x}</button>` : ""}
+          </span>
+        `,
+      )
+      .join("");
+  }
+
+  const mode = settings.tickerMode || (settings.showTicker === false ? "off" : "smart");
+  for (const btn of document.querySelectorAll("[data-ticker-mode]")) {
+    const active = btn.dataset.tickerMode === mode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.tickerModeDesc) {
+    els.tickerModeDesc.textContent = TICKER_MODE_DESC[mode] || TICKER_MODE_DESC.smart;
+  }
+
+  const chimeEnabled = settings.chimeEnabled !== false;
+  if (els.settingsChimeToggle) {
+    els.settingsChimeToggle.setAttribute("aria-pressed", String(chimeEnabled));
+    els.settingsChimeToggle.classList.toggle("primary", chimeEnabled);
+    els.settingsChimeToggle.classList.toggle("surface", !chimeEnabled);
+    els.settingsChimeToggle.textContent = chimeEnabled ? "Aktif" : "Nonaktif";
+  }
+
+  const maxHeight = Number(settings.maxHeight) || 1080;
+  for (const btn of document.querySelectorAll("[data-max-height]")) {
+    const active = Number(btn.dataset.maxHeight) === maxHeight;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+
+  const maxSeconds = Number(settings.maxSongSeconds) || 600;
+  for (const btn of document.querySelectorAll("[data-max-seconds]")) {
+    const active = Number(btn.dataset.maxSeconds) === maxSeconds;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+
+  const cacheLimitMb = settings.cacheLimitMb !== undefined ? Number(settings.cacheLimitMb) : 2048;
+  for (const btn of document.querySelectorAll("[data-cache-limit]")) {
+    const active = Number(btn.dataset.cacheLimit) === cacheLimitMb;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.cacheModeDesc) {
+    els.cacheModeDesc.textContent = CACHE_MODE_DESC[cacheLimitMb] || CACHE_MODE_DESC[2048];
+  }
+  if (els.cacheUsageText) {
+    const stats = settings.cacheStats || {};
+    const fileCount = Math.max(0, Number(stats.fileCount) || 0);
+    const totalBytes = Math.max(0, Number(stats.totalBytes) || 0);
+    els.cacheUsageText.textContent = fileCount
+      ? `${formatBytes(totalBytes)} (${fileCount} Video tersimpan)`
+      : "Kosong (0,0 MB)";
+    if (els.clearCacheBtn) {
+      els.clearCacheBtn.disabled = fileCount === 0;
+    }
+  }
+
+  const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  for (const btn of document.querySelectorAll("[data-theme-pick]")) {
+    const active = btn.dataset.themePick === theme;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
 function render(state) {
+  syncDynamicTables(state);
+  renderDisplayPrefs(state);
+  renderSettings(state);
   renderNow(state);
   renderQueue(state);
   renderHistory(state);
   renderEvents(state);
   els.queueCount.textContent = state.queue.length
-    ? `${state.queue.length} tiket`
-    : "";
+    ? `${state.queue.length} Tiket`
+    : "Kosong";
+  if (els.navQueueCount) {
+    els.navQueueCount.textContent = String(state.queue.length);
+  }
 }
 
 function renderNow(state) {
@@ -358,8 +766,11 @@ function renderNow(state) {
     volumeInteracting = false;
     els.nowCard.innerHTML = `
       <div class="now-empty">
-        <strong>Belum ada lagu.</strong>
-        Terbitkan kertas, lalu tekan Putar berikutnya. Kalau lagu masih disiapkan, tombol akan menunggu.
+        <div class="now-empty-art" aria-hidden="true">${ICONS.play}</div>
+        <div class="now-empty-copy">
+          <strong>Belum Ada Lagu Diputar</strong>
+          <span>Buat tiket di panel kiri, lalu tekan Putar Berikutnya</span>
+        </div>
       </div>
     `;
     return;
@@ -376,41 +787,80 @@ function renderNow(state) {
   scrubbing = false;
   volumeInteracting = false;
 
+  const thumbUrl = current.thumbnail || (current.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(current.videoId)}/hqdefault.jpg` : "");
+
   els.nowCard.innerHTML = `
     <div class="now-active">
-      <span class="now-number">${padNumber(current.number)}</span>
-      <div>
-        <h3 class="now-title" title="${escapeHtml(current.title)}">${escapeHtml(current.title)}</h3>
-        <p class="now-meta">${escapeHtml(current.label)} · lagu ${current.slotNo} · ${formatDuration(current.duration)}</p>
-        <div class="player-progress">
-          <input type="range" min="0" max="${Math.max(0, Math.floor(current.duration || 0))}" step="1" value="0"
-            data-player-seek data-player-control aria-label="Posisi lagu" />
-          <div class="player-times">
-            <span data-player-elapsed>0:00</span>
-            <span data-player-remaining>-${formatDuration(current.duration)}</span>
+      <div class="player-backdrop" aria-hidden="true">
+        ${thumbUrl ? `<img class="player-bg-glow" src="${escapeHtml(thumbUrl)}" alt="" loading="eager" decoding="async" />` : ""}
+        ${thumbUrl ? `<img class="player-bg-img" src="${escapeHtml(thumbUrl)}" alt="" loading="eager" decoding="async" />` : ""}
+        <div class="player-bg-scrim"></div>
+      </div>
+      <div class="player-shell">
+        <div class="player-visual">
+          <span class="player-art-ticket">#${padNumber(current.number)}</span>
+          <span class="player-art-live">
+            <span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span data-art-state>Menyiapkan</span>
+          </span>
+        </div>
+        <div class="player-stage">
+          <div class="player-head">
+            <div class="now-meta-block">
+              <div class="player-eyebrow">
+                <span class="stage-chip">${escapeHtml(current.label)}</span>
+                <span class="player-meta-sep" aria-hidden="true">·</span>
+                <span class="player-slot-meta">Lagu ${current.slotNo} · ${formatDuration(current.duration)}</span>
+              </div>
+              <h3 class="now-title" title="${escapeHtml(current.title)}">${escapeHtml(current.title)}</h3>
+            </div>
+            <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
           </div>
-        </div>
-        <div class="player-controls">
-          <button class="btn small" type="button" data-player-pause data-player-control aria-pressed="false">⏸ Jeda</button>
-          <button class="btn small ghost" type="button" data-player-back data-player-control title="Mundur 5 detik">−5 dtk</button>
-          <button class="btn small ghost" type="button" data-player-forward data-player-control title="Maju 5 detik">+5 dtk</button>
-          <button class="btn small ghost" type="button" data-player-restart data-player-control>↺ Ulang dari awal</button>
-          <button class="btn small ghost" type="button" data-player-mute>🔊 Suara</button>
-        </div>
-        <div class="player-volume">
-          <span>Volume TV</span>
-          <input type="range" min="0" max="100" step="1" value="100" data-player-volume aria-label="Volume TV" />
-          <span class="player-volume-value" data-player-volume-value>100%</span>
-        </div>
-        <p class="player-status" data-player-status role="status">Menghubungi layar TV…</p>
-        <p class="player-next" data-player-next>${nextUpText(state, current)}</p>
-        <p class="player-hint">Geser untuk seek (lepas untuk lompat), atau saat tidak mengetik: <kbd>Space</kbd> jeda/lanjut, <kbd>←</kbd>/<kbd>→</kbd> −/+5 dtk, <kbd>R</kbd> ulang.</p>
-        <div class="now-actions">
-          <button class="btn small danger" type="button" data-action="skip" data-ticket="${current.ticketId}">Skip lagu</button>
+          <div class="player-scrubber">
+            <input class="custom-slider" type="range" min="0" max="${Math.max(0, Math.floor(current.duration || 0))}" step="1" value="0"
+              data-player-seek data-player-control aria-label="Posisi lagu" style="--pct: 0%" />
+            <div class="player-times">
+              <span data-player-elapsed>0:00</span>
+              <span data-player-remaining>-${formatDuration(current.duration)}</span>
+            </div>
+          </div>
+          <div class="player-bar">
+            <div class="player-controls">
+              <button class="btn primary player-play-btn" type="button" data-player-pause data-player-control aria-pressed="false">${ICONS.pause}<span>Jeda</span></button>
+              <button class="btn small deck-btn" type="button" data-player-back data-player-control title="Mundur 5 detik">−5 Dtk</button>
+              <button class="btn small deck-btn" type="button" data-player-forward data-player-control title="Maju 5 detik">+5 Dtk</button>
+              <button class="btn small deck-btn" type="button" data-player-restart data-player-control>${ICONS.restart}<span>Ulang</span></button>
+            </div>
+            <div class="player-volume">
+              <button class="btn small deck-btn player-mute-btn" type="button" data-player-mute aria-pressed="false" aria-label="Suara" title="Matikan suara">${ICONS.volumeOn}</button>
+              <input id="volume-slider" class="custom-slider custom-slider-vol" type="range" min="0" max="100" step="1" value="100"
+                data-player-volume aria-label="Volume TV" style="--pct: 100%" />
+              <span class="player-volume-value" data-player-volume-value>100%</span>
+            </div>
+          </div>
+          <div class="deck-foot">
+            <p class="player-status" data-player-status role="status">Menghubungi layar TV</p>
+            <p class="player-next" data-player-next>${nextUpText(state, current)}</p>
+          </div>
         </div>
       </div>
     </div>
   `;
+
+  const bgImg = els.nowCard.querySelector(".player-bg-img");
+  const bgGlow = els.nowCard.querySelector(".player-bg-glow");
+  if (bgImg) {
+    bgImg.addEventListener("error", () => {
+      bgImg.hidden = true;
+      if (bgGlow) bgGlow.hidden = true;
+    }, { once: true });
+  }
+  if (bgGlow) {
+    bgGlow.addEventListener("error", () => {
+      bgGlow.hidden = true;
+    }, { once: true });
+  }
+
   updatePlayerUI(state.playback);
 }
 
@@ -455,7 +905,7 @@ function renderSlot(ticket, slot) {
           ${isBusy ? '<span class="spinner" aria-hidden="true"></span>' : `<span class="dot ${dotClass}" aria-hidden="true"></span>`}
           <span>${escapeHtml(meta)}</span>
         </div>
-        ${error ? `<div class="slot-meta" style="color: var(--danger)">${escapeHtml(error)}</div>` : ""}
+        ${error ? `<div class="slot-meta slot-error">${escapeHtml(error)}</div>` : ""}
       </div>
       <div class="slot-actions">${replaceButton}</div>
     </div>
@@ -465,9 +915,9 @@ function renderSlot(ticket, slot) {
 function renderQueue(state) {
   if (!state.queue.length) {
     els.queueList.innerHTML = `
-      <div class="empty">
-        <strong>Antrian kosong.</strong>
-        Terbitkan kertas pertama untuk memulai.
+      <div class="empty-card">
+        <strong>Antrian Masih Kosong</strong>
+        Pilih meja dan lagu di panel Buat Tiket untuk memulai
       </div>
     `;
     return;
@@ -484,67 +934,91 @@ function renderQueue(state) {
 
       const actions = current
         ? `
-          <button class="btn small danger" type="button" data-action="skip" data-ticket="${ticket.id}">Skip lagu</button>
-          <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan tiket</button>
+          <button class="btn small danger" type="button" data-action="skip" data-ticket="${ticket.id}">${ICONS.skip}<span>Lewati Lagu</span></button>
+          <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
         : `
-          <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">No-show</button>
+          <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati</button>
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan</button>
         `;
 
       return `
-        <article class="ticket ${current ? "is-current" : ""}" data-ticket="${ticket.id}">
-          <div class="ticket-number">${padNumber(ticket.number)}</div>
-          <div class="ticket-main">
-            <div class="ticket-head">
+        <article class="ticket-card ${current ? "is-current" : ""}" data-ticket="${ticket.id}">
+          <div class="ticket-top">
+            <div class="ticket-ident">
+              <span class="ticket-number">${padNumber(ticket.number)}</span>
               <span class="ticket-label">${escapeHtml(ticket.label)}</span>
               <span class="ticket-state">${escapeHtml(stateLabel)}</span>
             </div>
-            <div class="slots">${slots}</div>
             <div class="ticket-actions">${actions}</div>
           </div>
+          <div class="slots">${slots}</div>
         </article>
       `;
     })
     .join("");
 }
 
+function formatClockTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
 function renderHistory(state) {
   if (!state.history.length) {
-    els.historyList.innerHTML = '<p class="muted">Belum ada tiket selesai.</p>';
+    els.historyList.innerHTML = '<p class="muted">Belum ada tiket selesai pada sesi ini.</p>';
     return;
   }
 
   els.historyList.innerHTML = state.history
-    .slice(0, 6)
-    .map(
-      (ticket) => `
-        <div class="mini-row">
-          <strong>${padNumber(ticket.number)} · ${escapeHtml(ticket.label)}</strong>
-          <span>${escapeHtml(TICKET_STATUS[ticket.status] || ticket.status)}</span>
+    .slice(0, 16)
+    .map((ticket) => {
+      const songs = (ticket.slots || []).map((s) => s.title).filter(Boolean).join(" / ");
+      const time = formatClockTime(ticket.finishedAt || ticket.createdAt);
+      return `
+        <div class="log-row">
+          <span class="log-num">${padNumber(ticket.number)}</span>
+          <div class="log-main">
+            <strong>${escapeHtml(ticket.label)}</strong>
+            ${songs ? `<span class="log-sub">${escapeHtml(songs)}</span>` : ""}
+          </div>
+          <span class="log-badge">${escapeHtml(TICKET_STATUS[ticket.status] || ticket.status)}</span>
+          <span class="log-time">${escapeHtml(time)}</span>
         </div>
-      `,
-    )
+      `;
+    })
     .join("");
 }
 
 function renderEvents(state) {
   if (!state.events.length) {
-    els.eventList.innerHTML = '<p class="muted">Belum ada aktivitas.</p>';
+    els.eventList.innerHTML = '<p class="muted">Belum ada aktivitas tercatat.</p>';
     return;
   }
 
   els.eventList.innerHTML = state.events
-    .slice(-6)
+    .slice(-16)
     .reverse()
     .map((event) => {
       const label = EVENT_LABEL[event.type] || event.type;
-      const number = event.number ? `${padNumber(event.number)} · ` : "";
-      const detail = event.title || event.error || event.message || "";
+      const num = event.number ? padNumber(event.number) : "SYS";
+      const detail = event.title || event.error || event.message || event.label || "";
+      const time = formatClockTime(event.at);
       return `
-        <div class="mini-row">
-          <strong>${escapeHtml(label)}</strong>
-          <span title="${escapeHtml(detail)}">${escapeHtml(number)}${escapeHtml(detail).slice(0, 42)}</span>
+        <div class="log-row">
+          <span class="log-num">${escapeHtml(num)}</span>
+          <div class="log-main">
+            <strong>${escapeHtml(label)}</strong>
+            ${detail ? `<span class="log-sub" title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>` : ""}
+          </div>
+          <span class="log-time">${escapeHtml(time)}</span>
         </div>
       `;
     })
@@ -558,6 +1032,7 @@ function openReplace(ticketId, slotNo) {
   replaceTarget = { ticketId, slotNo };
   els.replaceContext.textContent = `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${slotNo}`;
   els.replaceUrl.value = "";
+  delete els.replaceUrl.dataset.videoId;
   els.replaceDialog.showModal();
   els.replaceUrl.focus();
 }
@@ -579,16 +1054,226 @@ function searchTargetLabel(target) {
   return target === "song2" ? "lagu 2" : "lagu 1";
 }
 
+function updateMirrorButton() {
+  if (!els.searchMirrorToggle) return;
+  els.searchMirrorToggle.setAttribute("aria-pressed", String(mirrorActive));
+  els.searchMirrorToggle.classList.toggle("primary", mirrorActive);
+  els.searchMirrorToggle.classList.toggle("ghost", !mirrorActive);
+  els.searchMirrorToggle.innerHTML = mirrorActive
+    ? `${ICONS.tv}<span>Tampil di TV</span>`
+    : `${ICONS.tv}<span>Tampilkan di TV</span>`;
+  if (els.searchMirrorStatus) {
+    els.searchMirrorStatus.hidden = !mirrorActive;
+    if (mirrorActive) {
+      els.searchMirrorStatus.textContent = latest?.current
+        ? "Hasil tampil di sisi layar TV tanpa menutup video"
+        : "Hasil tampil di layar TV. Minta tamu sebutkan nomor video";
+    }
+  }
+}
+
+function getSearchScrollRatio() {
+  const el = els.searchResults;
+  if (!el) return 0;
+  const maxScroll = el.scrollHeight - el.clientHeight;
+  if (maxScroll <= 0) return 0;
+  return Math.min(1, Math.max(0, el.scrollTop / maxScroll));
+}
+
+async function syncSearchMirror(overrides = {}, options = {}) {
+  Object.assign(lastSearchState, overrides);
+  if (!mirrorActive) return;
+  const payload = options.light
+    ? {
+        active: true,
+        highlightedIndex: lastSearchState.highlightedIndex,
+        scrollRatio: lastSearchState.scrollRatio,
+      }
+    : options.typing
+      ? {
+          active: true,
+          query: lastSearchState.query,
+          pitch: lastSearchState.pitch,
+          loading: lastSearchState.loading,
+          error: lastSearchState.error,
+        }
+      : {
+          active: true,
+          query: lastSearchState.query,
+          pitch: lastSearchState.pitch,
+          loading: lastSearchState.loading,
+          error: lastSearchState.error,
+          highlightedIndex: lastSearchState.highlightedIndex,
+          scrollRatio: lastSearchState.scrollRatio,
+          results: lastSearchState.results,
+        };
+  const seq = ++mirrorSyncToken;
+  try {
+    await post("/api/display/search", payload);
+  } catch {
+    if (seq !== mirrorSyncToken || !mirrorActive) return;
+    mirrorActive = false;
+    updateMirrorButton();
+    toast("Gagal sinkron pencarian ke TV. Restart server lalu refresh halaman.", true);
+  }
+}
+
+function hideSearchMirrorOnTv() {
+  clearTimeout(highlightTimer);
+  clearTimeout(scrollMirrorTimer);
+  clearTimeout(typingMirrorTimer);
+  if (!mirrorActive) return;
+  mirrorActive = false;
+  updateMirrorButton();
+  void post("/api/display/search", { active: false }).catch(() => {});
+}
+
+function clearSuggestions() {
+  clearTimeout(suggestTimer);
+  suggestToken += 1;
+  if (!els.searchSuggestions) return;
+  els.searchSuggestions.replaceChildren();
+  els.searchSuggestions.hidden = true;
+}
+
+function renderSuggestions(items) {
+  if (!els.searchSuggestions) return;
+  if (!Array.isArray(items) || items.length === 0) {
+    els.searchSuggestions.replaceChildren();
+    els.searchSuggestions.hidden = true;
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const item of items.slice(0, 6)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "suggest-chip";
+    button.setAttribute("role", "option");
+    button.textContent = item;
+    button.addEventListener("click", () => {
+      els.searchQuery.value = item;
+      clearSuggestions();
+      els.searchForm.requestSubmit();
+    });
+    fragment.append(button);
+  }
+  els.searchSuggestions.replaceChildren(fragment);
+  els.searchSuggestions.hidden = false;
+}
+
+async function requestSuggestions(raw) {
+  const query = String(raw || "").trim();
+  if (query.length < 2 || /^https?:\/\//i.test(query)) {
+    clearSuggestions();
+    return;
+  }
+  const token = ++suggestToken;
+  try {
+    const response = await fetch(`/api/suggest?q=${encodeURIComponent(query)}`);
+    if (!response.ok) return;
+    const data = await response.json().catch(() => ({}));
+    if (token !== suggestToken || !els.searchDialog.open) return;
+    renderSuggestions(data.suggestions || []);
+  } catch {
+    // Abaikan kegagalan jaringan saran pencarian.
+  }
+}
+
+function buildSearchQuery(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  return els.searchKaraoke.checked && !/\bkaraoke\b/i.test(clean)
+    ? `${clean} karaoke`
+    : clean;
+}
+
+function updatePreviewButtons() {
+  const activeId = previewResult?.videoId || "";
+  for (const row of els.searchResults.querySelectorAll(".search-result")) {
+    const btn = row.querySelector(".search-preview-btn");
+    const active = Boolean(activeId && btn?.dataset.previewId === activeId);
+    row.classList.toggle("is-previewing", active);
+    if (btn) {
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+}
+
+function closeSearchPreview() {
+  previewResult = null;
+  if (els.searchPreviewVideo) {
+    els.searchPreviewVideo.pause();
+    els.searchPreviewVideo.removeAttribute("src");
+    els.searchPreviewVideo.removeAttribute("poster");
+    els.searchPreviewVideo.load();
+  }
+  if (els.searchPreview) els.searchPreview.hidden = true;
+  updatePreviewButtons();
+}
+
+function openSearchPreview(result) {
+  if (!els.searchPreview || !els.searchPreviewVideo || !result?.videoId) return;
+  if (previewResult?.videoId === result.videoId && !els.searchPreview.hidden) {
+    closeSearchPreview();
+    return;
+  }
+  previewResult = result;
+  els.searchPreview.hidden = false;
+  if (els.searchPreviewStatus) els.searchPreviewStatus.textContent = "Menyiapkan pratinjau...";
+  if (els.searchPreviewTitle) els.searchPreviewTitle.textContent = result.title;
+  if (els.searchPreviewMeta) {
+    els.searchPreviewMeta.textContent = [
+      result.channel || null,
+      result.duration ? formatDuration(result.duration) : null,
+    ].filter(Boolean).join(" · ") || "Katalog Lagu";
+  }
+  els.searchPreviewVideo.poster = `https://i.ytimg.com/vi/${result.videoId}/hqdefault.jpg`;
+  els.searchPreviewVideo.src = `/api/preview/${encodeURIComponent(result.videoId)}`;
+  els.searchPreviewVideo.load();
+  void els.searchPreviewVideo.play().catch(() => {});
+  updatePreviewButtons();
+
+  const index = lastSearchState.results.findIndex((item) => item.videoId === result.videoId);
+  if (index >= 0 && mirrorActive) {
+    void syncSearchMirror(
+      { highlightedIndex: index, scrollRatio: getSearchScrollRatio() },
+      { light: true },
+    );
+  }
+}
+
 function openSearch(target) {
+  clearSuggestions();
+  closeSearchPreview();
+  clearTimeout(liveSearchTimer);
+  clearTimeout(typingMirrorTimer);
+  if (searchAbort) searchAbort.abort();
+  lastSearchKey = "";
   searchTarget = target;
   const label = els.label.value.trim();
   const context = target === "replace"
     ? els.replaceContext.textContent
-    : `Untuk ${searchTargetLabel(target)}${label ? ` · ${label}` : ""}`;
-  els.searchContext.textContent = `${context}. Pilih hasil untuk mengisi URL.`;
+    : `Untuk ${searchTargetLabel(target)}${label ? ` (${label})` : ""}`;
+  els.searchContext.textContent = `${context}. Ketik untuk mencari atau klik Pilih`;
+  els.searchQuery.value = "";
+  els.searchResults.classList.remove("is-loading");
+  els.searchResults.replaceChildren();
+  lastSearchState = {
+    query: "",
+    pitch: getPitch(),
+    loading: false,
+    error: null,
+    highlightedIndex: -1,
+    scrollRatio: 0,
+    results: [],
+  };
+  mirrorActive = mirrorPreferred;
+  updateMirrorButton();
   els.searchDialog.showModal();
   els.searchQuery.focus();
-  if (els.searchQuery.value) els.searchQuery.select();
+  if (mirrorActive) void syncSearchMirror();
 }
 
 function renderSearchResults(results) {
@@ -600,14 +1285,23 @@ function renderSearchResults(results) {
   }
 
   const fragment = document.createDocumentFragment();
-  for (const result of results) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "search-result";
-    button.setAttribute("aria-label", `Pilih ${result.title}`);
+  results.forEach((result, index) => {
+    const row = document.createElement("div");
+    row.className = "search-result";
+
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "search-result-main";
+    main.setAttribute("aria-label", `Pilih nomor ${index + 1}: ${result.title}`);
+
+    const num = document.createElement("span");
+    num.className = "search-num";
+    num.textContent = String(index + 1);
 
     const thumb = document.createElement("img");
     thumb.className = "search-thumb";
+    thumb.width = 104;
+    thumb.height = 58;
     thumb.src = result.thumbnail;
     thumb.alt = "";
     thumb.loading = "lazy";
@@ -621,47 +1315,138 @@ function renderSearchResults(results) {
     const meta = document.createElement("span");
     meta.className = "search-meta";
     meta.textContent = [
+      result.channel || null,
       result.duration ? formatDuration(result.duration) : null,
-      "YouTube",
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean).join(" · ") || "Katalog Lagu";
     copy.append(title, meta);
 
-    const pick = document.createElement("span");
-    pick.className = "search-pick";
-    pick.textContent = "Pilih";
+    main.append(num, thumb, copy);
+    main.addEventListener("click", () => chooseSearchResult(result));
+    const syncHighlight = () => {
+      if (!mirrorActive) return;
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => {
+        void syncSearchMirror(
+          { highlightedIndex: index, scrollRatio: getSearchScrollRatio() },
+          { light: true },
+        );
+      }, 80);
+    };
+    main.addEventListener("mouseenter", syncHighlight);
+    main.addEventListener("focus", syncHighlight);
 
-    button.append(thumb, copy, pick);
-    button.addEventListener("click", () => chooseSearchResult(result));
-    fragment.append(button);
-  }
+    const actions = document.createElement("div");
+    actions.className = "search-result-actions";
+
+    const previewBtn = document.createElement("button");
+    previewBtn.type = "button";
+    previewBtn.className = "search-preview-btn";
+    previewBtn.dataset.previewId = result.videoId;
+    previewBtn.setAttribute("aria-label", `Pratinjau ${result.title}`);
+    previewBtn.setAttribute("aria-pressed", String(previewResult?.videoId === result.videoId));
+    previewBtn.innerHTML = `${ICONS.play}<span>Cek</span>`;
+    previewBtn.addEventListener("click", () => openSearchPreview(result));
+
+    const pickBtn = document.createElement("button");
+    pickBtn.type = "button";
+    pickBtn.className = "search-pick";
+    pickBtn.textContent = "Pilih";
+    pickBtn.setAttribute("aria-label", `Pilih ${result.title}`);
+    pickBtn.addEventListener("click", () => chooseSearchResult(result));
+
+    actions.append(previewBtn, pickBtn);
+    row.append(main, actions);
+    if (previewResult?.videoId === result.videoId) {
+      row.classList.add("is-previewing");
+      previewBtn.classList.add("is-active");
+    }
+    fragment.append(row);
+  });
   els.searchResults.replaceChildren(fragment);
 }
 
-async function runSearch(query) {
-  const token = ++searchToken;
-  els.searchSubmit.disabled = true;
-  els.searchSubmit.textContent = "Mencari...";
-  els.searchResults.setAttribute("aria-busy", "true");
-  els.searchResults.replaceChildren(searchStatus("Mencari di YouTube..."));
-
+async function runSearch(query, { live = false } = {}) {
   const params = new URLSearchParams({ q: query });
   const pitch = getPitch();
   if (pitch) params.set("pitch", pitch);
 
+  const key = `${pitch}:${query.toLowerCase()}`;
+  if (live && key === lastSearchKey && lastSearchState.results.length > 0) {
+    void syncSearchMirror({
+      query: lastSearchState.query || query,
+      pitch,
+      loading: false,
+      error: null,
+    });
+    return;
+  }
+  lastSearchKey = key;
+
+  if (searchAbort) searchAbort.abort();
+  const controller = new AbortController();
+  searchAbort = controller;
+
+  const token = ++searchToken;
+  if (!live) {
+    els.searchSubmit.disabled = true;
+    els.searchSubmit.textContent = "Mencari...";
+  }
+  els.searchResults.setAttribute("aria-busy", "true");
+  if (!live || !lastSearchState.results.length) {
+    els.searchResults.replaceChildren(searchStatus("Mencari lagu..."));
+    els.searchResults.scrollTop = 0;
+    void syncSearchMirror({
+      query,
+      pitch,
+      loading: true,
+      error: null,
+      highlightedIndex: -1,
+      scrollRatio: 0,
+      results: [],
+    });
+  } else {
+    els.searchResults.classList.add("is-loading");
+    void syncSearchMirror(
+      { query, pitch, loading: true, error: null },
+      { typing: true },
+    );
+  }
+
   try {
-    const response = await fetch(`/api/search?${params.toString()}`);
+    const response = await fetch(`/api/search?${params.toString()}`, { signal: controller.signal });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Pencarian gagal.");
     if (token !== searchToken) return;
-    renderSearchResults(Array.isArray(data.results) ? data.results : []);
+    const results = Array.isArray(data.results) ? data.results : [];
+    renderSearchResults(results);
+    els.searchResults.scrollTop = 0;
+    void syncSearchMirror({
+      query: data.query || query,
+      pitch: data.pitch || pitch,
+      loading: false,
+      error: null,
+      highlightedIndex: -1,
+      scrollRatio: 0,
+      results,
+    });
   } catch (error) {
+    if (error?.name === "AbortError") return;
     if (token !== searchToken) return;
+    lastSearchKey = "";
     els.searchResults.replaceChildren(searchStatus(error.message, true));
+    void syncSearchMirror({
+      loading: false,
+      error: error.message,
+      highlightedIndex: -1,
+      scrollRatio: 0,
+      results: [],
+    });
   } finally {
     if (token === searchToken) {
       els.searchSubmit.disabled = false;
       els.searchSubmit.textContent = "Cari";
       els.searchResults.setAttribute("aria-busy", "false");
+      els.searchResults.classList.remove("is-loading");
     }
   }
 }
@@ -669,50 +1454,346 @@ async function runSearch(query) {
 function chooseSearchResult(result) {
   const target = searchTarget;
   if (!target) return;
+  closeSearchPreview();
 
   if (target === "replace") {
-    els.replaceUrl.value = result.url;
+    els.replaceUrl.value = result.title;
+    els.replaceUrl.dataset.videoId = result.videoId;
     els.searchDialog.close();
     toast("Lagu pengganti dipilih. Tekan Ganti lagu untuk memproses.");
     els.replaceSubmit.focus();
     return;
   }
 
-  els[target].value = result.url;
+  els[target].value = result.title;
+  els[target].dataset.videoId = result.videoId;
   els.searchDialog.close();
   toast(`Lagu dipilih untuk ${searchTargetLabel(target)}.`);
   els[target].focus();
 }
 
+els.tabQueue.addEventListener("click", () => activateTab("queue"));
+els.tabHistory.addEventListener("click", () => activateTab("history"));
+els.tabEvents.addEventListener("click", () => activateTab("events"));
+if (els.tabSettings) els.tabSettings.addEventListener("click", () => activateTab("settings"));
+
+const navTabs = [els.tabQueue, els.tabHistory, els.tabEvents, els.tabSettings].filter(Boolean);
+const navNames = ["queue", "history", "events", "settings"];
+navTabs.forEach((tab, index) => {
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const nextIndex = event.key === "ArrowRight"
+      ? (index + 1) % navTabs.length
+      : (index - 1 + navTabs.length) % navTabs.length;
+    activateTab(navNames[nextIndex]);
+    navTabs[nextIndex].focus();
+  });
+});
+
+// --- Pengaturan & Manajemen Meja ---
+async function updateSettings(payload, successMessage = "") {
+  try {
+    const res = await post("/api/settings", payload);
+    if (latest && res?.settings) {
+      latest.settings = res.settings;
+      latest.displayPrefs = res.settings;
+      render(latest);
+    }
+    if (successMessage) toast(successMessage);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+if (els.addTableForm) {
+  els.addTableForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = (els.newTableInput?.value || "").trim().replace(/\s+/g, " ");
+    if (!name) {
+      toast("Isi nama meja baru.", true);
+      els.newTableInput?.focus();
+      return;
+    }
+    const current = Array.isArray(latest?.settings?.tables) ? latest.settings.tables : DEFAULT_TABLES;
+    if (current.some((t) => t.toLowerCase() === name.toLowerCase())) {
+      toast("Nama meja sudah ada.", true);
+      els.newTableInput?.select();
+      return;
+    }
+    await updateSettings({ tables: [...current, name] }, `Meja "${name}" ditambahkan.`);
+    if (els.newTableInput) {
+      els.newTableInput.value = "";
+      els.newTableInput.focus();
+    }
+  });
+}
+
+if (els.addNextTable) {
+  els.addNextTable.addEventListener("click", async () => {
+    const current = Array.isArray(latest?.settings?.tables) ? latest.settings.tables : DEFAULT_TABLES;
+    let maxNo = 0;
+    for (const label of current) {
+      const m = label.match(/^Meja\s+(\d+)$/i);
+      if (m) maxNo = Math.max(maxNo, Number(m[1]));
+    }
+    let nextLabel = `Meja ${maxNo + 1}`;
+    while (current.includes(nextLabel)) {
+      maxNo += 1;
+      nextLabel = `Meja ${maxNo + 1}`;
+    }
+    await updateSettings({ tables: [...current, nextLabel] }, `${nextLabel} ditambahkan.`);
+  });
+}
+
+if (els.resetTables) {
+  els.resetTables.addEventListener("click", async () => {
+    await updateSettings({ resetTables: true }, "Daftar meja dikembalikan ke default (Meja 1-12).");
+  });
+}
+
+if (els.settingsTableList) {
+  els.settingsTableList.addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-remove-table]");
+    if (!btn) return;
+    const target = btn.dataset.removeTable;
+    const current = Array.isArray(latest?.settings?.tables) ? latest.settings.tables : DEFAULT_TABLES;
+    if (current.length <= 1) {
+      toast("Minimal harus tersisa satu meja.", true);
+      return;
+    }
+    const nextTables = current.filter((item) => item !== target);
+    await updateSettings({ tables: nextTables }, `${target} dihapus.`);
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const modeBtn = event.target.closest("[data-ticker-mode]");
+  if (modeBtn) {
+    const mode = modeBtn.dataset.tickerMode;
+    const labelMap = {
+      smart: "Info antrian TV diatur ke Otomatis.",
+      always: "Info antrian TV diatur ke Selalu Tampil.",
+      off: "Info antrian di TV disembunyikan.",
+    };
+    void updateSettings({ tickerMode: mode }, labelMap[mode] || "Pengaturan TV diperbarui.");
+    return;
+  }
+
+  const heightBtn = event.target.closest("[data-max-height]");
+  if (heightBtn) {
+    const maxHeight = Number(heightBtn.dataset.maxHeight);
+    void updateSettings({ maxHeight }, `Resolusi unduhan baru diatur ke ${maxHeight}p.`);
+    return;
+  }
+
+  const secBtn = event.target.closest("[data-max-seconds]");
+  if (secBtn) {
+    const maxSongSeconds = Number(secBtn.dataset.maxSeconds);
+    void updateSettings({ maxSongSeconds }, `Batas durasi lagu diatur ke ${Math.round(maxSongSeconds / 60)} Menit.`);
+    return;
+  }
+
+  const cacheBtn = event.target.closest("[data-cache-limit]");
+  if (cacheBtn) {
+    const cacheLimitMb = Number(cacheBtn.dataset.cacheLimit);
+    const label = cacheLimitMb === 0
+      ? "Cache diatur ke Hapus Otomatis setelah diputar."
+      : `Batas cache video diatur ke ${Math.round(cacheLimitMb / 1024)} GB.`;
+    void updateSettings({ cacheLimitMb }, label);
+    return;
+  }
+
+  const themeBtn = event.target.closest("[data-theme-pick]");
+  if (themeBtn) {
+    applyTheme(themeBtn.dataset.themePick);
+  }
+});
+
+if (els.settingsChimeToggle) {
+  els.settingsChimeToggle.addEventListener("click", () => {
+    const next = !(latest?.settings?.chimeEnabled !== false);
+    void updateSettings({ chimeEnabled: next }, next ? "Bel otomatis di TV dinyalakan." : "Bel otomatis di TV dimatikan.");
+  });
+}
+
+if (els.clearCacheBtn) {
+  els.clearCacheBtn.addEventListener("click", async () => {
+    if (!window.confirm("Hapus video cache yang sedang tidak diputar atau antri?")) return;
+    els.clearCacheBtn.disabled = true;
+    try {
+      const res = await post("/api/cache/clear", {});
+      if (latest && res?.settings) {
+        latest.settings = res.settings;
+        latest.displayPrefs = res.settings;
+        renderSettings(latest);
+      }
+      if (res.deletedCount > 0) {
+        toast(`Cache dibersihkan (${res.deletedCount} video, ${formatBytes(res.freedBytes)} dibebaskan).`);
+      } else {
+        toast("Video masih diputar atau antri, belum bisa dihapus.");
+      }
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      if (latest) renderSettings(latest);
+      else els.clearCacheBtn.disabled = false;
+    }
+  });
+}
+
 els.searchForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  clearTimeout(liveSearchTimer);
+  clearTimeout(typingMirrorTimer);
+  clearSuggestions();
+  lastSearchKey = "";
   const raw = els.searchQuery.value.trim();
   if (raw.length < 2) {
     toast("Kata kunci minimal 2 karakter.", true);
     els.searchQuery.focus();
     return;
   }
-  const query = els.searchKaraoke.checked && !/\bkaraoke\b/i.test(raw)
-    ? `${raw} karaoke`
-    : raw;
-  void runSearch(query);
+  void runSearch(buildSearchQuery(raw), { live: false });
 });
+
+els.searchQuery.addEventListener("input", () => {
+  clearTimeout(suggestTimer);
+  clearTimeout(liveSearchTimer);
+  clearTimeout(typingMirrorTimer);
+  const raw = els.searchQuery.value.trim();
+  if (raw.length < 2 || /^https?:\/\//i.test(raw)) {
+    clearSuggestions();
+    if (searchAbort) searchAbort.abort();
+    lastSearchKey = "";
+    if (!raw.length) {
+      els.searchResults.classList.remove("is-loading");
+      els.searchResults.replaceChildren();
+      void syncSearchMirror({
+        query: "",
+        pitch: getPitch(),
+        loading: false,
+        error: null,
+        highlightedIndex: -1,
+        scrollRatio: 0,
+        results: [],
+      });
+    } else if (raw.length === 1) {
+      void syncSearchMirror(
+        { query: raw, pitch: getPitch(), loading: false, error: null },
+        { typing: true },
+      );
+    }
+    return;
+  }
+  typingMirrorTimer = setTimeout(() => {
+    void syncSearchMirror(
+      { query: raw, pitch: getPitch(), loading: true, error: null },
+      { typing: true },
+    );
+  }, 90);
+  suggestTimer = setTimeout(() => {
+    void requestSuggestions(els.searchQuery.value);
+  }, 160);
+  liveSearchTimer = setTimeout(() => {
+    void runSearch(buildSearchQuery(raw), { live: true });
+  }, 360);
+});
+
+els.searchKaraoke.addEventListener("change", () => {
+  const raw = els.searchQuery.value.trim();
+  if (raw.length >= 2 && !/^https?:\/\//i.test(raw)) {
+    lastSearchKey = "";
+    void runSearch(buildSearchQuery(raw), { live: true });
+  }
+});
+
+if (els.searchPreviewVideo) {
+  els.searchPreviewVideo.addEventListener("playing", () => {
+    if (els.searchPreviewStatus) els.searchPreviewStatus.textContent = "Sedang diputar";
+  });
+  els.searchPreviewVideo.addEventListener("pause", () => {
+    if (els.searchPreviewStatus && !els.searchPreviewVideo.ended) {
+      els.searchPreviewStatus.textContent = "Dijeda";
+    }
+  });
+  els.searchPreviewVideo.addEventListener("waiting", () => {
+    if (els.searchPreviewStatus) els.searchPreviewStatus.textContent = "Memuat audio...";
+  });
+  els.searchPreviewVideo.addEventListener("error", () => {
+    if (els.searchPreviewStatus && els.searchPreviewVideo.getAttribute("src")) {
+      els.searchPreviewStatus.textContent = "Pratinjau tidak tersedia.";
+    }
+  });
+}
+
+if (els.searchPreviewPick) {
+  els.searchPreviewPick.addEventListener("click", () => {
+    if (previewResult) chooseSearchResult(previewResult);
+  });
+}
+
+if (els.searchPreviewClose) {
+  els.searchPreviewClose.addEventListener("click", closeSearchPreview);
+}
+
+for (const input of [els.song1, els.song2, els.replaceUrl]) {
+  input?.addEventListener("input", () => {
+    delete input.dataset.videoId;
+  });
+}
 
 els.searchClose.addEventListener("click", () => els.searchDialog.close());
 
+if (els.searchMirrorToggle) {
+  els.searchMirrorToggle.addEventListener("click", () => {
+    mirrorPreferred = !mirrorActive;
+    try {
+      localStorage.setItem("karaoke_search_mirror", mirrorPreferred ? "1" : "0");
+    } catch {
+      // Abaikan jika penyimpanan lokal diblokir.
+    }
+    if (!mirrorPreferred) {
+      hideSearchMirrorOnTv();
+      return;
+    }
+    mirrorActive = true;
+    updateMirrorButton();
+    void syncSearchMirror();
+  });
+}
+
 els.pitchPicker.addEventListener("change", () => {
   paintPitch();
+  lastSearchKey = "";
   if (els.searchQuery.value.trim().length >= 2) {
     els.searchForm.requestSubmit();
+  } else if (mirrorActive) {
+    void syncSearchMirror({ pitch: getPitch() }, { typing: true });
   }
 });
 
 els.tableCustomToggle.addEventListener("click", toggleCustomTable);
 
 els.searchDialog.addEventListener("close", () => {
+  clearSuggestions();
+  closeSearchPreview();
+  clearTimeout(liveSearchTimer);
+  clearTimeout(typingMirrorTimer);
+  if (searchAbort) searchAbort.abort();
   searchTarget = null;
   els.searchResults.removeAttribute("aria-busy");
+  els.searchResults.classList.remove("is-loading");
+  hideSearchMirrorOnTv();
 });
+
+els.searchResults.addEventListener("scroll", () => {
+  if (!mirrorActive || !lastSearchState.results.length) return;
+  clearTimeout(scrollMirrorTimer);
+  scrollMirrorTimer = setTimeout(() => {
+    void syncSearchMirror({ scrollRatio: getSearchScrollRatio() }, { light: true });
+  }, 60);
+}, { passive: true });
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-search]");
@@ -720,7 +1801,11 @@ document.addEventListener("click", (event) => {
   openSearch(button.dataset.search);
 });
 
-els.form.addEventListener("reset", resetTablePicker);
+els.form.addEventListener("reset", () => {
+  delete els.song1.dataset.videoId;
+  delete els.song2.dataset.videoId;
+  resetTablePicker();
+});
 
 els.form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -735,9 +1820,11 @@ els.form.addEventListener("submit", async (event) => {
     return;
   }
 
-  const songs = [els.song1.value.trim(), els.song2.value.trim()].filter(Boolean);
+  const songs = [els.song1, els.song2]
+    .map((input) => input.dataset.videoId || input.value.trim())
+    .filter(Boolean);
   if (!songs.length) {
-    toast("Isi minimal satu URL lagu.", true);
+    toast("Isi minimal satu lagu terlebih dahulu.", true);
     return;
   }
 
@@ -747,12 +1834,12 @@ els.form.addEventListener("submit", async (event) => {
     await post("/api/tickets", { label, songs });
     els.form.reset();
     els.song1.focus();
-    toast("Kertas diterbitkan. Lagu sedang disiapkan.");
+    toast("Tiket diterbitkan. Lagu sedang disiapkan.");
   } catch (error) {
     toast(error.message, true);
   } finally {
     els.issueButton.disabled = false;
-    els.issueButton.textContent = "Terbitkan dan antrikan";
+    els.issueButton.textContent = "Terbitkan Tiket";
   }
 });
 
@@ -771,6 +1858,23 @@ els.playNext.addEventListener("click", async () => {
     if (latest) render(latest);
   }
 });
+
+if (els.ringBell) {
+  els.ringBell.addEventListener("click", async () => {
+    els.ringBell.disabled = true;
+    try {
+      await post("/api/display/bell", {});
+      toast("Bel panggilan dibunyikan di layar TV.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      setTimeout(() => {
+        if (latest) renderDisplayPrefs(latest);
+        else els.ringBell.disabled = false;
+      }, 1000);
+    }
+  });
+}
 
 // --- Kontrol player (pause/seek/volume) ---
 let volumeTimer = null;
@@ -811,6 +1915,7 @@ els.nowCard.addEventListener("input", (event) => {
   const seek = event.target.closest("[data-player-seek]");
   if (seek) {
     scrubbing = true;
+    setSliderFill(seek);
     const duration = Number(latest?.current?.duration) || 0;
     const value = Number(seek.value);
     const elapsed = els.nowCard.querySelector("[data-player-elapsed]");
@@ -823,6 +1928,7 @@ els.nowCard.addEventListener("input", (event) => {
   const volume = event.target.closest("[data-player-volume]");
   if (volume) {
     volumeInteracting = true;
+    setSliderFill(volume);
     const value = Number(volume.value);
     const label = els.nowCard.querySelector("[data-player-volume-value]");
     if (label) label.textContent = `${value}%`;
@@ -909,7 +2015,7 @@ document.addEventListener("click", async (event) => {
 els.replaceForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!replaceTarget) return;
-  const url = els.replaceUrl.value.trim();
+  const url = els.replaceUrl.dataset.videoId || els.replaceUrl.value.trim();
   if (!url) return;
 
   els.replaceSubmit.disabled = true;
@@ -952,9 +2058,150 @@ function tickClock() {
   });
 }
 
+if (els.gateCopyDevice) {
+  els.gateCopyDevice.addEventListener("click", async () => {
+    const text = els.gateDeviceId?.textContent?.trim() || "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("ID Perangkat disalin.");
+    } catch {
+      toast("Salin manual ID Perangkat di layar.", true);
+    }
+  });
+}
+
+if (els.licenseForm) {
+  els.licenseForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = els.licenseCodeInput.value.trim();
+    if (!code) return;
+    els.licenseSubmit.disabled = true;
+    els.licenseSubmit.textContent = "Memeriksa...";
+    if (els.licenseError) els.licenseError.hidden = true;
+    try {
+      const res = await fetch("/api/license/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Kode aktivasi tidak valid.");
+      els.licenseCodeInput.value = "";
+      toast("Perangkat berhasil diaktivasi.");
+      applyAuthStatus(data.status);
+    } catch (error) {
+      if (els.licenseError) {
+        els.licenseError.textContent = error.message;
+        els.licenseError.hidden = false;
+      }
+    } finally {
+      els.licenseSubmit.disabled = false;
+      els.licenseSubmit.textContent = "Aktifkan Perangkat";
+    }
+  });
+}
+
+if (els.loginForm) {
+  els.loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = els.accessCodeInput.value.replace(/\D/g, "");
+    if (code.length !== 6) {
+      if (els.loginError) {
+        els.loginError.textContent = "Masukkan 6 digit kode akses.";
+        els.loginError.hidden = false;
+      }
+      els.accessCodeInput.focus();
+      return;
+    }
+    els.loginSubmit.disabled = true;
+    els.loginSubmit.textContent = "Memverifikasi...";
+    if (els.loginError) els.loginError.hidden = true;
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, role: "operator" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Kode akses salah.");
+      els.accessCodeInput.value = "";
+      if (applyAuthStatus(data.status)) {
+        operatorBooted = true;
+        void loadTables();
+        connect();
+      }
+    } catch (error) {
+      if (els.loginError) {
+        els.loginError.textContent = error.message;
+        els.loginError.hidden = false;
+      }
+      els.accessCodeInput.select();
+    } finally {
+      els.loginSubmit.disabled = false;
+      els.loginSubmit.textContent = "Masuk Operator";
+    }
+  });
+}
+
+if (els.secCopyCode) {
+  els.secCopyCode.addEventListener("click", async () => {
+    const raw = els.secNextCode?.dataset.raw || els.secNextCode?.textContent?.replace(/\s+/g, "") || "";
+    if (!raw) return;
+    try {
+      await navigator.clipboard.writeText(raw);
+      toast("Kode akses sekali pakai disalin.");
+    } catch {
+      toast(`Kode akses: ${els.secNextCode?.textContent}`, true);
+    }
+  });
+}
+
+if (els.secRotateCode) {
+  els.secRotateCode.addEventListener("click", async () => {
+    els.secRotateCode.disabled = true;
+    try {
+      const data = await post("/api/auth/rotate", {});
+      updateSecurityPanel(data);
+      toast("Kode akses baru dibuat.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      els.secRotateCode.disabled = false;
+    }
+  });
+}
+
+if (els.secRevokeOthers) {
+  els.secRevokeOthers.addEventListener("click", async () => {
+    if (!window.confirm("Keluarkan semua perangkat lain dan buat kode akses baru?")) return;
+    els.secRevokeOthers.disabled = true;
+    try {
+      const data = await post("/api/auth/revoke-all", { keepCurrent: true });
+      updateSecurityPanel(data);
+      toast("Semua perangkat lain telah dikeluarkan.");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      els.secRevokeOthers.disabled = false;
+    }
+  });
+}
+
+if (els.secLogout) {
+  els.secLogout.addEventListener("click", async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Abaikan error jaringan saat keluar.
+    }
+    void bootOperator();
+  });
+}
+
+applyTheme(document.documentElement.dataset.theme);
 tickClock();
 setInterval(tickClock, 30_000);
 renderTablePicker(DEFAULT_TABLES);
 paintPitch();
-void loadTables();
-connect();
+void bootOperator();
