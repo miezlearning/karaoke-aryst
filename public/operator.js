@@ -2075,23 +2075,41 @@ document.addEventListener("click", async (event) => {
     }
 
     if (action === "skip") {
-      if (!window.confirm("Lewati lagu yang sedang diputar?")) return;
+      const ok = await openConfirm({
+        title: "Lewati Lagu Sekarang",
+        message: "Lagu yang sedang berjalan akan dihentikan dan antrian langsung lanjut",
+        confirmLabel: "Lewati Lagu",
+        danger: true,
+      });
+      if (!ok) return;
       await post(`/api/tickets/${ticketId}/skip`);
-      toast("Lagu dilewati.");
+      toast("Lagu dilewati");
       return;
     }
 
     if (action === "noshow") {
-      if (!window.confirm("Tandai tiket ini no-show? Tiket akan keluar dari antrian.")) return;
+      const ok = await openConfirm({
+        title: "Lewati Giliran Tiket",
+        message: "Tiket ini akan dikeluarkan dari antrian aktif karena tamu belum siap",
+        confirmLabel: "Lewati Tiket",
+        danger: true,
+      });
+      if (!ok) return;
       await post(`/api/tickets/${ticketId}/no-show`);
-      toast("Tiket ditandai no-show.");
+      toast("Tiket dilewati");
       return;
     }
 
     if (action === "void") {
-      if (!window.confirm("Batalkan tiket ini? Lagu yang belum diputar akan dilewati.")) return;
+      const ok = await openConfirm({
+        title: "Batalkan Tiket",
+        message: "Tiket dibatalkan dan lagu yang belum diputar tidak akan dijalankan",
+        confirmLabel: "Batalkan Tiket",
+        danger: true,
+      });
+      if (!ok) return;
       await post(`/api/tickets/${ticketId}/void`);
-      toast("Tiket dibatalkan.");
+      toast("Tiket dibatalkan");
     }
   } catch (error) {
     toast(error.message, true);
