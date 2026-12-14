@@ -3109,8 +3109,10 @@ async function handleRequest(request, response) {
     }
     advanceDeadline = 0;
     const settings = state.settings;
+    const bgm = state.bgm;
     state = freshState();
     state.settings = settings;
+    state.bgm = bgm;
     lastDisplaySeen = 0;
     lastDisplayPlayingAt = 0;
     activeDisplayId = null;
