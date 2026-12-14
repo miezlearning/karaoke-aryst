@@ -2391,16 +2391,32 @@ async function handleRequest(request, response) {
 
   if (method === "POST" && pathname === "/api/play/next") {
     if (state.current) {
-      return sendJson(response, 409, {
-        error: "Masih ada lagu yang sedang diputar.",
+      const upcoming = peekNextSlot();
+      if (!upcoming) {
+        return sendJson(response, 409, {
+          error: "Belum ada lagu berikutnya di antrian.",
+          current: currentView(),
+        });
+      }
+      if (!upcoming.ready) {
+        return sendJson(response, 202, {
+          waiting: true,
+          message: "Lagu berikutnya masih disiapkan. Tunggu sebentar sebelum lanjut.",
+        });
+      }
+      finishCurrent("skipped");
+      advance();
+      return sendJson(response, 200, {
+        ok: true,
+        advanced: true,
         current: currentView(),
       });
     }
     advance();
-    if (state.current) return sendJson(response, 200, { current: currentView() });
+    if (state.current) return sendJson(response, 200, { ok: true, current: currentView() });
     return sendJson(response, 202, {
       waiting: true,
-      message: "Belum ada lagu yang siap. Tunggu proses unduh selesai.",
+      message: "Belum ada lagu siap. Tunggu proses unduh selesai.",
     });
   }
 
