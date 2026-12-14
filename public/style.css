@@ -464,6 +464,59 @@ input[type="range"]:not(:disabled) {
   font-weight: 600;
 }
 
+.now-empty-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.now-bgm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink-card-line);
+}
+
+.now-bgm-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--ink-card-muted);
+  font-size: 14px;
+}
+
+.now-bgm-info strong {
+  color: var(--ink-card-text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34ch;
+}
+
+.now-bgm-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-card-muted);
+}
+
+.now-bgm-dot.is-playing {
+  background: var(--accent);
+}
+
+.now-bgm-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .now-active {
   display: flex;
   flex-direction: column;
