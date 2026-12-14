@@ -1,9 +1,12 @@
 const video = document.querySelector("#video");
+const bgmAudio = document.querySelector("#bgm-audio");
 const idle = document.querySelector("#idle");
 const idleClock = document.querySelector("#idle-clock");
 const idleKicker = document.querySelector("#idle-kicker");
 const idleSteps = document.querySelector("#idle-steps");
 const idleQueue = document.querySelector("#idle-queue");
+const idleBgm = document.querySelector("#idle-bgm");
+const idleBgmTitle = document.querySelector("#idle-bgm-title");
 const tvClock = document.querySelector("#tv-clock");
 const screenDock = document.querySelector("#screen-dock");
 const dockNowNum = document.querySelector("#dock-now-num");
@@ -639,6 +642,17 @@ function connect() {
       // Abaikan frame rusak; laporan berkala berikutnya akan menyusul.
     }
   });
+  events.addEventListener("bgm", (event) => {
+    try {
+      const bgm = JSON.parse(event.data);
+      if (state) {
+        state.bgm = bgm;
+        syncBgm({ ...state, bgm });
+      }
+    } catch {
+      // Abaikan frame rusak.
+    }
+  });
   events.addEventListener("search_mirror", (event) => {
     try {
       const mirror = JSON.parse(event.data);
@@ -673,6 +687,82 @@ function updateTvClock() {
 updateTvClock();
 setInterval(updateTvClock, 15000);
 
+let currentBgmTrackId = null;
+let bgmEndedId = null;
+let bgmPendingSeek = 0;
+let appliedBgmSeekId = 0;
+let lastBgmProgressAt = 0;
+
+function seekBgmTo(position) {
+  if (!bgmAudio) return;
+  const target = Math.max(0, Number(position) || 0);
+  if (bgmAudio.readyState < 1) {
+    bgmPendingSeek = target;
+    return;
+  }
+  const dur = Number.isFinite(bgmAudio.duration) && bgmAudio.duration > 0 ? bgmAudio.duration : 0;
+  const safe = dur > 0 ? Math.min(target, Math.max(0, dur - 1)) : target;
+  try {
+    bgmAudio.currentTime = safe;
+    bgmPendingSeek = 0;
+  } catch {
+    bgmPendingSeek = target;
+  }
+}
+
+function stopBgm() {
+  if (idleBgm) idleBgm.hidden = true;
+  if (!bgmAudio || !currentBgmTrackId) return;
+  bgmAudio.pause();
+  bgmAudio.removeAttribute("src");
+  bgmAudio.load();
+  currentBgmTrackId = null;
+  bgmEndedId = null;
+  bgmPendingSeek = 0;
+}
+
+function syncBgm(nextState) {
+  if (!bgmAudio) return;
+  const bgm = nextState?.bgm || {};
+  const track = !nextState?.current ? bgm.playingTrack : null;
+  const vol = Number(bgm.volume);
+  bgmAudio.volume = Number.isFinite(vol) ? Math.max(0.1, Math.min(1, vol / 100)) : 0.35;
+  bgmAudio.muted = Boolean(nextState?.playback?.muted);
+
+  if (!track) {
+    stopBgm();
+    return;
+  }
+
+  if (idleBgm) idleBgm.hidden = false;
+  if (idleBgmTitle) idleBgmTitle.textContent = track.title || "Musik Latar";
+
+  const nextSeekId = Number(bgm.seekId) || 0;
+  if (currentBgmTrackId !== track.id) {
+    currentBgmTrackId = track.id;
+    bgmEndedId = null;
+    appliedBgmSeekId = nextSeekId;
+    bgmPendingSeek = Math.max(0, Number(bgm.position) || 0);
+    bgmAudio.src = track.mediaUrl;
+    bgmAudio.load();
+  } else if (nextSeekId !== appliedBgmSeekId) {
+    appliedBgmSeekId = nextSeekId;
+    bgmEndedId = null;
+    seekBgmTo(bgm.position);
+  }
+
+  if (unlocked) {
+    if (bgmAudio.paused) {
+      if (bgmPendingSeek > 0.5 && bgmAudio.readyState < 1) {
+        return;
+      }
+      void bgmAudio.play().catch(() => showUnlock());
+    }
+  } else {
+    showUnlock();
+  }
+}
+
 function render(nextState) {
   const current = nextState.current;
   document.body.classList.toggle("has-current", Boolean(current));
@@ -680,6 +770,7 @@ function render(nextState) {
 
   renderSearchMirror(nextState.searchMirror);
   renderDock(nextState);
+  syncBgm(nextState);
 
   if (current) {
     clearIdleTimer();
@@ -896,11 +987,56 @@ video.addEventListener("error", () => {
   });
 });
 
+if (bgmAudio) {
+  bgmAudio.addEventListener("loadedmetadata", () => {
+    if (bgmPendingSeek > 0.5) {
+      seekBgmTo(bgmPendingSeek);
+    }
+    if (unlocked && bgmAudio.paused && state?.bgm?.playingTrack && !state?.current) {
+      void bgmAudio.play().catch(() => showUnlock());
+    }
+  });
+
+  bgmAudio.addEventListener("timeupdate", () => {
+    const track = state?.bgm?.playingTrack;
+    if (!track || state?.current || bgmAudio.paused || !currentBgmTrackId) return;
+    if (Date.now() - lastBgmProgressAt < 1000) return;
+    lastBgmProgressAt = Date.now();
+    void post("/api/bgm/progress", {
+      trackId: currentBgmTrackId,
+      position: Math.max(0, Number(bgmAudio.currentTime) || 0),
+    }).catch(() => {});
+  });
+
+  bgmAudio.addEventListener("ended", () => {
+    const track = state?.bgm?.playingTrack;
+    if (!track || state?.current) return;
+    if (bgmEndedId === track.id) return;
+    bgmEndedId = track.id;
+    void post("/api/bgm/next", { fromTrackId: track.id }).catch(() => {
+      bgmEndedId = null;
+    });
+  });
+
+  bgmAudio.addEventListener("error", () => {
+    const track = state?.bgm?.playingTrack;
+    if (!track || state?.current || bgmEndedId === track.id) return;
+    bgmEndedId = track.id;
+    void post("/api/bgm/next", { fromTrackId: track.id }).catch(() => {
+      bgmEndedId = null;
+    });
+  });
+}
+
 unlockButton.addEventListener("click", () => {
   hideUnlock();
   void keepAwake();
-  void reportProgress();
-  void playCurrent();
+  if (state?.current) {
+    void reportProgress();
+    void playCurrent();
+  } else if (bgmAudio && state?.bgm?.playingTrack) {
+    void bgmAudio.play().catch(() => {});
+  }
 });
 
 document.addEventListener("dblclick", () => {
