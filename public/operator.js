@@ -28,7 +28,9 @@ const els = {
   addNextTable: document.querySelector("#add-next-table"),
   resetTables: document.querySelector("#reset-tables"),
   settingsChimeToggle: document.querySelector("#settings-chime-toggle"),
+  settingsCrossfadeToggle: document.querySelector("#settings-crossfade-toggle"),
   tickerModeDesc: document.querySelector("#ticker-mode-desc"),
+  introModeDesc: document.querySelector("#intro-mode-desc"),
   cacheModeDesc: document.querySelector("#cache-mode-desc"),
   cacheUsageText: document.querySelector("#cache-usage-text"),
   clearCacheBtn: document.querySelector("#clear-cache-btn"),
@@ -268,6 +270,11 @@ const TICKER_MODE_DESC = {
   smart: "Bar antrian tampil otomatis di awal lagu, saat tiket masuk, saat dijeda, dan 25 detik menjelang selesai",
   always: "Bar antrian selalu tampil di bagian bawah layar TV tanpa menutupi lirik",
   off: "Bar antrian disembunyikan dari TV. Bel panggil tetap bisa dibunyikan manual",
+};
+const INTRO_MODE_DESC = {
+  smart: "8 detik saat ganti meja, 4 detik sebelum lagu kedua dimulai",
+  short: "5 detik untuk setiap pergantian lagu maupun meja",
+  off: "Langsung putar tanpa hitungan mundur",
 };
 const CACHE_MODE_DESC = {
   0: "Video otomatis dihapus setelah selesai diputar dan tidak sedang antri",
@@ -748,12 +755,30 @@ function renderSettings(state) {
     els.tickerModeDesc.textContent = TICKER_MODE_DESC[mode] || TICKER_MODE_DESC.smart;
   }
 
+  const introMode = settings.introMode || "smart";
+  for (const btn of document.querySelectorAll("[data-intro-mode]")) {
+    const active = btn.dataset.introMode === introMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.introModeDesc) {
+    els.introModeDesc.textContent = INTRO_MODE_DESC[introMode] || INTRO_MODE_DESC.smart;
+  }
+
   const chimeEnabled = settings.chimeEnabled !== false;
   if (els.settingsChimeToggle) {
     els.settingsChimeToggle.setAttribute("aria-pressed", String(chimeEnabled));
     els.settingsChimeToggle.classList.toggle("primary", chimeEnabled);
     els.settingsChimeToggle.classList.toggle("surface", !chimeEnabled);
     els.settingsChimeToggle.textContent = chimeEnabled ? "Aktif" : "Nonaktif";
+  }
+
+  const crossfadeEnabled = settings.crossfadeEnabled !== false;
+  if (els.settingsCrossfadeToggle) {
+    els.settingsCrossfadeToggle.setAttribute("aria-pressed", String(crossfadeEnabled));
+    els.settingsCrossfadeToggle.classList.toggle("primary", crossfadeEnabled);
+    els.settingsCrossfadeToggle.classList.toggle("surface", !crossfadeEnabled);
+    els.settingsCrossfadeToggle.textContent = crossfadeEnabled ? "Aktif" : "Nonaktif";
   }
 
   const maxHeight = Number(settings.maxHeight) || 1080;
@@ -956,11 +981,26 @@ function render(state) {
   }
 }
 
+let opIntroTimer = null;
+let opIntroKey = null;
+let opIntroEndsAt = 0;
+let opIntroMaxSec = 8;
+
+function stopOpIntroTimer() {
+  if (opIntroTimer) {
+    clearInterval(opIntroTimer);
+    opIntroTimer = null;
+  }
+  opIntroKey = null;
+  opIntroEndsAt = 0;
+}
+
 function renderNow(state) {
   const current = state.current;
+  const intro = !current ? state.intro : null;
   const upcoming = getUpcomingSlot(state);
   if (els.playNext) {
-    const showStart = !current && Boolean(upcoming);
+    const showStart = !current && !intro && Boolean(upcoming);
     els.playNext.hidden = !showStart;
     els.playNext.disabled = !showStart || !upcoming?.ready;
     if (showStart && upcoming) {
@@ -970,6 +1010,51 @@ function renderNow(state) {
         : "Tunggu unduhan lagu selesai";
     }
   }
+
+  if (intro) {
+    nowCardKey = null;
+    scrubbing = false;
+    volumeInteracting = false;
+    const key = `${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
+    if (key !== opIntroKey) {
+      opIntroKey = key;
+      opIntroMaxSec = Math.max(1, Number(intro.totalSec) || 8);
+      const remMs = Number.isFinite(Number(intro.remainingMs))
+        ? Math.max(0, Number(intro.remainingMs))
+        : opIntroMaxSec * 1000;
+      opIntroEndsAt = performance.now() + remMs;
+      const remSec = Math.max(1, Math.min(opIntroMaxSec, Math.ceil(remMs / 1000)));
+      els.nowCard.innerHTML = `
+        <div class="intro-deck-card">
+          <div class="intro-deck-main">
+            <div class="intro-deck-count" id="op-intro-count">${remSec}</div>
+            <div class="now-empty-copy">
+              <strong>#${padNumber(intro.number)} · ${escapeHtml(intro.label)} · Lagu ${intro.slotNo}</strong>
+              <span>${escapeHtml(intro.title)} · ${intro.sameTicket ? "Lagu ke-2 bersiap mulai" : "Tamu bersiap ke mic"}</span>
+            </div>
+          </div>
+          <div class="intro-deck-actions">
+            <button class="btn primary small" type="button" id="op-start-now">${ICONS.play}<span>Mulai Sekarang</span></button>
+            <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${intro.ticketId}">${ICONS.skip}<span>Lewati</span></button>
+          </div>
+        </div>
+      `;
+      if (opIntroTimer) clearInterval(opIntroTimer);
+      opIntroTimer = setInterval(() => {
+        const el = document.querySelector("#op-intro-count");
+        if (!el || !latest?.intro || latest?.current) {
+          stopOpIntroTimer();
+          return;
+        }
+        el.textContent = String(
+          Math.max(1, Math.min(opIntroMaxSec, Math.ceil((opIntroEndsAt - performance.now()) / 1000))),
+        );
+      }, 100);
+    }
+    return;
+  }
+
+  stopOpIntroTimer();
 
   if (!current) {
     nowCardKey = null;
@@ -1210,13 +1295,14 @@ function renderQueue(state) {
   els.queueList.innerHTML = state.queue
     .map((ticket) => {
       const current = state.current?.ticketId === ticket.id;
-      const stateLabel = current ? "Diputar" : TICKET_STATUS[ticket.status] || ticket.status;
+      const isIntro = state.intro?.ticketId === ticket.id;
+      const stateLabel = current ? "Diputar" : isIntro ? "Bersiap" : TICKET_STATUS[ticket.status] || ticket.status;
       const slots = [...ticket.slots]
         .sort((a, b) => a.slotNo - b.slotNo)
         .map((slot) => renderSlot(ticket, slot))
         .join("");
 
-      const actions = current
+      const actions = current || isIntro
         ? `
           <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
@@ -1226,7 +1312,7 @@ function renderQueue(state) {
         `;
 
       return `
-        <article class="ticket-card ${current ? "is-current" : ""}" data-ticket="${ticket.id}">
+        <article class="ticket-card ${current || isIntro ? "is-current" : ""}" data-ticket="${ticket.id}">
           <div class="ticket-top">
             <div class="ticket-ident">
               <span class="ticket-number">${padNumber(ticket.number)}</span>
@@ -1930,6 +2016,28 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const introBtn = event.target.closest("[data-intro-mode]");
+  if (introBtn) {
+    const mode = introBtn.dataset.introMode;
+    const labelMap = {
+      smart: "Jeda diatur ke Normal (8 dtk ganti meja, 4 dtk lagu ke-2)",
+      short: "Jeda diatur ke 5 detik setiap pergantian lagu",
+      off: "Jeda hitungan mundur dimatikan",
+    };
+    void updateSettings({ introMode: mode }, labelMap[mode] || "Pengaturan jeda diperbarui");
+    return;
+  }
+
+  const startNowBtn = event.target.closest("#op-start-now");
+  if (startNowBtn) {
+    startNowBtn.disabled = true;
+    void post("/api/play/start-now", {}).catch((error) => {
+      toast(error.message, true);
+      startNowBtn.disabled = false;
+    });
+    return;
+  }
+
   const heightBtn = event.target.closest("[data-max-height]");
   if (heightBtn) {
     const maxHeight = Number(heightBtn.dataset.maxHeight);
@@ -1964,6 +2072,16 @@ if (els.settingsChimeToggle) {
   els.settingsChimeToggle.addEventListener("click", () => {
     const next = !(latest?.settings?.chimeEnabled !== false);
     void updateSettings({ chimeEnabled: next }, next ? "Bel otomatis di TV dinyalakan." : "Bel otomatis di TV dimatikan.");
+  });
+}
+
+if (els.settingsCrossfadeToggle) {
+  els.settingsCrossfadeToggle.addEventListener("click", () => {
+    const next = !(latest?.settings?.crossfadeEnabled !== false);
+    void updateSettings(
+      { crossfadeEnabled: next },
+      next ? "Efek transisi audio dinyalakan." : "Efek transisi audio dimatikan.",
+    );
   });
 }
 
