@@ -615,6 +615,127 @@
       </div>
     </dialog>
 
+    <dialog id="bgm-dialog" class="bgm-dialog" aria-labelledby="bgm-dialog-title">
+      <div class="dialog-body bgm-dialog-body">
+        <div class="search-dialog-head">
+          <h2 id="bgm-dialog-title">Musik Latar</h2>
+          <span class="queue-count" id="bgm-track-count">0 Lagu</span>
+        </div>
+        <p class="muted" id="bgm-mode-desc">
+          Diputar otomatis di TV saat panggung kosong, berhenti otomatis saat ada antrian karaoke
+        </p>
+
+        <div class="bgm-player-card">
+          <div class="bgm-player-head">
+            <img id="bgm-player-thumb" class="bgm-player-thumb" src="/karist-logo.svg" alt="" width="76" height="44" />
+            <div class="bgm-player-meta">
+              <div class="bgm-player-status">
+                <span class="now-bgm-dot" id="bgm-player-dot" aria-hidden="true"></span>
+                <span id="bgm-player-state-text">Musik Latar Mati</span>
+              </div>
+              <strong class="bgm-player-title" id="bgm-player-title">Belum ada lagu dipilih</strong>
+            </div>
+          </div>
+
+          <div class="bgm-scrubber">
+            <input
+              id="bgm-seek-slider"
+              class="custom-slider"
+              type="range"
+              min="0"
+              max="0"
+              step="1"
+              value="0"
+              aria-label="Posisi musik latar"
+              style="--pct: 0%"
+              disabled
+            />
+            <div class="player-times">
+              <span id="bgm-elapsed">0:00</span>
+              <span id="bgm-remaining">-0:00</span>
+            </div>
+          </div>
+
+          <div class="bgm-controls-row">
+            <div class="bgm-transport">
+              <button
+                class="btn small deck-btn bgm-icon-btn"
+                type="button"
+                id="bgm-prev-btn"
+                aria-label="Lagu Sebelumnya"
+                title="Lagu Sebelumnya"
+                disabled
+              >
+                <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <rect x="2.5" y="3.2" width="1.8" height="9.6" rx="0.6"/>
+                  <path d="M13 3.2v9.6L5.5 8 13 3.2Z"/>
+                </svg>
+              </button>
+              <button class="btn primary small bgm-play-btn" type="button" id="bgm-toggle" aria-pressed="false">
+                <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="M4.2 3.2v9.6L12.5 8 4.2 3.2Z"/>
+                </svg>
+                <span>Putar</span>
+              </button>
+              <button
+                class="btn small deck-btn bgm-icon-btn"
+                type="button"
+                id="bgm-next-btn"
+                aria-label="Lagu Berikutnya"
+                title="Lagu Berikutnya"
+                disabled
+              >
+                <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="M3 3.2v9.6L10.5 8 3 3.2Z"/>
+                  <rect x="11.7" y="3.2" width="1.8" height="9.6" rx="0.6"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="bgm-vol-row">
+              <svg class="ico bgm-vol-ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5z"/>
+                <path d="M11.2 5.7a3.2 3.2 0 0 1 0 4.6"/>
+              </svg>
+              <input
+                id="bgm-volume-slider"
+                class="custom-slider"
+                type="range"
+                min="10"
+                max="100"
+                step="1"
+                value="35"
+                aria-label="Volume Musik Latar"
+                style="--pct: 28%"
+              />
+              <span class="bgm-vol-value" id="bgm-volume-value">35%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="bgm-section-head">
+          <strong>Daftar Lagu Latar</strong>
+          <span class="muted">Diputar bergantian secara berulang</span>
+        </div>
+
+        <div id="bgm-track-list" class="bgm-track-list"></div>
+
+        <form id="bgm-add-form" class="settings-add-form">
+          <label for="bgm-url-input" class="sr-only">Lagu Latar</label>
+          <input
+            class="input"
+            id="bgm-url-input"
+            placeholder="Tempel tautan lagu atau klik Cari"
+          />
+          <button class="btn ghost" type="button" data-search="bgm">Cari</button>
+          <button class="btn primary" type="submit" id="bgm-add-btn">Tambah</button>
+        </form>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" type="button" id="bgm-close">Tutup</button>
+      </div>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="/operator.js" type="module"></script>
   </body>
