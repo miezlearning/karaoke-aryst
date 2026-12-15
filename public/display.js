@@ -1132,7 +1132,7 @@ function renderIntro(nextState) {
     if (introKicker) introKicker.textContent = "No Antrian Berikutnya";
     if (introTicket) introTicket.hidden = true;
     if (introCallout) introCallout.hidden = false;
-    if (introTicketNum) introTicketNum.textContent = `#${padNumber(intro.number)}`;
+    if (introTicketNum) introTicketNum.textContent = padNumber(intro.number);
     if (introTicketLabel) introTicketLabel.textContent = intro.label;
     if (introSub) introSub.textContent = "Bersiap ke mic — lagu segera dimulai";
   }
