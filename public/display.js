@@ -90,6 +90,7 @@ let dockTimer = null;
 let dockRevealUntil = 0;
 let lastProgressSentAt = 0;
 let audioCtx = null;
+let audioSuspendTimer = null;
 let lastChimedTicketId = null;
 let endingChimedKey = null;
 let lastTickerKey = "";
@@ -100,6 +101,9 @@ let videoNeedsFadeIn = false;
 let videoPauseFading = false;
 let videoTransitioning = false;
 let videoTailFading = false;
+let activeHls = null;
+let activeHlsFallbackMediaUrl = "";
+let mediaFallbackGuardUntil = 0;
 
 function isCrossfadeEnabled() {
   return state?.displayPrefs?.crossfadeEnabled !== false;
@@ -188,85 +192,101 @@ function showUnlock() {
 function hideUnlock() {
   unlocked = true;
   unlock.hidden = true;
-  unlockAudio();
 }
 
-function unlockAudio() {
+function scheduleAudioSuspend(delayMs = 1500) {
+  clearTimeout(audioSuspendTimer);
+  audioSuspendTimer = setTimeout(() => {
+    audioSuspendTimer = null;
+    if (audioCtx && audioCtx.state === "running") {
+      void audioCtx.suspend().catch(() => {});
+    }
+  }, delayMs);
+}
+
+async function ensureAudioReady() {
+  clearTimeout(audioSuspendTimer);
+  audioSuspendTimer = null;
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) return null;
     if (!audioCtx) audioCtx = new AudioCtx();
     if (audioCtx.state === "suspended") {
-      void audioCtx.resume();
+      await audioCtx.resume();
     }
+    return audioCtx.state === "running" ? audioCtx : null;
   } catch {
-    // Abaikan jika Web Audio diblokir browser.
+    return null;
   }
 }
 
 function playBellChime() {
   if (video.muted) return;
-  try {
-    unlockAudio();
-    if (!audioCtx || audioCtx.state !== "running") return;
-    const now = audioCtx.currentTime + 0.02;
-    const gainLevel = Math.max(0.18, Math.min(0.42, (Number(video.volume) || 1) * 0.35));
-    const notes = [
-      { freq: 659.25, start: now, dur: 0.45 },
-      { freq: 523.25, start: now + 0.22, dur: 0.65 },
-    ];
-    for (const note of notes) {
-      const oscSine = audioCtx.createOscillator();
-      const oscTri = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      oscSine.type = "sine";
-      oscTri.type = "triangle";
-      oscSine.frequency.setValueAtTime(note.freq, note.start);
-      oscTri.frequency.setValueAtTime(note.freq * 2, note.start);
+  void ensureAudioReady().then((ctx) => {
+    if (!ctx || video.muted) return;
+    try {
+      const now = ctx.currentTime + 0.02;
+      const gainLevel = Math.max(0.18, Math.min(0.42, (Number(video.volume) || 1) * 0.35));
+      const notes = [
+        { freq: 659.25, start: now, dur: 0.45 },
+        { freq: 523.25, start: now + 0.22, dur: 0.65 },
+      ];
+      for (const note of notes) {
+        const oscSine = ctx.createOscillator();
+        const oscTri = ctx.createOscillator();
+        const gain = ctx.createGain();
+        oscSine.type = "sine";
+        oscTri.type = "triangle";
+        oscSine.frequency.setValueAtTime(note.freq, note.start);
+        oscTri.frequency.setValueAtTime(note.freq * 2, note.start);
 
-      const triGain = audioCtx.createGain();
-      triGain.gain.setValueAtTime(0.16, note.start);
+        const triGain = ctx.createGain();
+        triGain.gain.setValueAtTime(0.16, note.start);
 
-      gain.gain.setValueAtTime(0.0001, note.start);
-      gain.gain.linearRampToValueAtTime(gainLevel, note.start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, note.start + note.dur);
+        gain.gain.setValueAtTime(0.0001, note.start);
+        gain.gain.linearRampToValueAtTime(gainLevel, note.start + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, note.start + note.dur);
 
-      oscSine.connect(gain);
-      oscTri.connect(triGain);
-      triGain.connect(gain);
-      gain.connect(audioCtx.destination);
+        oscSine.connect(gain);
+        oscTri.connect(triGain);
+        triGain.connect(gain);
+        gain.connect(ctx.destination);
 
-      oscSine.start(note.start);
-      oscTri.start(note.start);
-      oscSine.stop(note.start + note.dur + 0.02);
-      oscTri.stop(note.start + note.dur + 0.02);
+        oscSine.start(note.start);
+        oscTri.start(note.start);
+        oscSine.stop(note.start + note.dur + 0.02);
+        oscTri.stop(note.start + note.dur + 0.02);
+      }
+      scheduleAudioSuspend(1500);
+    } catch {
+      // Abaikan bila playback chime terhambat kebijakan audio.
     }
-  } catch {
-    // Abaikan bila playback chime terhambat kebijakan audio.
-  }
+  });
 }
 
 function playCountdownTick(digit) {
-  if (!unlocked || video.muted) return;
-  try {
-    unlockAudio();
-    if (!audioCtx || audioCtx.state !== "running") return;
-    const now = audioCtx.currentTime + 0.01;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(digit === 1 ? 1046.5 : 783.99, now);
-    const level = Math.max(0.08, Math.min(0.24, (Number(video.volume) || 1) * 0.22));
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(level, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.11);
-  } catch {
-    // Abaikan bila audio belum diizinkan.
-  }
+  if (!unlocked || video.muted || state?.displayPrefs?.chimeEnabled === false) return;
+  void ensureAudioReady().then((ctx) => {
+    if (!ctx || !unlocked || video.muted || state?.displayPrefs?.chimeEnabled === false) return;
+    try {
+      const now = ctx.currentTime + 0.01;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(digit === 1 ? 1046.5 : 783.99, now);
+      const level = Math.max(0.08, Math.min(0.24, (Number(video.volume) || 1) * 0.22));
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      scheduleAudioSuspend(1500);
+    } catch {
+      // Abaikan bila audio belum diizinkan.
+    }
+  });
 }
 
 function showBellBanner(bell) {
@@ -460,7 +480,14 @@ async function playCurrent({ resumeFade = false } = {}) {
     if (useFadeIn && !videoPauseFading && !videoTransitioning && !state?.playback?.paused) {
       fadeMediaVolume(video, targetVol, fadeMs);
     }
-  } catch {
+  } catch (error) {
+    if (
+      error?.name === "AbortError" ||
+      error?.name === "NotSupportedError" ||
+      (activeHls && error?.name !== "NotAllowedError")
+    ) {
+      return;
+    }
     showUnlock();
   }
 }
@@ -725,14 +752,18 @@ function renderDock(nextState) {
   }
 
   if (dockNowNum) dockNowNum.textContent = `#${padNumber(current.number)}`;
-  if (dockNowTable) dockNowTable.textContent = `${current.label} · Lagu ${current.slotNo}`;
+  if (dockNowTable) dockNowTable.textContent = `${current.label} · Lagu ${current.songNumber || current.slotNo}`;
   if (dockNowTitle) {
     dockNowTitle.textContent = current.title;
     dockNowTitle.title = current.title;
   }
 
   const upcoming = [];
-  const tickets = [...(nextState.queue || [])].sort((a, b) => a.number - b.number);
+  const tickets = [...(nextState.queue || [])].sort(
+    (a, b) =>
+      (Number(a.queueOrder ?? a.number) || 0) - (Number(b.queueOrder ?? b.number) || 0) ||
+      a.number - b.number,
+  );
   const currentTicket = tickets.find((t) => t.id === current.ticketId);
   if (currentTicket) {
     const laterSlot = [...(currentTicket.slots || [])]
@@ -1115,9 +1146,7 @@ function renderIntro(nextState) {
 
   if (!videoTransitioning && preloadedIntroUrl !== intro.mediaUrl) {
     preloadedIntroUrl = intro.mediaUrl;
-    video.pause();
-    video.src = intro.mediaUrl;
-    video.load();
+    setVideoMedia(intro.mediaUrl, intro.hlsUrl);
   }
 
   if (isSameTicket) {
@@ -1180,6 +1209,100 @@ function renderIntro(nextState) {
   }
 }
 
+function destroyActiveHls() {
+  const hls = activeHls;
+  activeHls = null;
+  activeHlsFallbackMediaUrl = "";
+  if (!hls) return;
+  try {
+    hls.destroy();
+  } catch {
+    // Abaikan pembersihan instance lama.
+  }
+}
+
+function clearVideoMedia() {
+  destroyActiveHls();
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+}
+
+function fallbackToProgressiveMedia(hls, mediaUrl) {
+  if (hls !== activeHls) return;
+  const fallbackUrl = mediaUrl || activeHlsFallbackMediaUrl;
+  const resumeTo =
+    Number.isFinite(video.currentTime) && video.currentTime > 0.5 ? video.currentTime : 0;
+  mediaFallbackGuardUntil = Date.now() + 1500;
+  destroyActiveHls();
+  if (!fallbackUrl) return;
+  if (resumeTo > 0.5) resumeAt = Math.max(resumeAt, resumeTo);
+  video.src = fallbackUrl;
+  video.load();
+  const isActiveCurrent =
+    state?.current && currentKey && getCurrentKeyFor(state.current) === currentKey;
+  if (isActiveCurrent && unlocked && !state.playback?.paused && !video.ended) {
+    if (resumeAt > 0.5 && video.readyState < 1) playAfterSeek = true;
+    void playCurrent({ resumeFade: true }).catch(() => {});
+  }
+}
+
+function attachHlsMedia(mediaUrl, hlsUrl) {
+  if (typeof Hls === "undefined" || !Hls.isSupported()) {
+    video.src = mediaUrl;
+    video.load();
+    return;
+  }
+  video.removeAttribute("src");
+  video.load();
+
+  const hls = new Hls({
+    enableWorker: true,
+    backBufferLength: 30,
+  });
+  activeHls = hls;
+  activeHlsFallbackMediaUrl = mediaUrl;
+  let mediaRecovered = false;
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    if (hls !== activeHls || !data?.fatal) return;
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+      mediaRecovered = true;
+      try {
+        hls.recoverMediaError();
+        return;
+      } catch {
+        // Turun ke aliran progresif di bawah.
+      }
+    }
+    fallbackToProgressiveMedia(hls, mediaUrl);
+  });
+  hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+    if (hls === activeHls) hls.loadSource(hlsUrl);
+  });
+  hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    if (hls !== activeHls) return;
+    if (!state?.current || !currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
+    if (unlocked && !state.playback?.paused && video.paused && !video.ended) {
+      void playCurrent();
+    }
+  });
+  hls.attachMedia(video);
+}
+
+function setVideoMedia(mediaUrl, hlsUrl = null) {
+  if (!mediaUrl) {
+    clearVideoMedia();
+    return;
+  }
+  destroyActiveHls();
+  if (hlsUrl) {
+    attachHlsMedia(mediaUrl, hlsUrl);
+    return;
+  }
+  video.src = mediaUrl;
+  video.load();
+}
+
 function getCurrentKeyFor(current) {
   if (!current) return null;
   return `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt}`;
@@ -1200,9 +1323,7 @@ function applyVideoState(nextState) {
     screenPause.hidden = true;
     if (preloadedIntroUrl !== intro.mediaUrl) {
       preloadedIntroUrl = intro.mediaUrl;
-      video.pause();
-      video.src = intro.mediaUrl;
-      video.load();
+      setVideoMedia(intro.mediaUrl, intro.hlsUrl);
     }
     applyPlayback(nextState.playback);
   } else {
@@ -1221,9 +1342,7 @@ function applyVideoState(nextState) {
     } else {
       if (preloadedIntroUrl) {
         preloadedIntroUrl = null;
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
+        clearVideoMedia();
       }
       showIdle();
       renderIdle(nextState);
@@ -1300,8 +1419,7 @@ function loadCurrent(current) {
   const alreadyPreloaded = preloadedIntroUrl === current.mediaUrl;
   preloadedIntroUrl = null;
   if (!alreadyPreloaded) {
-    video.src = current.mediaUrl;
-    video.load();
+    setVideoMedia(current.mediaUrl, current.hlsUrl);
   }
   if (unlocked) {
     if (playback?.paused) {
@@ -1347,9 +1465,7 @@ function releaseVideo() {
   endedKey = null;
   errorKey = null;
   progressBar.style.width = "0%";
-  video.pause();
-  video.removeAttribute("src");
-  video.load();
+  clearVideoMedia();
 }
 
 function renderIdle(nextState) {
@@ -1388,7 +1504,11 @@ function getNextItem(nextState) {
   const current = nextState.current;
   if (!current) return null;
 
-  const tickets = [...nextState.queue].sort((a, b) => a.number - b.number);
+  const tickets = [...nextState.queue].sort(
+    (a, b) =>
+      (Number(a.queueOrder ?? a.number) || 0) - (Number(b.queueOrder ?? b.number) || 0) ||
+      a.number - b.number,
+  );
   const currentTicket = tickets.find((ticket) => ticket.id === current.ticketId);
 
   if (currentTicket) {
@@ -1498,6 +1618,7 @@ video.addEventListener("ended", () => {
 });
 
 video.addEventListener("error", () => {
+  if (activeHls || Date.now() < mediaFallbackGuardUntil) return;
   if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
   errorKey = currentKey;
   const message = video.error?.message || "Video gagal diputar.";
