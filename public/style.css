@@ -3064,68 +3064,6 @@ body.display:not(.has-current) .screen-bell {
   line-height: 1.35;
 }
 
-/* Banner antrian berikutnya: angka dibaca dari jauh, scrim gelap di belakang teks */
-.next-banner {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: clamp(16px, 3vh, 36px) 24px clamp(40px, 7vh, 84px);
-  background: linear-gradient(
-    to bottom,
-    rgba(4, 7, 11, 0.95) 0%,
-    rgba(4, 7, 11, 0.9) 55%,
-    rgba(4, 7, 11, 0.78) 80%,
-    rgba(4, 7, 11, 0) 100%
-  );
-  color: #f8fafc;
-  text-align: center;
-  pointer-events: none;
-}
-
-.next-banner[hidden] {
-  display: none;
-}
-
-.next-banner-kicker {
-  font-size: clamp(22px, 3vw, 44px);
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
-}
-
-.next-banner-number {
-  font-family: var(--font-mono);
-  font-size: clamp(120px, 21vw, 340px);
-  font-weight: 600;
-  line-height: 1.02;
-  color: #c8f526;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.6);
-}
-
-.next-banner-label {
-  font-size: clamp(26px, 3.6vw, 58px);
-  font-weight: 700;
-  line-height: 1.15;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
-}
-
-.next-banner-cta {
-  font-size: clamp(20px, 2.6vw, 40px);
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #c8f526;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
-}
-
 /* Lightweight GPU-Only Stage Intro Countdown Motion */
 
 .screen-intro {
@@ -3134,7 +3072,7 @@ body.display:not(.has-current) .screen-bell {
   z-index: 20;
   display: grid;
   place-items: center;
-  padding: clamp(20px, 4vw, 48px);
+  padding: clamp(16px, 3vh, 36px) clamp(20px, 4vw, 48px);
   background: #090c10;
   color: #f8fafc;
 }
@@ -3147,8 +3085,8 @@ body.display:not(.has-current) .screen-bell {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
-  width: min(760px, 100%);
+  gap: clamp(10px, 1.8vh, 20px);
+  width: min(1040px, 100%);
   text-align: center;
   animation: intro-enter 260ms var(--ease);
 }
@@ -3173,13 +3111,53 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .intro-kicker {
+  font-size: clamp(18px, 2.4vh, 30px);
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: #f8fafc;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.screen-intro.is-same-ticket .intro-kicker {
   padding: 6px 16px;
   border: 1px solid rgba(200, 245, 38, 0.45);
   border-radius: var(--radius-pill);
   background: rgba(200, 245, 38, 0.14);
   color: #c8f526;
   font-size: clamp(0.95rem, 1.3vw, 1.15rem);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.intro-callout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(2px, 0.6vh, 8px);
+}
+
+.intro-callout[hidden] {
+  display: none;
+}
+
+.intro-ticket-num {
+  font-family: var(--font-mono);
+  font-size: clamp(76px, 19vh, 240px);
   font-weight: 700;
+  line-height: 0.96;
+  color: #c8f526;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.6);
+}
+
+.intro-ticket-label {
+  font-size: clamp(24px, 5vh, 60px);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #f8fafc;
 }
 
 .intro-ticket {
@@ -3194,10 +3172,19 @@ body.display:not(.has-current) .screen-bell {
   font-variant-numeric: tabular-nums;
 }
 
+.intro-ticket[hidden] {
+  display: none;
+}
+
 .intro-ring-wrap {
   position: relative;
   display: grid;
   place-items: center;
+  width: clamp(108px, 16vh, 172px);
+  height: clamp(108px, 16vh, 172px);
+}
+
+.screen-intro.is-same-ticket .intro-ring-wrap {
   width: clamp(164px, 22vw, 220px);
   height: clamp(164px, 22vw, 220px);
 }
@@ -3249,10 +3236,14 @@ body.display:not(.has-current) .screen-bell {
 .intro-num {
   color: #f8fafc;
   font-family: var(--font-mono);
-  font-size: clamp(3.4rem, 6.2vw, 5.2rem);
+  font-size: clamp(2.4rem, 5.6vh, 4.1rem);
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.screen-intro.is-same-ticket .intro-num {
+  font-size: clamp(3.4rem, 6.2vw, 5.2rem);
 }
 
 .intro-num.is-tick {
@@ -3276,14 +3267,14 @@ body.display:not(.has-current) .screen-bell {
 
 .intro-unit {
   color: #b8c2d0;
-  font-size: clamp(0.9rem, 1.2vw, 1.05rem);
+  font-size: clamp(0.8rem, 1.4vh, 1rem);
   font-weight: 600;
 }
 
 .intro-title {
-  max-width: 28ch;
+  max-width: 34ch;
   color: #f8fafc;
-  font-size: clamp(1.45rem, 2.5vw, 2.25rem);
+  font-size: clamp(1.15rem, 2.8vh, 2rem);
   font-weight: 700;
   line-height: 1.2;
   display: -webkit-box;
@@ -3293,9 +3284,19 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .intro-sub {
+  color: #c8f526;
+  font-size: clamp(0.95rem, 2.1vh, 1.4rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.screen-intro.is-same-ticket .intro-sub {
   color: #cfd8e5;
   font-size: clamp(1rem, 1.45vw, 1.25rem);
   font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 /* Operator Countdown Card */

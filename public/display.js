@@ -25,10 +25,6 @@ const screenBell = document.querySelector("#screen-bell");
 const screenBellNumber = document.querySelector("#screen-bell-number");
 const screenBellLabel = document.querySelector("#screen-bell-label");
 const screenBellMsg = document.querySelector("#screen-bell-msg");
-const nextBanner = document.querySelector("#next-banner");
-const nextBannerNumber = document.querySelector("#next-banner-number");
-const nextBannerLabel = document.querySelector("#next-banner-label");
-const nextBannerCta = document.querySelector("#next-banner-cta");
 const screenTickerViewport = document.querySelector("#screen-ticker-viewport");
 const screenTickerTrack = document.querySelector("#screen-ticker-track");
 const screenSearch = document.querySelector("#screen-search");
@@ -38,6 +34,9 @@ const screenSearchList = document.querySelector("#screen-search-list");
 const screenIntro = document.querySelector("#screen-intro");
 const introKicker = document.querySelector("#intro-kicker");
 const introTicket = document.querySelector("#intro-ticket");
+const introCallout = document.querySelector("#intro-callout");
+const introTicketNum = document.querySelector("#intro-ticket-num");
+const introTicketLabel = document.querySelector("#intro-ticket-label");
 const introRingWrap = document.querySelector("#intro-ring-wrap");
 const introRingFg = document.querySelector("#intro-ring-fg");
 const introNum = document.querySelector("#intro-num");
@@ -55,7 +54,6 @@ const displayLoginSubmit = document.querySelector("#display-login-submit");
 const DOCK_INTRO_MS = 10000;
 const DOCK_QUEUE_MS = 8000;
 const DOCK_ENDING_SEC = 25;
-const BANNER_SHOW_MS = 8000;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
@@ -88,7 +86,6 @@ let events = null;
 let wakeLock = null;
 let idleTimer = null;
 let bellHideTimer = null;
-let bannerHideTimer = null;
 let dockTimer = null;
 let dockRevealUntil = 0;
 let lastProgressSentAt = 0;
@@ -97,8 +94,6 @@ let lastChimedTicketId = null;
 let endingChimedKey = null;
 let lastTickerKey = "";
 let lastQueueSignature = "";
-let lastBannerTicketId = null;
-let endingBannerKey = null;
 
 const mediaFades = new WeakMap();
 let videoNeedsFadeIn = false;
@@ -822,7 +817,6 @@ function connect() {
       if (state) {
         state.searchMirror = mirror;
         updateDockVisibility();
-        renderNextBanner(state);
       }
       renderSearchMirror(mirror);
     } catch {
@@ -1084,7 +1078,10 @@ function stopIntroOverlay() {
   activeIntroKey = null;
   lastIntroDigit = null;
   introLocalEndsAt = 0;
-  if (screenIntro) screenIntro.hidden = true;
+  if (screenIntro) {
+    screenIntro.hidden = true;
+    screenIntro.classList.remove("is-same-ticket");
+  }
   if (introRingFg) introRingFg.classList.remove("is-animating");
   if (introRingWrap) introRingWrap.classList.remove("is-urgent");
 }
@@ -1113,6 +1110,9 @@ function renderIntro(nextState) {
   idle.hidden = true;
   screenIntro.hidden = false;
 
+  const isSameTicket = Boolean(intro.sameTicket);
+  screenIntro.classList.toggle("is-same-ticket", isSameTicket);
+
   if (!videoTransitioning && preloadedIntroUrl !== intro.mediaUrl) {
     preloadedIntroUrl = intro.mediaUrl;
     video.pause();
@@ -1120,19 +1120,25 @@ function renderIntro(nextState) {
     video.load();
   }
 
-  if (introKicker) {
-    introKicker.textContent = intro.sameTicket ? "Lagu Berikutnya" : "Bersiap di Mic";
+  if (isSameTicket) {
+    if (introKicker) introKicker.textContent = "Lagu Berikutnya";
+    if (introCallout) introCallout.hidden = true;
+    if (introTicket) {
+      introTicket.textContent = `#${padNumber(intro.number)} · ${intro.label}`;
+      introTicket.hidden = false;
+    }
+    if (introSub) introSub.textContent = "Tarik napas sebentar, lagu ke-2 segera diputar";
+  } else {
+    if (introKicker) introKicker.textContent = "No Antrian Berikutnya";
+    if (introTicket) introTicket.hidden = true;
+    if (introCallout) introCallout.hidden = false;
+    if (introTicketNum) introTicketNum.textContent = `#${padNumber(intro.number)}`;
+    if (introTicketLabel) introTicketLabel.textContent = intro.label;
+    if (introSub) introSub.textContent = "Bersiap ke mic — lagu segera dimulai";
   }
-  if (introTicket) {
-    introTicket.textContent = `#${padNumber(intro.number)} · ${intro.label}`;
-  }
+
   if (introTitle) {
     introTitle.textContent = intro.title || "Judul Lagu";
-  }
-  if (introSub) {
-    introSub.textContent = intro.sameTicket
-      ? "Tarik napas sebentar, lagu ke-2 segera diputar"
-      : "Silakan menuju ke mic, lagu segera dimulai";
   }
 
   const key = `${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
@@ -1191,7 +1197,6 @@ function applyVideoState(nextState) {
     applyPlayback(nextState.playback);
   } else if (intro) {
     endingChimedKey = null;
-    endingBannerKey = null;
     screenPause.hidden = true;
     if (preloadedIntroUrl !== intro.mediaUrl) {
       preloadedIntroUrl = intro.mediaUrl;
@@ -1202,7 +1207,6 @@ function applyVideoState(nextState) {
     applyPlayback(nextState.playback);
   } else {
     endingChimedKey = null;
-    endingBannerKey = null;
     screenPause.hidden = true;
     applyPlayback(nextState.playback);
     if (currentKey !== null) {
@@ -1265,7 +1269,6 @@ function render(nextState) {
 
   renderSearchMirror(nextState.searchMirror);
   renderDock(nextState);
-  renderNextBanner(nextState);
   syncBgm(nextState);
   renderIntro(nextState);
 
@@ -1287,7 +1290,6 @@ function loadCurrent(current) {
   videoNeedsFadeIn = isCrossfadeEnabled();
   currentKey = key;
   endingChimedKey = null;
-  endingBannerKey = null;
   endedKey = null;
   errorKey = null;
   const playback = state?.playback;
@@ -1409,100 +1411,6 @@ function getNextItem(nextState) {
   return null;
 }
 
-function getNextDifferentTicket(nextState) {
-  if (!nextState?.current) return null;
-  const tickets = [...(nextState.queue || [])].sort((a, b) => a.number - b.number);
-  for (const ticket of tickets) {
-    if (ticket.id === nextState.current.ticketId) continue;
-    const slot = [...(ticket.slots || [])]
-      .sort((a, b) => a.slotNo - b.slotNo)
-      .find(isPlayable);
-    if (slot) return { ticket, slot };
-  }
-  return null;
-}
-
-function hideNextBanner() {
-  if (!nextBanner) return;
-  nextBanner.hidden = true;
-  if (bannerHideTimer) {
-    clearTimeout(bannerHideTimer);
-    bannerHideTimer = null;
-  }
-}
-
-function showNextBanner(ticket, ctaText = "Bersiap ke mic") {
-  if (!nextBanner || !ticket) return;
-  if (nextBannerNumber) nextBannerNumber.textContent = `#${padNumber(ticket.number)}`;
-  if (nextBannerLabel) nextBannerLabel.textContent = ticket.label;
-  if (nextBannerCta) nextBannerCta.textContent = ctaText;
-  nextBanner.hidden = false;
-  if (bannerHideTimer) clearTimeout(bannerHideTimer);
-  bannerHideTimer = setTimeout(() => {
-    bannerHideTimer = null;
-    nextBanner.hidden = true;
-  }, BANNER_SHOW_MS);
-}
-
-function renderNextBanner(nextState) {
-  if (!nextBanner) return;
-  const current = nextState?.current;
-  if (!current) {
-    hideNextBanner();
-    if (!nextState?.intro && !(nextState?.queue || []).length) {
-      lastBannerTicketId = null;
-    }
-    return;
-  }
-
-  const prevTicketId = lastBannerTicketId;
-  const ticketChanged = Boolean(prevTicketId && prevTicketId !== current.ticketId);
-  lastBannerTicketId = current.ticketId;
-
-  if (nextState.intro || nextState.searchMirror?.active) {
-    hideNextBanner();
-    return;
-  }
-
-  const nextTable = getNextDifferentTicket(nextState);
-  if (!nextTable) {
-    hideNextBanner();
-    return;
-  }
-
-  if (ticketChanged) {
-    const nextItem = getNextItem(nextState);
-    const cta = nextItem?.sameTicket ? "Antrian selanjutnya" : "Bersiap ke mic";
-    showNextBanner(nextTable.ticket, cta);
-    return;
-  }
-
-  const videoMatchesCurrent = Boolean(
-    currentKey && getCurrentKeyFor(current) === currentKey && video.readyState >= 1,
-  );
-  const duration = videoMatchesCurrent
-    ? Number.isFinite(video.duration) && video.duration > 0
-      ? video.duration
-      : Number(current.duration) || 0
-    : 0;
-  const remaining = duration > 0 ? duration - video.currentTime : Infinity;
-  const isEnding =
-    videoMatchesCurrent &&
-    duration > 0 &&
-    remaining <= DOCK_ENDING_SEC &&
-    remaining > 0 &&
-    video.currentTime > 5 &&
-    !nextState?.playback?.paused;
-
-  if (isEnding && endingBannerKey !== currentKey) {
-    const nextItem = getNextItem(nextState);
-    if (nextItem && !nextItem.sameTicket) {
-      endingBannerKey = currentKey;
-      showNextBanner(nextItem.ticket, "Bersiap ke mic");
-    }
-  }
-}
-
 function updateProgress() {
   if (!state?.current) return;
   const duration =
@@ -1526,7 +1434,6 @@ video.addEventListener("playing", () => {
 video.addEventListener("timeupdate", () => {
   updateProgress();
   updateDockVisibility();
-  renderNextBanner(state);
   if (
     state?.current &&
     isCrossfadeEnabled() &&
