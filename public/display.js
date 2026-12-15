@@ -1129,12 +1129,12 @@ function renderIntro(nextState) {
     }
     if (introSub) introSub.textContent = "Tarik napas sebentar, lagu ke-2 segera diputar";
   } else {
-    if (introKicker) introKicker.textContent = "No Antrian Berikutnya";
+    if (introKicker) introKicker.textContent = "Antrian Berikutnya";
     if (introTicket) introTicket.hidden = true;
     if (introCallout) introCallout.hidden = false;
     if (introTicketNum) introTicketNum.textContent = padNumber(intro.number);
     if (introTicketLabel) introTicketLabel.textContent = intro.label;
-    if (introSub) introSub.textContent = "Bersiap ke mic — lagu segera dimulai";
+    if (introSub) introSub.textContent = "Silakan menuju ke mic, lagu segera dimulai";
   }
 
   if (introTitle) {
