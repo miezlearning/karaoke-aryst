@@ -690,6 +690,24 @@ input[type="range"]:not(:disabled) {
   white-space: nowrap;
 }
 
+.player-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+}
+
+.player-head-actions .btn {
+  white-space: nowrap;
+}
+
+.replace-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-card-muted);
+}
+
 .now-meta-block {
   min-width: 0;
 }

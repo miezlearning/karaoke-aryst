@@ -38,6 +38,53 @@ const YTDLP =
   process.env.YTDLP_PATH ||
   path.join(TOOLS_DIR, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
 
+function ytDlpEnv() {
+  const env = { ...process.env };
+  const parts = String(env.PATH || "").split(path.delimiter).filter(Boolean);
+  const seen = new Set(parts.map((part) => part.toLowerCase()));
+  const extraDirs = [
+    path.dirname(process.execPath),
+    path.join(TOOLS_DIR, "ffmpeg", "bin"),
+    path.join(TOOLS_DIR, "ffmpeg"),
+    "C:\\ffmpeg\\bin",
+    path.join(process.env.ProgramFiles || "", "ffmpeg", "bin"),
+  ];
+  for (const dir of extraDirs) {
+    if (!dir || seen.has(dir.toLowerCase()) || !fs.existsSync(dir)) continue;
+    parts.unshift(dir);
+    seen.add(dir.toLowerCase());
+  }
+  env.PATH = parts.join(path.delimiter);
+  return env;
+}
+
+// Flag bersama semua panggilan yt-dlp: runtime JS dari node (selalu ada
+// karena server berjalan di node) untuk challenge YouTube, dan IPv4 agar
+// URL googlevideo tidak ditolak 403 karena beda jalur IPv6.
+const YTDLP_BASE_ARGS = [
+  "--no-warnings",
+  "--no-progress",
+  "--js-runtimes",
+  "node",
+  "--force-ipv4",
+];
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function friendlyYtError(error) {
+  const detail = cleanError(error);
+  if (/403|forbidden/i.test(detail)) {
+    return (
+      "YouTube menolak unduhan lagu ini (403) setelah dicoba beberapa cara. " +
+      "Coba lagi, atau ganti lagu ini dengan versi lain. " +
+      detail.slice(0, 160)
+    ).trim();
+  }
+  return detail;
+}
+
 function defaultTables() {
   return Array.from({ length: 12 }, (_, index) => `Meja ${index + 1}`);
 }
@@ -690,6 +737,7 @@ function mediaType(file) {
 }
 
 const INNERTUBE_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
+const INNERTUBE_BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 const INNERTUBE_CLIENT = {
   clientName: "WEB",
   clientVersion: "2.20241201.00.00",
@@ -766,9 +814,29 @@ function isLiveRenderer(vr) {
   return false;
 }
 
-function collectVideoRenderers(root) {
-  const out = [];
+function extractLockupDuration(lm) {
+  const overlays = lm?.contentImage?.thumbnailViewModel?.overlays;
+  if (!Array.isArray(overlays)) return 0;
+  for (const overlay of overlays) {
+    const badges = overlay?.thumbnailBottomOverlayViewModel?.badges;
+    if (!Array.isArray(badges)) continue;
+    for (const badge of badges) {
+      const text = badge?.thumbnailBadgeViewModel?.text;
+      const secs = parseDurationText(text);
+      if (secs > 0) return secs;
+    }
+  }
+  return 0;
+}
+
+function extractInnerTubeMedia(root, { fallbackChannel = "", maxResults = SEARCH_LIMIT } = {}) {
+  const videos = [];
+  const channels = [];
+  const seenVideos = new Set();
+  const seenChannels = new Set();
+  const maxSeconds = getMaxSongSeconds();
   const stack = [root?.contents || root];
+
   while (stack.length > 0) {
     const node = stack.pop();
     if (!node || typeof node !== "object") continue;
@@ -778,17 +846,101 @@ function collectVideoRenderers(root) {
       }
       continue;
     }
-    if (node.videoRenderer && typeof node.videoRenderer === "object") {
-      out.push(node.videoRenderer);
+
+    if (node.channelRenderer && typeof node.channelRenderer === "object") {
+      const cr = node.channelRenderer;
+      const channelId = typeof cr.channelId === "string" ? cr.channelId : "";
+      const title = extractText(cr.title).trim().slice(0, 80);
+      if (channelId && title && !seenChannels.has(channelId)) {
+        seenChannels.add(channelId);
+        channels.push({ channelId, title });
+      }
       continue;
     }
+
+    if (node.videoRenderer && typeof node.videoRenderer === "object") {
+      const vr = node.videoRenderer;
+      const id = vr?.videoId;
+      if (
+        typeof id === "string" &&
+        VIDEO_ID_RE.test(id) &&
+        !seenVideos.has(id) &&
+        !isLiveRenderer(vr)
+      ) {
+        const duration = parseDurationText(extractText(vr.lengthText));
+        if (duration > 0 && duration <= maxSeconds) {
+          seenVideos.add(id);
+          const title = extractText(vr.title).trim().slice(0, 220) || "Tanpa Judul";
+          const channel = (
+            extractText(vr.ownerText) ||
+            extractText(vr.longBylineText) ||
+            fallbackChannel
+          )
+            .trim()
+            .slice(0, 80);
+          cacheMetadata({
+            videoId: id,
+            title,
+            duration,
+            thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          });
+          videos.push({
+            videoId: id,
+            title,
+            channel,
+            duration,
+            thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+            url: `https://www.youtube.com/watch?v=${id}`,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (
+      node.lockupViewModel &&
+      node.lockupViewModel.contentType === "LOCKUP_CONTENT_TYPE_VIDEO"
+    ) {
+      const lm = node.lockupViewModel;
+      const id = lm?.contentId;
+      if (typeof id === "string" && VIDEO_ID_RE.test(id) && !seenVideos.has(id)) {
+        const duration = extractLockupDuration(lm);
+        if (duration > 0 && duration <= maxSeconds) {
+          seenVideos.add(id);
+          const title = String(lm?.metadata?.lockupMetadataViewModel?.title?.content || "")
+            .trim()
+            .slice(0, 220) || "Tanpa Judul";
+          const partText =
+            lm?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel
+              ?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content || "";
+          const channel = String(partText || fallbackChannel).trim().slice(0, 80);
+          cacheMetadata({
+            videoId: id,
+            title,
+            duration,
+            thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          });
+          videos.push({
+            videoId: id,
+            title,
+            channel,
+            duration,
+            thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+            url: `https://www.youtube.com/watch?v=${id}`,
+          });
+        }
+      }
+      continue;
+    }
+
     const keys = Object.keys(node);
     for (let i = keys.length - 1; i >= 0; i -= 1) {
       const value = node[keys[i]];
       if (value && typeof value === "object") stack.push(value);
     }
   }
-  return out;
+
+  return { videos: videos.slice(0, maxResults), channels };
 }
 
 async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {}) {
@@ -809,22 +961,24 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
 
   const url = `https://www.youtube.com/watch?v=${videoId}`;
   let stdout;
-  try {
-    const result = await execFileP(
-      YTDLP,
-      [
-        "--no-warnings",
-        "--no-playlist",
-        "--skip-download",
-        "--no-progress",
-        "--dump-single-json",
-        url,
-      ],
-      { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, windowsHide: true },
-    );
-    stdout = result.stdout;
-  } catch (error) {
-    throw new Error(cleanError(error));
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const result = await execFileP(
+        YTDLP,
+        [...YTDLP_BASE_ARGS, "--no-playlist", "--skip-download", "--dump-single-json", url],
+        { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, windowsHide: true, env: ytDlpEnv() },
+      );
+      stdout = result.stdout;
+      lastError = null;
+      break;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) await sleepMs(1500);
+    }
+  }
+  if (!stdout) {
+    throw new Error(friendlyYtError(lastError));
   }
 
   let info;
@@ -857,7 +1011,7 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
   return meta;
 }
 
-const SEARCH_LIMIT = 10;
+const SEARCH_LIMIT = 15;
 const SEARCH_TTL_MS = 10 * 60_000;
 const SEARCH_CACHE_MAX = 40;
 const PITCH_TERMS = {
@@ -884,7 +1038,19 @@ function applyPitch(query, pitch) {
   return `${query} ${term}`;
 }
 
-async function runSearchInnerTube(query) {
+function applyKaraoke(query) {
+  if (/\b(karaoke|lirik|lyrics|minus\s*one|instrumental)\b/i.test(query)) return query;
+  return `${query} karaoke`;
+}
+
+function tokenizeSearch(text) {
+  return String(text || "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/i)
+    .filter((t) => t.length >= 2);
+}
+
+async function runSearchInnerTube(query, { maxResults = SEARCH_LIMIT + 5 } = {}) {
   const response = await fetch(INNERTUBE_SEARCH_URL, {
     method: "POST",
     headers: INNERTUBE_HEADERS,
@@ -899,44 +1065,32 @@ async function runSearchInnerTube(query) {
   }
 
   const data = await response.json();
-  const renderers = collectVideoRenderers(data);
-  const maxSeconds = getMaxSongSeconds();
-  const seen = new Set();
-  const results = [];
+  return extractInnerTubeMedia(data, { maxResults });
+}
 
-  for (const vr of renderers) {
-    const id = vr?.videoId;
-    if (typeof id !== "string" || !VIDEO_ID_RE.test(id)) continue;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (isLiveRenderer(vr)) continue;
-
-    const duration = parseDurationText(extractText(vr.lengthText));
-    if (duration <= 0 || duration > maxSeconds) continue;
-
-    const title = extractText(vr.title).trim().slice(0, 220) || "Tanpa Judul";
-    const channel = (extractText(vr.ownerText) || extractText(vr.longBylineText)).trim().slice(0, 80);
-
-    cacheMetadata({
-      videoId: id,
-      title,
-      duration,
-      thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+async function fetchChannelVideosInnerTube(channelId, channelTitle) {
+  if (!channelId) return [];
+  try {
+    const response = await fetch(INNERTUBE_BROWSE_URL, {
+      method: "POST",
+      headers: INNERTUBE_HEADERS,
+      body: JSON.stringify({
+        context: { client: INNERTUBE_CLIENT },
+        browseId: channelId,
+        params: "EgZ2aWRlb3PyBgQKAjoA",
+      }),
+      signal: AbortSignal.timeout(5000),
     });
-
-    results.push({
-      videoId: id,
-      title,
-      channel,
-      duration,
-      thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
-      url: `https://www.youtube.com/watch?v=${id}`,
+    if (!response.ok) return [];
+    const data = await response.json();
+    const { videos } = extractInnerTubeMedia(data, {
+      fallbackChannel: channelTitle,
+      maxResults: 12,
     });
-
-    if (results.length >= SEARCH_LIMIT) break;
+    return videos;
+  } catch {
+    return [];
   }
-
-  return results;
 }
 
 async function runSearchYtDlp(query) {
@@ -944,14 +1098,8 @@ async function runSearchYtDlp(query) {
   try {
     const result = await execFileP(
       YTDLP,
-      [
-        "--no-warnings",
-        "--flat-playlist",
-        "--dump-single-json",
-        "--no-progress",
-        `ytsearch${SEARCH_LIMIT}:${query}`,
-      ],
-      { maxBuffer: 64 * 1024 * 1024, timeout: 45_000, windowsHide: true },
+      [...YTDLP_BASE_ARGS, "--flat-playlist", "--dump-single-json", `ytsearch${SEARCH_LIMIT}:${query}`],
+      { maxBuffer: 64 * 1024 * 1024, timeout: 45_000, windowsHide: true, env: ytDlpEnv() },
     );
     stdout = result.stdout;
   } catch (error) {
@@ -997,13 +1145,14 @@ async function runSearchYtDlp(query) {
 
 async function runSearch(query) {
   try {
-    const results = await runSearchInnerTube(query);
-    if (results.length > 0) return results;
+    const found = await runSearchInnerTube(query);
+    if (found.videos.length > 0 || found.channels.length > 0) return found;
     console.warn("[search] InnerTube returned 0 valid items, fallback ke yt-dlp.");
   } catch (error) {
     console.warn(`[search] InnerTube gagal, fallback ke yt-dlp: ${cleanError(error)}`);
   }
-  return runSearchYtDlp(query);
+  const videos = await runSearchYtDlp(query);
+  return { videos, channels: [] };
 }
 
 async function fetchSuggestions(rawQuery) {
@@ -1084,14 +1233,14 @@ async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
     const { stdout } = await execFileP(
       YTDLP,
       [
-        "--no-warnings",
+        ...YTDLP_BASE_ARGS,
         "--no-playlist",
         "-f",
         "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba",
         "-g",
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
-      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true },
+      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true, env: ytDlpEnv() },
     );
     const streamUrl = String(stdout || "")
       .split(/\r?\n/)
@@ -1118,29 +1267,157 @@ async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
   return job;
 }
 
-async function searchYouTube(rawQuery, rawPitch) {
+function scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }) {
+  const titleLower = String(entry.item.title || "").toLowerCase();
+  const channelLower = String(entry.item.channel || "").toLowerCase();
+  const combined = `${titleLower} ${channelLower}`;
+
+  let score = entry.primaryBoost - entry.rank * 0.35;
+
+  if (tokens.length > 0) {
+    let matchedCombined = 0;
+    let matchedChannel = 0;
+    let matchedTitle = 0;
+    for (const tok of tokens) {
+      const inTitle = titleLower.includes(tok);
+      const inChannel = channelLower.includes(tok);
+      if (inTitle || inChannel) matchedCombined += 1;
+      if (inChannel) matchedChannel += 1;
+      if (inTitle) matchedTitle += 1;
+    }
+    score += (matchedCombined / tokens.length) * 42;
+    score += (matchedTitle / tokens.length) * 10;
+
+    if (matchedChannel > 0) {
+      const chTokens = tokenizeSearch(channelLower);
+      const chCoverage = chTokens.length ? matchedChannel / chTokens.length : 0;
+      score += chCoverage * 20 + Math.min(matchedChannel, 4) * 7;
+      if (chTokens.length >= 1 && channelLower.length >= 3 && cleanLower.includes(channelLower)) {
+        score += 18;
+      }
+    }
+  }
+
+  if (cleanLower.length >= 3 && titleLower.includes(cleanLower)) {
+    score += 14;
+  }
+
+  if (karaoke && /\b(karaoke|lirik|lyrics|minus\s*one|instrumental|no\s*vocal|tanpa\s*vokal)\b/i.test(combined)) {
+    score += 16;
+  }
+
+  if (pitch === "male" && /\b(pria|cowok|cowo|male)\b/i.test(combined)) {
+    score += 18;
+  } else if (pitch === "female" && /\b(wanita|cewek|cewe|female)\b/i.test(combined)) {
+    score += 18;
+  }
+
+  return score;
+}
+
+function findBestMatchingChannel(channels, tokens) {
+  if (!channels.length || !tokens.length) return null;
+  let best = null;
+  let bestScore = 0;
+  for (const ch of channels) {
+    const chLower = ch.title.toLowerCase();
+    const chTokens = tokenizeSearch(chLower);
+    if (!chTokens.length) continue;
+    let hits = 0;
+    for (const tok of tokens) {
+      if (chLower.includes(tok)) hits += 1;
+    }
+    const coverage = hits / chTokens.length;
+    if ((hits >= 2 || (chTokens.length === 1 && hits === 1)) && coverage >= 0.6 && coverage > bestScore) {
+      bestScore = coverage;
+      best = ch;
+    }
+  }
+  return best;
+}
+
+async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
   const baseQuery = String(rawQuery || "").trim().replace(/\s+/g, " ").slice(0, 100);
   if (baseQuery.length < 2) throw new Error("Kata kunci minimal 2 karakter.");
 
   const pitch = normalizePitch(rawPitch);
-  const query = applyPitch(baseQuery, pitch);
-  const key = `${pitch}:${getMaxSongSeconds()}:${query.toLowerCase()}`;
+  const karaokeQuery = karaoke ? applyKaraoke(baseQuery) : baseQuery;
+  const primaryQuery = applyPitch(karaokeQuery, pitch);
+  const key = `${karaoke ? "k1" : "k0"}:${pitch}:${getMaxSongSeconds()}:${baseQuery.toLowerCase()}`;
   const cached = searchCache.get(key);
   if (cached && Date.now() - cached.at < SEARCH_TTL_MS) {
-    return { query, pitch, results: cached.results };
+    return { query: baseQuery, pitch, karaoke, results: cached.results };
   }
   if (searchJobs.has(key)) return searchJobs.get(key);
 
-  const job = runSearch(query)
-    .then((results) => {
-      searchCache.set(key, { at: Date.now(), results });
-      while (searchCache.size > SEARCH_CACHE_MAX) {
-        const oldest = searchCache.keys().next().value;
-        searchCache.delete(oldest);
+  const job = (async () => {
+    const tokens = tokenizeSearch(baseQuery);
+    const cleanLower = baseQuery.toLowerCase();
+    const sameQuery = primaryQuery.toLowerCase() === cleanLower;
+
+    const tasks = [runSearch(primaryQuery)];
+    if (!sameQuery) tasks.push(runSearch(baseQuery));
+    const settled = await Promise.allSettled(tasks);
+
+    const primaryData = settled[0].status === "fulfilled" ? settled[0].value : null;
+    const exactData = !sameQuery && settled[1]?.status === "fulfilled" ? settled[1].value : null;
+
+    if (!primaryData && !exactData) {
+      const firstErr = settled.find((s) => s.status === "rejected")?.reason;
+      throw firstErr || new Error("Pencarian lagu gagal.");
+    }
+
+    const candidates = new Map();
+    const addBatch = (videos, primaryBoost) => {
+      (videos || []).forEach((item, rank) => {
+        if (!item?.videoId) return;
+        const existing = candidates.get(item.videoId);
+        if (!existing || primaryBoost > existing.primaryBoost) {
+          candidates.set(item.videoId, { item, rank, primaryBoost });
+        }
+      });
+    };
+
+    if (primaryData?.videos) addBatch(primaryData.videos, 3);
+    if (exactData?.videos) addBatch(exactData.videos, 0);
+
+    const allChannels = [...(exactData?.channels || []), ...(primaryData?.channels || [])];
+    const matchedChannel = findBestMatchingChannel(allChannels, tokens);
+    if (matchedChannel) {
+      const chLower = matchedChannel.title.toLowerCase();
+      let existingFromChannel = 0;
+      for (const entry of candidates.values()) {
+        const entryCh = String(entry.item.channel || "").toLowerCase();
+        if (entryCh && (entryCh.includes(chLower) || chLower.includes(entryCh))) {
+          existingFromChannel += 1;
+        }
       }
-      return { query, pitch, results };
-    })
-    .finally(() => searchJobs.delete(key));
+      if (existingFromChannel < 4) {
+        const channelVideos = await fetchChannelVideosInnerTube(
+          matchedChannel.channelId,
+          matchedChannel.title,
+        );
+        addBatch(channelVideos, 1);
+      }
+    }
+
+    const ranked = [...candidates.values()]
+      .map((entry) => ({
+        item: entry.item,
+        score: scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }),
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, SEARCH_LIMIT)
+      .map((entry) => entry.item);
+
+    searchCache.set(key, { at: Date.now(), results: ranked });
+    while (searchCache.size > SEARCH_CACHE_MAX) {
+      const oldest = searchCache.keys().next().value;
+      searchCache.delete(oldest);
+    }
+    return { query: baseQuery, pitch, karaoke, results: ranked };
+  })().finally(() => searchJobs.delete(key));
+
   searchJobs.set(key, job);
   return job;
 }
@@ -1252,6 +1529,82 @@ function pruneCache({ forceClear = false } = {}) {
 
 const downloads = new Map();
 
+// Satu kegagalan unduhan (mis. URL format terpilih ditolak 403 oleh
+// YouTube) tidak boleh menggagalkan lagu: yt-dlp tidak pindah format
+// kalau unduhan format yang terpilih gagal, jadi kita coba rantai
+// format lain yang URL-nya berbeda satu per satu.
+function downloadAttempts(maxHeight) {
+  return [
+    {
+      format: [
+        `bv*[height<=${maxHeight}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]`,
+        `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]`,
+        `b[height<=${maxHeight}][ext=mp4]`,
+        `b`,
+      ].join("/"),
+      extra: [],
+    },
+    {
+      format: `bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b`,
+      extra: [],
+    },
+    {
+      format: `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b`,
+      extra: ["--extractor-args", "youtube:player_client=visionos"],
+    },
+    {
+      format: `bv*[height<=360]+ba/b[height<=360]/b`,
+      extra: [],
+    },
+    {
+      // Satu file progressif: tidak perlu ffmpeg untuk menggabung.
+      format: `b[height<=${maxHeight}][ext=mp4]/b[height<=${maxHeight}]/b`,
+      extra: [],
+    },
+  ];
+}
+
+function cleanStalePartials(videoId) {
+  let names = [];
+  try {
+    names = fs.readdirSync(CACHE_DIR);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(`${videoId}.`)) continue;
+    let stale = /\.(part|ytdl)$/i.test(name) || /\.f\d+\./.test(name);
+    if (name === `${videoId}.mp4`) {
+      stale = !isUsableFile(path.join(CACHE_DIR, name));
+    }
+    if (!stale) continue;
+    try {
+      fs.unlinkSync(path.join(CACHE_DIR, name));
+    } catch {
+      // Abaikan file yang sedang dikunci proses lain.
+    }
+  }
+}
+
+function hasUsableDownload(videoId) {
+  const target = path.join(CACHE_DIR, `${videoId}.mp4`);
+  if (isUsableFile(target)) return true;
+  let names = [];
+  try {
+    names = fs.readdirSync(CACHE_DIR);
+  } catch {
+    return false;
+  }
+  return names.some(
+    (name) =>
+      name.startsWith(`${videoId}.`) &&
+      !name.endsWith(".part") &&
+      !name.endsWith(".ytdl") &&
+      !/\.f\d+\./.test(name) &&
+      isUsableFile(path.join(CACHE_DIR, name)),
+  );
+}
+
 function ensureDownload(videoId) {
   if (downloads.has(videoId)) return downloads.get(videoId);
   const promise = (async () => {
@@ -1263,32 +1616,45 @@ function ensureDownload(videoId) {
 
     const template = path.join(CACHE_DIR, `${videoId}.%(ext)s`);
     const maxHeight = getMaxHeight();
-    const format = [
-      `bv*[height<=${maxHeight}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]`,
-      `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]`,
-      `b[height<=${maxHeight}][ext=mp4]`,
-      `b`,
-    ].join("/");
+    const attempts = downloadAttempts(maxHeight);
+    let lastError = null;
 
-    try {
-      await execFileP(
-        YTDLP,
-        [
-          "--no-warnings",
-          "--no-playlist",
-          "--no-progress",
-          "-f",
-          format,
-          "--merge-output-format",
-          "mp4",
-          "-o",
-          template,
-          `https://www.youtube.com/watch?v=${videoId}`,
-        ],
-        { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true },
-      );
-    } catch (error) {
-      throw new Error(cleanError(error));
+    for (let attempt = 0; attempt < attempts.length; attempt += 1) {
+      cleanStalePartials(videoId);
+      try {
+        await execFileP(
+          YTDLP,
+          [
+            ...YTDLP_BASE_ARGS,
+            "--no-playlist",
+            "--retries",
+            "4",
+            "--fragment-retries",
+            "4",
+            "-f",
+            attempts[attempt].format,
+            "--merge-output-format",
+            "mp4",
+            ...attempts[attempt].extra,
+            "-o",
+            template,
+            `https://www.youtube.com/watch?v=${videoId}`,
+          ],
+          { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
+        );
+        if (!hasUsableDownload(videoId)) {
+          throw new Error("Hasil unduhan tidak tergabung (ffmpeg tidak ditemukan di PATH).");
+        }
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (attempt < attempts.length - 1) await sleepMs(1500);
+      }
+    }
+    if (lastError) {
+      cleanStalePartials(videoId);
+      throw new Error(friendlyYtError(lastError));
     }
 
     let finalPath = "";
@@ -1301,9 +1667,11 @@ function ensureDownload(videoId) {
           (name) =>
             name.startsWith(`${videoId}.`) &&
             !name.endsWith(".part") &&
-            !name.endsWith(".ytdl"),
+            !name.endsWith(".ytdl") &&
+            !/\.f\d+\./.test(name) &&
+            isUsableFile(path.join(CACHE_DIR, name)),
         );
-      if (!candidates.length) throw new Error("Hasil unduhan tidak ditemukan.");
+      if (!candidates.length) throw new Error("Hasil unduhan tidak ditemukan atau tidak utuh.");
       finalPath = path.join(CACHE_DIR, candidates[0]);
     }
     touchCacheFile(finalPath);
@@ -1387,22 +1755,39 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     const file = await ensureDownload(meta.videoId);
     if (!replacementStillActive(ticketId, slotNo, token)) return;
 
+    const isCurrent =
+      slot.status === "playing" &&
+      state.current?.ticketId === ticketId &&
+      state.current.slotNo === slotNo;
     Object.assign(slot, {
       videoId: meta.videoId,
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
       file,
-      status: "ready",
+      status: isCurrent ? "playing" : "ready",
       error: null,
       lastError: null,
       pending: null,
     });
+    if (isCurrent) {
+      const startedAt = nowIso();
+      slot.startedAt = startedAt;
+      state.current.startedAt = startedAt;
+      state.current.position = 0;
+      state.current.positionAt = null;
+      state.current.paused = false;
+      state.current.seekId = (Number(state.current.seekId) || 0) + 1;
+      state.current.displayPlaying = false;
+      state.current.displayBlocked = false;
+      touchCacheFile(file);
+    }
     logEvent("slot.replaced", {
       ticketId,
       number: ticket.number,
       slotNo,
       title: meta.title,
+      playing: isCurrent,
     });
     saveState();
     broadcast();
@@ -1411,7 +1796,11 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     if (!replacementStillActive(ticketId, slotNo, token)) return;
     slot.pending = null;
     slot.lastError = cleanError(error);
-    if (!isUsableFile(slot.file)) {
+    const isCurrent =
+      slot.status === "playing" &&
+      state.current?.ticketId === ticketId &&
+      state.current.slotNo === slotNo;
+    if (!isCurrent && !isUsableFile(slot.file)) {
       slot.status = "failed";
       slot.error = slot.lastError;
       slot.prepareToken = null;
@@ -1440,6 +1829,7 @@ function slotView(slot) {
     lastError: slot.lastError || null,
     pending: slot.pending
       ? {
+          videoId: slot.pending.videoId,
           title: slot.pending.title,
           duration: slot.pending.duration,
           status: slot.pending.status,
@@ -2487,8 +2877,9 @@ async function handleRequest(request, response) {
     if (query.length < 2) {
       return sendJson(response, 400, { error: "Kata kunci minimal 2 karakter." });
     }
+    const karaoke = ["1", "true"].includes(url.searchParams.get("karaoke"));
     try {
-      const result = await searchYouTube(query, url.searchParams.get("pitch"));
+      const result = await searchYouTube(query, url.searchParams.get("pitch"), { karaoke });
       return sendJson(response, 200, result);
     } catch (error) {
       return sendJson(response, 502, { error: cleanError(error) });
@@ -2614,15 +3005,16 @@ async function handleRequest(request, response) {
     if (["done", "no_show", "void"].includes(ticket.status)) {
       return sendJson(response, 409, { error: "Tiket ini sudah selesai." });
     }
-    if (["playing", "played", "skipped"].includes(slot.status)) {
-      return sendJson(response, 409, { error: "Lagu ini sudah diputar atau dilewati." });
+    if (["played", "skipped"].includes(slot.status)) {
+      return sendJson(response, 409, { error: "Lagu ini sudah diputar sampai selesai atau dilewati." });
     }
     if (slot.pending) {
       return sendJson(response, 409, { error: "Slot ini sedang diganti." });
     }
-    if (state.current?.ticketId === ticket.id && state.current.slotNo === slotNo) {
-      return sendJson(response, 409, { error: "Lagu ini sedang diputar." });
-    }
+    const isPlayingNow =
+      slot.status === "playing" &&
+      state.current?.ticketId === ticket.id &&
+      state.current.slotNo === slotNo;
     if (state.intro?.ticketId === ticket.id && state.intro.slotNo === slotNo) {
       clearIntro();
       if (ticket.status === "playing") ticket.status = "waiting";
@@ -2651,11 +3043,12 @@ async function handleRequest(request, response) {
       ticketId: ticket.id,
       number: ticket.number,
       slotNo,
+      playing: isPlayingNow,
     });
     saveState();
     broadcast();
     void prepareReplacement(ticket.id, slotNo, videoId, slot.pending.token);
-    return sendJson(response, 200, { ok: true });
+    return sendJson(response, 200, { ok: true, playing: isPlayingNow });
   }
 
   if (method === "POST" && pathname === "/api/play/next") {

@@ -133,6 +133,7 @@ const ICONS = {
   swap: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9.5l-2.3-2.3M13 10.5H3.5l2.3 2.3"/></svg>',
   x: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
   search: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>',
+  music: '<svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 11.8V4.2l6-1.4v7.6"/><circle cx="4.8" cy="11.8" r="1.7"/><circle cx="10.8" cy="10.4" r="1.7"/></svg>',
 };
 
 const DEFAULT_TABLES = Array.from({ length: 12 }, (_, index) => `Meja ${index + 1}`);
@@ -863,6 +864,7 @@ function renderBgmSettings(state) {
       els.bgmPlayerThumb.src = thumb;
     }
   }
+  const isPausedMidTrack = !enabled && Number(bgm.position) > 1;
   if (els.bgmPlayerStateText) {
     els.bgmPlayerStateText.textContent = playingTrack
       ? "Sedang Diputar di TV"
@@ -871,8 +873,8 @@ function renderBgmSettings(state) {
         : enabled
           ? "Menunggu Lagu Siap"
           : readyTracks.length
-            ? "Musik Latar Siap"
-            : "Musik Latar Mati";
+            ? (isPausedMidTrack ? "Musik Latar Dijeda" : "Siap Diputar")
+            : "Belum Ada Lagu";
   }
   if (els.bgmPlayerTitle) {
     if (activeTrack) {
@@ -895,10 +897,11 @@ function renderBgmSettings(state) {
   if (els.bgmToggle) {
     els.bgmToggle.setAttribute("aria-pressed", String(enabled));
     els.bgmToggle.classList.toggle("primary", !enabled);
-    els.bgmToggle.classList.toggle("deck-danger", enabled);
+    els.bgmToggle.classList.toggle("deck-btn", enabled);
+    els.bgmToggle.classList.remove("deck-danger");
     els.bgmToggle.innerHTML = enabled
-      ? `${ICONS.pause}<span>Hentikan</span>`
-      : `${ICONS.play}<span>Putar</span>`;
+      ? `${ICONS.pause}<span>Jeda</span>`
+      : `${ICONS.play}<span>${isPausedMidTrack ? "Lanjutkan" : "Putar"}</span>`;
     els.bgmToggle.disabled = !enabled && readyTracks.length === 0;
   }
   if (els.bgmPrevBtn) {
@@ -1035,6 +1038,7 @@ function renderNow(state) {
           </div>
           <div class="intro-deck-actions">
             <button class="btn primary small" type="button" id="op-start-now">${ICONS.play}<span>Mulai Sekarang</span></button>
+            <button class="btn small deck-btn" type="button" data-action="replace" data-ticket="${intro.ticketId}" data-slot="${intro.slotNo}">${ICONS.swap}<span>Ganti Lagu</span></button>
             <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${intro.ticketId}">${ICONS.skip}<span>Lewati</span></button>
           </div>
         </div>
@@ -1074,7 +1078,7 @@ function renderNow(state) {
             <span>Musik latar saat panggung kosong belum diisi</span>
           </div>
           <div class="now-bgm-actions">
-            <button class="btn small deck-btn" type="button" data-bgm-action="settings">Atur Musik Latar</button>
+            <button class="btn small deck-btn" type="button" data-bgm-action="settings">${ICONS.music}<span>Atur Musik Latar</span></button>
           </div>
         </div>
       `;
@@ -1086,7 +1090,7 @@ function renderNow(state) {
             <span>Menyiapkan musik latar (${tracks.length} lagu)</span>
           </div>
           <div class="now-bgm-actions">
-            <button class="btn small deck-btn" type="button" data-bgm-action="settings">Daftar Lagu</button>
+            <button class="btn small deck-btn" type="button" data-bgm-action="settings">${ICONS.music}<span>Daftar Lagu</span></button>
           </div>
         </div>
       `;
@@ -1099,8 +1103,8 @@ function renderNow(state) {
             <strong title="${escapeHtml(playingBgm.title)}">${escapeHtml(playingBgm.title)}</strong>
           </div>
           <div class="now-bgm-actions">
-            ${readyTracks.length > 1 ? '<button class="btn small deck-btn" type="button" data-bgm-action="next">Ganti Lagu</button>' : ""}
-            <button class="btn small deck-btn" type="button" data-bgm-action="toggle">Hentikan Musik</button>
+            ${readyTracks.length > 1 ? `<button class="btn small deck-btn" type="button" data-bgm-action="next" title="Putar lagu berikutnya dari daftar musik latar">${ICONS.skip}<span>Lagu Berikutnya</span></button>` : ""}
+            <button class="btn small deck-btn" type="button" data-bgm-action="toggle" title="Jeda sementara musik latar">${ICONS.pause}<span>Jeda Musik</span></button>
           </div>
         </div>
       `;
@@ -1112,19 +1116,20 @@ function renderNow(state) {
             <span>Musik latar dijeda otomatis menunggu antrian</span>
           </div>
           <div class="now-bgm-actions">
-            <button class="btn small deck-btn" type="button" data-bgm-action="toggle">Matikan</button>
+            <button class="btn small deck-btn" type="button" data-bgm-action="toggle" title="Jangan lanjutkan otomatis setelah antrian selesai">${ICONS.x}<span>Nonaktifkan</span></button>
           </div>
         </div>
       `;
     } else {
+      const resumeBgm = Number(bgm.position) > 1;
       bgmHtml = `
         <div class="now-bgm-bar">
           <div class="now-bgm-info">
             <span class="now-bgm-dot" aria-hidden="true"></span>
-            <span>Musik latar siap (${readyTracks.length} lagu)</span>
+            <span>${resumeBgm ? "Musik latar dijeda" : `Musik latar siap (${readyTracks.length} lagu)`}</span>
           </div>
           <div class="now-bgm-actions">
-            <button class="btn small primary" type="button" data-bgm-action="toggle">Putar Musik Latar</button>
+            <button class="btn small primary" type="button" data-bgm-action="toggle">${ICONS.play}<span>${resumeBgm ? "Lanjutkan Musik" : "Putar Musik"}</span></button>
           </div>
         </div>
       `;
@@ -1145,7 +1150,13 @@ function renderNow(state) {
     return;
   }
 
-  const key = `${current.ticketId}:${current.slotNo}:${current.videoId}`;
+  const currentSlot = (state.queue || [])
+    .find((ticket) => ticket.id === current.ticketId)
+    ?.slots?.find((slot) => slot.slotNo === current.slotNo);
+  const replacing = currentSlot?.pending || null;
+  const key = `${current.ticketId}:${current.slotNo}:${current.videoId}${
+    replacing ? `:pending:${replacing.videoId || replacing.title || ""}` : ""
+  }`;
   if (key === nowCardKey && els.nowCard.querySelector(".now-active")) {
     const nextLine = els.nowCard.querySelector("[data-player-next]");
     if (nextLine) nextLine.innerHTML = nextUpText(state);
@@ -1183,8 +1194,12 @@ function renderNow(state) {
               </div>
               <h3 class="now-title" title="${escapeHtml(current.title)}">${escapeHtml(current.title)}</h3>
             </div>
-            <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
+            <div class="player-head-actions">
+              <button class="btn small deck-btn" type="button" data-action="replace" data-ticket="${current.ticketId}" data-slot="${current.slotNo}"${replacing ? " disabled" : ""}>${ICONS.swap}<span>${replacing ? "Mengganti..." : "Ganti Lagu"}</span></button>
+              <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
+            </div>
           </div>
+          ${replacing ? '<p class="replace-note">Lagu pengganti sedang disiapkan. Lagu ini tetap diputar sampai pengganti siap, lalu langsung diganti.</p>' : ""}
           <div class="player-scrubber">
             <input class="custom-slider" type="range" min="0" max="${Math.max(0, Math.floor(current.duration || 0))}" step="1" value="0"
               data-player-seek data-player-control aria-label="Posisi lagu" style="--pct: 0%" />
@@ -1238,7 +1253,8 @@ function slotStatusText(ticket, slot) {
     const title = slot.pending.title && slot.pending.title !== "Menyiapkan..."
       ? ` ke ${slot.pending.title}`
       : "";
-    return `Mengganti${title}`;
+    const tail = slot.status === "playing" ? " — lagu sekarang tetap diputar" : "";
+    return `Mengganti${title}${tail}`;
   }
   if (slot.status === "preparing") return "Menyiapkan lagu";
   return SLOT_STATUS[slot.status] || slot.status;
@@ -1246,7 +1262,7 @@ function slotStatusText(ticket, slot) {
 
 function canReplace(ticket, slot) {
   if (["done", "no_show", "void"].includes(ticket.status)) return false;
-  if (["playing", "played", "skipped"].includes(slot.status)) return false;
+  if (["played", "skipped"].includes(slot.status)) return false;
   if (slot.pending) return false;
   return true;
 }
@@ -1399,7 +1415,13 @@ function openReplace(ticketId, slotNo) {
     || latest?.history.find((item) => item.id === ticketId);
   if (!ticket) return;
   replaceTarget = { ticketId, slotNo };
-  els.replaceContext.textContent = `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${slotNo}`;
+  const isPlaying =
+    latest?.current?.ticketId === ticketId && latest.current.slotNo === slotNo;
+  els.replaceContext.textContent =
+    `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${slotNo}` +
+    (isPlaying
+      ? " · Sedang diputar — lagu lama tetap jalan sampai pengganti siap, lalu langsung diganti tanpa pindah nomor antrian."
+      : "");
   els.replaceUrl.value = "";
   delete els.replaceUrl.dataset.videoId;
   els.replaceDialog.showModal();
@@ -1598,14 +1620,6 @@ async function requestSuggestions(raw) {
   }
 }
 
-function buildSearchQuery(raw) {
-  const clean = String(raw || "").trim();
-  if (!clean) return "";
-  return els.searchKaraoke.checked && !/\bkaraoke\b/i.test(clean)
-    ? `${clean} karaoke`
-    : clean;
-}
-
 function updatePreviewButtons() {
   const activeId = previewResult?.videoId || "";
   for (const row of els.searchResults.querySelectorAll(".search-result")) {
@@ -1789,11 +1803,14 @@ function renderSearchResults(results) {
 }
 
 async function runSearch(query, { live = false } = {}) {
-  const params = new URLSearchParams({ q: query });
+  const clean = String(query || "").trim();
+  const karaoke = Boolean(els.searchKaraoke?.checked);
   const pitch = getPitch();
+  const params = new URLSearchParams({ q: clean });
   if (pitch) params.set("pitch", pitch);
+  if (karaoke) params.set("karaoke", "1");
 
-  const key = `${pitch}:${query.toLowerCase()}`;
+  const key = `${karaoke ? 1 : 0}:${pitch}:${clean.toLowerCase()}`;
   if (live && key === lastSearchKey && lastSearchState.results.length > 0) {
     void syncSearchMirror({
       query: lastSearchState.query || query,
@@ -2148,7 +2165,7 @@ async function toggleBgm(forceValue) {
       renderNow(latest);
       renderSettings(latest);
     }
-    toast(res?.bgm?.enabled ? "Musik latar aktif saat panggung kosong" : "Musik latar dimatikan");
+    toast(res?.bgm?.enabled ? "Musik latar aktif saat panggung kosong" : "Musik latar dijeda");
   } catch (error) {
     toast(error.message, true);
   }
@@ -2366,7 +2383,7 @@ if (els.nowCard) {
           renderNow(latest);
           renderSettings(latest);
         }
-        toast("Mengganti musik latar");
+        toast("Memutar lagu latar berikutnya");
       } catch (error) {
         toast(error.message, true);
       } finally {
@@ -2388,7 +2405,7 @@ els.searchForm.addEventListener("submit", (event) => {
     els.searchQuery.focus();
     return;
   }
-  void runSearch(buildSearchQuery(raw), { live: false });
+  void runSearch(raw, { live: false });
 });
 
 els.searchQuery.addEventListener("input", () => {
@@ -2430,7 +2447,7 @@ els.searchQuery.addEventListener("input", () => {
     void requestSuggestions(els.searchQuery.value);
   }, 160);
   liveSearchTimer = setTimeout(() => {
-    void runSearch(buildSearchQuery(raw), { live: true });
+    void runSearch(raw, { live: true });
   }, 360);
 });
 
@@ -2438,7 +2455,7 @@ els.searchKaraoke.addEventListener("change", () => {
   const raw = els.searchQuery.value.trim();
   if (raw.length >= 2 && !/^https?:\/\//i.test(raw)) {
     lastSearchKey = "";
-    void runSearch(buildSearchQuery(raw), { live: true });
+    void runSearch(raw, { live: true });
   }
 });
 
@@ -2772,6 +2789,9 @@ els.replaceForm.addEventListener("submit", async (event) => {
   const url = els.replaceUrl.dataset.videoId || els.replaceUrl.value.trim();
   if (!url) return;
 
+  const isPlaying =
+    latest?.current?.ticketId === replaceTarget.ticketId &&
+    latest.current.slotNo === replaceTarget.slotNo;
   els.replaceSubmit.disabled = true;
   els.replaceSubmit.textContent = "Mengganti...";
   try {
@@ -2780,7 +2800,11 @@ els.replaceForm.addEventListener("submit", async (event) => {
       { url },
     );
     closeReplace();
-    toast("Lagu pengganti sedang disiapkan. Nomor antrian tidak berubah.");
+    toast(
+      isPlaying
+        ? "Lagu pengganti sedang disiapkan. Lagu yang diputar tetap jalan sampai pengganti siap, lalu langsung diganti."
+        : "Lagu pengganti sedang disiapkan. Nomor antrian tidak berubah.",
+    );
   } catch (error) {
     toast(error.message, true);
   } finally {
