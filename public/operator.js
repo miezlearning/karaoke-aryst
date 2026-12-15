@@ -1253,7 +1253,7 @@ function slotStatusText(ticket, slot) {
     const title = slot.pending.title && slot.pending.title !== "Menyiapkan..."
       ? ` ke ${slot.pending.title}`
       : "";
-    const tail = slot.status === "playing" ? " — lagu sekarang tetap diputar" : "";
+    const tail = slot.status === "playing" ? ", lagu sekarang tetap diputar" : "";
     return `Mengganti${title}${tail}`;
   }
   if (slot.status === "preparing") return "Menyiapkan lagu";
@@ -1420,7 +1420,7 @@ function openReplace(ticketId, slotNo) {
   els.replaceContext.textContent =
     `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${slotNo}` +
     (isPlaying
-      ? " · Sedang diputar — lagu lama tetap jalan sampai pengganti siap, lalu langsung diganti tanpa pindah nomor antrian."
+      ? " · Sedang diputar. Lagu lama tetap jalan sampai pengganti siap, lalu langsung diganti tanpa pindah nomor antrian."
       : "");
   els.replaceUrl.value = "";
   delete els.replaceUrl.dataset.videoId;
@@ -2493,6 +2493,204 @@ for (const input of [els.song1, els.song2, els.replaceUrl]) {
     delete input.dataset.videoId;
   });
 }
+
+function looksLikeSongLink(text) {
+  const value = String(text || "").trim();
+  if (!value) return false;
+  if (/^[A-Za-z0-9_-]{11}$/.test(value)) return true;
+  return /^(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(value);
+}
+
+function attachInlineSearch(input, kind) {
+  if (!input) return;
+  const panel = document.createElement("div");
+  panel.className = "inline-search-results";
+  panel.hidden = true;
+  panel.setAttribute("role", "listbox");
+  panel.setAttribute("aria-label", "Hasil pencarian lagu");
+  const host = input.closest(".input-row") || input.parentElement;
+  host?.append(panel);
+  input.setAttribute("aria-haspopup", "listbox");
+  input.setAttribute("aria-expanded", "false");
+
+  const state = {
+    timer: null,
+    token: 0,
+    controller: null,
+    results: [],
+    activeIndex: -1,
+  };
+
+  function hide() {
+    panel.hidden = true;
+    state.activeIndex = -1;
+    input.setAttribute("aria-expanded", "false");
+  }
+
+  function showStatus(message, isError = false) {
+    const status = document.createElement("p");
+    status.className = `inline-search-status${isError ? " is-error" : ""}`;
+    status.textContent = message;
+    panel.replaceChildren(status);
+    panel.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function paintActive(items) {
+    items.forEach((item, index) => {
+      const active = index === state.activeIndex;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-selected", String(active));
+      if (active) item.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function pick(result) {
+    hide();
+    if (kind === "bgm") {
+      input.value = "";
+      delete input.dataset.videoId;
+      void addBgmTrack(result.videoId, result.title);
+      return;
+    }
+    input.value = result.title || "";
+    input.dataset.videoId = result.videoId;
+    if (kind === "song1") {
+      els.song2?.focus();
+    } else if (kind === "replace") {
+      els.replaceSubmit?.focus();
+    } else {
+      input.focus();
+    }
+  }
+
+  function renderResults() {
+    if (!state.results.length) {
+      showStatus("Tidak ada hasil. Coba kata kunci lain.");
+      return;
+    }
+    panel.replaceChildren();
+    for (const result of state.results) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "inline-result";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", "false");
+      if (result.thumbnail) {
+        const img = document.createElement("img");
+        img.src = result.thumbnail;
+        img.alt = "";
+        img.width = 64;
+        img.height = 36;
+        img.loading = "lazy";
+        btn.append(img);
+      }
+      const text = document.createElement("span");
+      text.className = "inline-result-text";
+      const title = document.createElement("span");
+      title.className = "inline-result-title";
+      title.textContent = result.title || "Tanpa judul";
+      const meta = document.createElement("span");
+      meta.className = "inline-result-meta";
+      meta.textContent = [result.channel, result.duration ? formatDuration(result.duration) : ""]
+        .filter(Boolean)
+        .join(" \u00b7 ");
+      text.append(title, meta);
+      btn.append(text);
+      btn.addEventListener("click", () => pick(result));
+      panel.append(btn);
+    }
+    panel.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  async function runInlineSearch() {
+    const query = input.value.trim();
+    if (query.length < 3 || looksLikeSongLink(query)) {
+      hide();
+      return;
+    }
+    const token = ++state.token;
+    if (state.controller) state.controller.abort();
+    const controller = new AbortController();
+    state.controller = controller;
+    showStatus("Mencari lagu...");
+    const params = new URLSearchParams({ q: query });
+    const pitch = getPitch();
+    if (pitch) params.set("pitch", pitch);
+    if (kind !== "bgm") params.set("karaoke", "1");
+    try {
+      const response = await fetch(`/api/search?${params.toString()}`, { signal: controller.signal });
+      const data = await response.json().catch(() => ({}));
+      if (token !== state.token) return;
+      if (!response.ok) throw new Error(data.error || "Pencarian gagal. Coba lagi.");
+      state.results = Array.isArray(data.results) ? data.results : [];
+      state.activeIndex = -1;
+      renderResults();
+    } catch (error) {
+      if (error?.name === "AbortError" || token !== state.token) return;
+      state.results = [];
+      showStatus(error.message, true);
+    }
+  }
+
+  input.addEventListener("input", () => {
+    clearTimeout(state.timer);
+    const query = input.value.trim();
+    if (looksLikeSongLink(query) || query.length < 3) {
+      state.token += 1;
+      hide();
+      return;
+    }
+    state.timer = setTimeout(() => {
+      void runInlineSearch();
+    }, 350);
+  });
+
+  input.addEventListener("focus", () => {
+    const query = input.value.trim();
+    if (input.dataset.videoId || query.length < 3 || looksLikeSongLink(query)) return;
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      void runInlineSearch();
+    }, 150);
+  });
+
+  input.addEventListener("blur", () => {
+    clearTimeout(state.timer);
+    setTimeout(hide, 180);
+  });
+
+  input.addEventListener("keydown", (event) => {
+    if (panel.hidden) return;
+    const items = [...panel.querySelectorAll(".inline-result")];
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!items.length) return;
+      event.preventDefault();
+      const dir = event.key === "ArrowDown" ? 1 : -1;
+      state.activeIndex = (state.activeIndex + dir + items.length) % items.length;
+      paintActive(items);
+    } else if (event.key === "Enter" && state.activeIndex >= 0 && state.results[state.activeIndex]) {
+      event.preventDefault();
+      pick(state.results[state.activeIndex]);
+    } else if (event.key === "Escape") {
+      hide();
+    }
+  });
+
+  panel.addEventListener("pointerdown", (event) => {
+    if (event.target.closest(".inline-result")) event.preventDefault();
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!panel.contains(event.target) && event.target !== input) hide();
+  });
+}
+
+attachInlineSearch(els.song1, "song1");
+attachInlineSearch(els.song2, "song2");
+attachInlineSearch(els.replaceUrl, "replace");
+attachInlineSearch(els.bgmUrlInput, "bgm");
 
 els.searchClose.addEventListener("click", () => els.searchDialog.close());
 

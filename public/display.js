@@ -25,6 +25,9 @@ const screenBell = document.querySelector("#screen-bell");
 const screenBellNumber = document.querySelector("#screen-bell-number");
 const screenBellLabel = document.querySelector("#screen-bell-label");
 const screenBellMsg = document.querySelector("#screen-bell-msg");
+const nextBanner = document.querySelector("#next-banner");
+const nextBannerNumber = document.querySelector("#next-banner-number");
+const nextBannerLabel = document.querySelector("#next-banner-label");
 const screenTickerViewport = document.querySelector("#screen-ticker-viewport");
 const screenTickerTrack = document.querySelector("#screen-ticker-track");
 const screenSearch = document.querySelector("#screen-search");
@@ -51,6 +54,7 @@ const displayLoginSubmit = document.querySelector("#display-login-submit");
 const DOCK_INTRO_MS = 10000;
 const DOCK_QUEUE_MS = 8000;
 const DOCK_ENDING_SEC = 25;
+const BANNER_SHOW_MS = 8000;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
@@ -83,6 +87,7 @@ let events = null;
 let wakeLock = null;
 let idleTimer = null;
 let bellHideTimer = null;
+let bannerHideTimer = null;
 let dockTimer = null;
 let dockRevealUntil = 0;
 let lastProgressSentAt = 0;
@@ -91,6 +96,7 @@ let lastChimedTicketId = null;
 let endingChimedKey = null;
 let lastTickerKey = "";
 let lastQueueSignature = "";
+let lastBannerKey = "";
 
 const mediaFades = new WeakMap();
 let videoNeedsFadeIn = false;
@@ -1254,6 +1260,7 @@ function render(nextState) {
 
   renderSearchMirror(nextState.searchMirror);
   renderDock(nextState);
+  renderNextBanner(nextState);
   syncBgm(nextState);
   renderIntro(nextState);
 
@@ -1396,6 +1403,44 @@ function getNextItem(nextState) {
   return null;
 }
 
+function getBannerTarget(nextState) {
+  if (!nextState?.current || nextState.intro || nextState.searchMirror?.active) return null;
+  const tickets = [...(nextState.queue || [])].sort((a, b) => a.number - b.number);
+  for (const ticket of tickets) {
+    if (ticket.id === nextState.current.ticketId) continue;
+    const slot = [...(ticket.slots || [])]
+      .sort((a, b) => a.slotNo - b.slotNo)
+      .find(isPlayable);
+    if (slot) return { ticket, slot };
+  }
+  return null;
+}
+
+function renderNextBanner(nextState) {
+  if (!nextBanner) return;
+  const target = getBannerTarget(nextState);
+  if (!target) {
+    nextBanner.hidden = true;
+    lastBannerKey = "";
+    if (bannerHideTimer) {
+      clearTimeout(bannerHideTimer);
+      bannerHideTimer = null;
+    }
+    return;
+  }
+  const key = `${target.ticket.id}:${target.slot.slotNo}`;
+  if (key === lastBannerKey) return;
+  lastBannerKey = key;
+  if (nextBannerNumber) nextBannerNumber.textContent = `#${padNumber(target.ticket.number)}`;
+  if (nextBannerLabel) nextBannerLabel.textContent = target.ticket.label;
+  nextBanner.hidden = false;
+  if (bannerHideTimer) clearTimeout(bannerHideTimer);
+  bannerHideTimer = setTimeout(() => {
+    bannerHideTimer = null;
+    nextBanner.hidden = true;
+  }, BANNER_SHOW_MS);
+}
+
 function updateProgress() {
   if (!state?.current) return;
   const duration =
@@ -1419,6 +1464,7 @@ video.addEventListener("playing", () => {
 video.addEventListener("timeupdate", () => {
   updateProgress();
   updateDockVisibility();
+  renderNextBanner(state);
   if (
     state?.current &&
     isCrossfadeEnabled() &&
