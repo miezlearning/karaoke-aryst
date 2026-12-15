@@ -1038,8 +1038,13 @@ function applyPitch(query, pitch) {
   return `${query} ${term}`;
 }
 
+const KARAOKE_STRONG_RE =
+  /\b(karaoke|minus\s*one|minusone|instrumental|no\s*vocal|tanpa\s*vokal|off\s*vocal|offvocal|sing\s*along|backing\s*track|karafun|sing\s*king)\b/i;
+const NON_KARAOKE_VIDEO_RE =
+  /\b(official\s*(music\s*)?video|official\s*mv|official\s*audio|official\s*lyric|music\s*video|\bmv\b|live\s*performance|reaction|podcast|full\s*album|lirik\s*lagu|lyric\s*video)\b/i;
+
 function applyKaraoke(query) {
-  if (/\b(karaoke|lirik|lyrics|minus\s*one|instrumental)\b/i.test(query)) return query;
+  if (KARAOKE_STRONG_RE.test(query)) return query;
   return `${query} karaoke`;
 }
 
@@ -1271,8 +1276,10 @@ function scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }) {
   const titleLower = String(entry.item.title || "").toLowerCase();
   const channelLower = String(entry.item.channel || "").toLowerCase();
   const combined = `${titleLower} ${channelLower}`;
+  const isKaraoke = KARAOKE_STRONG_RE.test(combined);
+  const isNonKaraoke = !isKaraoke && NON_KARAOKE_VIDEO_RE.test(combined);
 
-  let score = entry.primaryBoost - entry.rank * 0.35;
+  let score = entry.primaryBoost - entry.rank * 0.6;
 
   if (tokens.length > 0) {
     let matchedCombined = 0;
@@ -1285,10 +1292,10 @@ function scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }) {
       if (inChannel) matchedChannel += 1;
       if (inTitle) matchedTitle += 1;
     }
-    score += (matchedCombined / tokens.length) * 42;
+    score += (matchedCombined / tokens.length) * 32;
     score += (matchedTitle / tokens.length) * 10;
 
-    if (matchedChannel > 0) {
+    if (matchedChannel > 0 && (!karaoke || isKaraoke)) {
       const chTokens = tokenizeSearch(channelLower);
       const chCoverage = chTokens.length ? matchedChannel / chTokens.length : 0;
       score += chCoverage * 20 + Math.min(matchedChannel, 4) * 7;
@@ -1299,11 +1306,17 @@ function scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }) {
   }
 
   if (cleanLower.length >= 3 && titleLower.includes(cleanLower)) {
-    score += 14;
+    score += 12;
   }
 
-  if (karaoke && /\b(karaoke|lirik|lyrics|minus\s*one|instrumental|no\s*vocal|tanpa\s*vokal)\b/i.test(combined)) {
-    score += 16;
+  if (karaoke) {
+    if (isKaraoke) {
+      score += 55;
+    } else if (isNonKaraoke) {
+      score -= 45;
+    } else {
+      score -= 25;
+    }
   }
 
   if (pitch === "male" && /\b(pria|cowok|cowo|male)\b/i.test(combined)) {
@@ -1355,16 +1368,38 @@ async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
     const cleanLower = baseQuery.toLowerCase();
     const sameQuery = primaryQuery.toLowerCase() === cleanLower;
 
-    const tasks = [runSearch(primaryQuery)];
-    if (!sameQuery) tasks.push(runSearch(baseQuery));
-    const settled = await Promise.allSettled(tasks);
+    let primaryData = null;
+    let exactData = null;
+    let primaryErr = null;
+    let exactErr = null;
 
-    const primaryData = settled[0].status === "fulfilled" ? settled[0].value : null;
-    const exactData = !sameQuery && settled[1]?.status === "fulfilled" ? settled[1].value : null;
+    if (karaoke) {
+      try {
+        primaryData = await runSearch(primaryQuery);
+      } catch (err) {
+        primaryErr = err;
+      }
+      if (!sameQuery && (!primaryData || (primaryData.videos || []).length < 5)) {
+        try {
+          exactData = await runSearch(baseQuery);
+        } catch (err) {
+          exactErr = err;
+        }
+      }
+    } else {
+      const tasks = [runSearch(primaryQuery)];
+      if (!sameQuery) tasks.push(runSearch(baseQuery));
+      const settled = await Promise.allSettled(tasks);
+      primaryData = settled[0].status === "fulfilled" ? settled[0].value : null;
+      if (settled[0].status === "rejected") primaryErr = settled[0].reason;
+      if (!sameQuery && settled[1]) {
+        if (settled[1].status === "fulfilled") exactData = settled[1].value;
+        else exactErr = settled[1].reason;
+      }
+    }
 
     if (!primaryData && !exactData) {
-      const firstErr = settled.find((s) => s.status === "rejected")?.reason;
-      throw firstErr || new Error("Pencarian lagu gagal.");
+      throw primaryErr || exactErr || new Error("Pencarian lagu gagal.");
     }
 
     const candidates = new Map();
@@ -1378,12 +1413,14 @@ async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
       });
     };
 
-    if (primaryData?.videos) addBatch(primaryData.videos, 3);
+    if (primaryData?.videos) addBatch(primaryData.videos, 30);
     if (exactData?.videos) addBatch(exactData.videos, 0);
 
-    const allChannels = [...(exactData?.channels || []), ...(primaryData?.channels || [])];
+    const allChannels = karaoke
+      ? [...(primaryData?.channels || [])]
+      : [...(exactData?.channels || []), ...(primaryData?.channels || [])];
     const matchedChannel = findBestMatchingChannel(allChannels, tokens);
-    if (matchedChannel) {
+    if (matchedChannel && (!karaoke || KARAOKE_STRONG_RE.test(matchedChannel.title))) {
       const chLower = matchedChannel.title.toLowerCase();
       let existingFromChannel = 0;
       for (const entry of candidates.values()) {
@@ -1397,18 +1434,31 @@ async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
           matchedChannel.channelId,
           matchedChannel.title,
         );
-        addBatch(channelVideos, 1);
+        const filteredChannelVideos = karaoke
+          ? channelVideos.filter((v) => KARAOKE_STRONG_RE.test(`${v.title || ""} ${v.channel || ""}`))
+          : channelVideos;
+        addBatch(filteredChannelVideos, karaoke ? 20 : 1);
       }
     }
 
-    const ranked = [...candidates.values()]
+    const scored = [...candidates.values()]
       .map((entry) => ({
         item: entry.item,
         score: scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }),
       }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, SEARCH_LIMIT)
-      .map((entry) => entry.item);
+      .sort((a, b) => b.score - a.score);
+
+    let ranked;
+    if (karaoke) {
+      const karaokeOnly = scored.filter((e) =>
+        KARAOKE_STRONG_RE.test(`${e.item.title || ""} ${e.item.channel || ""}`),
+      );
+      ranked = (karaokeOnly.length >= 5 ? karaokeOnly : scored)
+        .slice(0, SEARCH_LIMIT)
+        .map((entry) => entry.item);
+    } else {
+      ranked = scored.slice(0, SEARCH_LIMIT).map((entry) => entry.item);
+    }
 
     searchCache.set(key, { at: Date.now(), results: ranked });
     while (searchCache.size > SEARCH_CACHE_MAX) {
@@ -3188,7 +3238,7 @@ async function handleRequest(request, response) {
       return sendJson(response, 200, { ok: true, searchMirror });
     }
 
-    const rawResults = Array.isArray(body.results) ? body.results.slice(0, 10) : [];
+    const rawResults = Array.isArray(body.results) ? body.results.slice(0, SEARCH_LIMIT) : [];
     const rawHighlight = Number(body.highlightedIndex);
     const highlightedIndex =
       Number.isInteger(rawHighlight) && rawHighlight >= 0 && rawHighlight < rawResults.length

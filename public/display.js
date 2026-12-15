@@ -28,6 +28,7 @@ const screenBellMsg = document.querySelector("#screen-bell-msg");
 const nextBanner = document.querySelector("#next-banner");
 const nextBannerNumber = document.querySelector("#next-banner-number");
 const nextBannerLabel = document.querySelector("#next-banner-label");
+const nextBannerCta = document.querySelector("#next-banner-cta");
 const screenTickerViewport = document.querySelector("#screen-ticker-viewport");
 const screenTickerTrack = document.querySelector("#screen-ticker-track");
 const screenSearch = document.querySelector("#screen-search");
@@ -96,7 +97,8 @@ let lastChimedTicketId = null;
 let endingChimedKey = null;
 let lastTickerKey = "";
 let lastQueueSignature = "";
-let lastBannerKey = "";
+let lastBannerTicketId = null;
+let endingBannerKey = null;
 
 const mediaFades = new WeakMap();
 let videoNeedsFadeIn = false;
@@ -820,6 +822,7 @@ function connect() {
       if (state) {
         state.searchMirror = mirror;
         updateDockVisibility();
+        renderNextBanner(state);
       }
       renderSearchMirror(mirror);
     } catch {
@@ -1188,6 +1191,7 @@ function applyVideoState(nextState) {
     applyPlayback(nextState.playback);
   } else if (intro) {
     endingChimedKey = null;
+    endingBannerKey = null;
     screenPause.hidden = true;
     if (preloadedIntroUrl !== intro.mediaUrl) {
       preloadedIntroUrl = intro.mediaUrl;
@@ -1198,6 +1202,7 @@ function applyVideoState(nextState) {
     applyPlayback(nextState.playback);
   } else {
     endingChimedKey = null;
+    endingBannerKey = null;
     screenPause.hidden = true;
     applyPlayback(nextState.playback);
     if (currentKey !== null) {
@@ -1282,6 +1287,7 @@ function loadCurrent(current) {
   videoNeedsFadeIn = isCrossfadeEnabled();
   currentKey = key;
   endingChimedKey = null;
+  endingBannerKey = null;
   endedKey = null;
   errorKey = null;
   const playback = state?.playback;
@@ -1403,8 +1409,8 @@ function getNextItem(nextState) {
   return null;
 }
 
-function getBannerTarget(nextState) {
-  if (!nextState?.current || nextState.intro || nextState.searchMirror?.active) return null;
+function getNextDifferentTicket(nextState) {
+  if (!nextState?.current) return null;
   const tickets = [...(nextState.queue || [])].sort((a, b) => a.number - b.number);
   for (const ticket of tickets) {
     if (ticket.id === nextState.current.ticketId) continue;
@@ -1416,29 +1422,85 @@ function getBannerTarget(nextState) {
   return null;
 }
 
-function renderNextBanner(nextState) {
+function hideNextBanner() {
   if (!nextBanner) return;
-  const target = getBannerTarget(nextState);
-  if (!target) {
-    nextBanner.hidden = true;
-    lastBannerKey = "";
-    if (bannerHideTimer) {
-      clearTimeout(bannerHideTimer);
-      bannerHideTimer = null;
-    }
-    return;
+  nextBanner.hidden = true;
+  if (bannerHideTimer) {
+    clearTimeout(bannerHideTimer);
+    bannerHideTimer = null;
   }
-  const key = `${target.ticket.id}:${target.slot.slotNo}`;
-  if (key === lastBannerKey) return;
-  lastBannerKey = key;
-  if (nextBannerNumber) nextBannerNumber.textContent = `#${padNumber(target.ticket.number)}`;
-  if (nextBannerLabel) nextBannerLabel.textContent = target.ticket.label;
+}
+
+function showNextBanner(ticket, ctaText = "Bersiap ke mic") {
+  if (!nextBanner || !ticket) return;
+  if (nextBannerNumber) nextBannerNumber.textContent = `#${padNumber(ticket.number)}`;
+  if (nextBannerLabel) nextBannerLabel.textContent = ticket.label;
+  if (nextBannerCta) nextBannerCta.textContent = ctaText;
   nextBanner.hidden = false;
   if (bannerHideTimer) clearTimeout(bannerHideTimer);
   bannerHideTimer = setTimeout(() => {
     bannerHideTimer = null;
     nextBanner.hidden = true;
   }, BANNER_SHOW_MS);
+}
+
+function renderNextBanner(nextState) {
+  if (!nextBanner) return;
+  const current = nextState?.current;
+  if (!current) {
+    hideNextBanner();
+    if (!nextState?.intro && !(nextState?.queue || []).length) {
+      lastBannerTicketId = null;
+    }
+    return;
+  }
+
+  const prevTicketId = lastBannerTicketId;
+  const ticketChanged = Boolean(prevTicketId && prevTicketId !== current.ticketId);
+  lastBannerTicketId = current.ticketId;
+
+  if (nextState.intro || nextState.searchMirror?.active) {
+    hideNextBanner();
+    return;
+  }
+
+  const nextTable = getNextDifferentTicket(nextState);
+  if (!nextTable) {
+    hideNextBanner();
+    return;
+  }
+
+  if (ticketChanged) {
+    const nextItem = getNextItem(nextState);
+    const cta = nextItem?.sameTicket ? "Antrian selanjutnya" : "Bersiap ke mic";
+    showNextBanner(nextTable.ticket, cta);
+    return;
+  }
+
+  const videoMatchesCurrent = Boolean(
+    currentKey && getCurrentKeyFor(current) === currentKey && video.readyState >= 1,
+  );
+  const duration = videoMatchesCurrent
+    ? Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : Number(current.duration) || 0
+    : 0;
+  const remaining = duration > 0 ? duration - video.currentTime : Infinity;
+  const isEnding =
+    videoMatchesCurrent &&
+    duration > 0 &&
+    remaining <= DOCK_ENDING_SEC &&
+    remaining > 0 &&
+    video.currentTime > 5 &&
+    !nextState?.playback?.paused;
+
+  if (isEnding && endingBannerKey !== currentKey) {
+    const nextItem = getNextItem(nextState);
+    if (nextItem && !nextItem.sameTicket) {
+      endingBannerKey = currentKey;
+      showNextBanner(nextItem.ticket, "Bersiap ke mic");
+    }
+  }
 }
 
 function updateProgress() {

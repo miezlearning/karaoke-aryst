@@ -1202,6 +1202,22 @@ input[type="range"]:not(:disabled) {
   background: var(--surface-2);
 }
 
+.inline-result-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .inline-result img {
   width: 64px;
   height: 36px;

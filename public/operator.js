@@ -197,6 +197,8 @@ try {
   mirrorPreferred = true;
 }
 let mirrorActive = false;
+let mirrorOwner = null;
+const inlineSearchControllers = new Set();
 let highlightTimer = null;
 let scrollMirrorTimer = null;
 let lastSearchState = {
@@ -1553,15 +1555,18 @@ async function syncSearchMirror(overrides = {}, options = {}) {
   } catch {
     if (seq !== mirrorSyncToken || !mirrorActive) return;
     mirrorActive = false;
+    mirrorOwner = null;
     updateMirrorButton();
     toast("Gagal sinkron pencarian ke TV. Restart server lalu refresh halaman.", true);
   }
 }
 
-function hideSearchMirrorOnTv() {
+function hideSearchMirrorOnTv(owner = null) {
+  if (owner && mirrorOwner !== owner) return;
   clearTimeout(highlightTimer);
   clearTimeout(scrollMirrorTimer);
   clearTimeout(typingMirrorTimer);
+  mirrorOwner = null;
   if (!mirrorActive) return;
   mirrorActive = false;
   updateMirrorButton();
@@ -1677,6 +1682,7 @@ function openSearchPreview(result) {
 }
 
 function openSearch(target) {
+  for (const ctrl of inlineSearchControllers) ctrl.hide({ keepMirror: true });
   clearSuggestions();
   closeSearchPreview();
   clearTimeout(liveSearchTimer);
@@ -1684,6 +1690,13 @@ function openSearch(target) {
   if (searchAbort) searchAbort.abort();
   lastSearchKey = "";
   searchTarget = target;
+  const sourceInput = target === "replace"
+    ? els.replaceUrl
+    : target === "bgm"
+      ? els.bgmUrlInput
+      : els[target];
+  const prefillRaw = sourceInput && !sourceInput.dataset.videoId ? sourceInput.value.trim() : "";
+  const prefill = prefillRaw.length >= 2 && !looksLikeSongLink(prefillRaw) ? prefillRaw : "";
   const label = els.label.value.trim();
   const context = target === "replace"
     ? els.replaceContext.textContent
@@ -1694,11 +1707,11 @@ function openSearch(target) {
     els.searchKaraoke.checked = target !== "bgm";
   }
   els.searchContext.textContent = `${context}. Ketik untuk mencari atau klik Pilih`;
-  els.searchQuery.value = "";
+  els.searchQuery.value = prefill;
   els.searchResults.classList.remove("is-loading");
   els.searchResults.replaceChildren();
   lastSearchState = {
-    query: "",
+    query: prefill,
     pitch: getPitch(),
     loading: false,
     error: null,
@@ -1706,11 +1719,16 @@ function openSearch(target) {
     scrollRatio: 0,
     results: [],
   };
+  mirrorOwner = mirrorPreferred ? "dialog" : null;
   mirrorActive = mirrorPreferred;
   updateMirrorButton();
   els.searchDialog.showModal();
   els.searchQuery.focus();
-  if (mirrorActive) void syncSearchMirror();
+  if (prefill) {
+    void runSearch(prefill, { live: true });
+  } else if (mirrorActive) {
+    void syncSearchMirror();
+  }
 }
 
 function renderSearchResults(results) {
@@ -2194,6 +2212,9 @@ if (els.bgmDialog) {
   els.bgmDialog.addEventListener("click", (event) => {
     if (event.target === els.bgmDialog) els.bgmDialog.close();
   });
+  els.bgmDialog.addEventListener("close", () => {
+    for (const ctrl of inlineSearchControllers) ctrl.hide();
+  });
 }
 
 if (els.bgmToggle) {
@@ -2503,6 +2524,7 @@ function looksLikeSongLink(text) {
 
 function attachInlineSearch(input, kind) {
   if (!input) return;
+  const owner = `inline:${kind}`;
   const panel = document.createElement("div");
   panel.className = "inline-search-results";
   panel.hidden = true;
@@ -2515,17 +2537,42 @@ function attachInlineSearch(input, kind) {
 
   const state = {
     timer: null,
+    blurTimer: null,
     token: 0,
     controller: null,
+    lastQuery: "",
     results: [],
     activeIndex: -1,
   };
 
-  function hide() {
+  function getInlineScrollRatio() {
+    const maxScroll = panel.scrollHeight - panel.clientHeight;
+    if (maxScroll <= 0) return 0;
+    return Math.min(1, Math.max(0, panel.scrollTop / maxScroll));
+  }
+
+  function mirrorInline(overrides = {}, options = {}) {
+    if (!mirrorPreferred || els.searchDialog?.open) return;
+    mirrorOwner = owner;
+    mirrorActive = true;
+    void syncSearchMirror(overrides, options);
+  }
+
+  function hide({ keepMirror = false } = {}) {
+    clearTimeout(state.timer);
+    clearTimeout(state.blurTimer);
+    if (state.controller) {
+      state.controller.abort();
+      state.controller = null;
+    }
     panel.hidden = true;
     state.activeIndex = -1;
     input.setAttribute("aria-expanded", "false");
+    if (!keepMirror) hideSearchMirrorOnTv(owner);
   }
+
+  const controllerHandle = { hide };
+  inlineSearchControllers.add(controllerHandle);
 
   function showStatus(message, isError = false) {
     const status = document.createElement("p");
@@ -2543,6 +2590,12 @@ function attachInlineSearch(input, kind) {
       item.setAttribute("aria-selected", String(active));
       if (active) item.scrollIntoView({ block: "nearest" });
     });
+    if (mirrorActive && mirrorOwner === owner) {
+      void syncSearchMirror(
+        { highlightedIndex: state.activeIndex, scrollRatio: getInlineScrollRatio() },
+        { light: true },
+      );
+    }
   }
 
   function pick(result) {
@@ -2570,12 +2623,18 @@ function attachInlineSearch(input, kind) {
       return;
     }
     panel.replaceChildren();
-    for (const result of state.results) {
+    state.results.forEach((result, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "inline-result";
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", "false");
+
+      const num = document.createElement("span");
+      num.className = "inline-result-num";
+      num.textContent = String(index + 1);
+      btn.append(num);
+
       if (result.thumbnail) {
         const img = document.createElement("img");
         img.src = result.thumbnail;
@@ -2597,16 +2656,30 @@ function attachInlineSearch(input, kind) {
         .join(" \u00b7 ");
       text.append(title, meta);
       btn.append(text);
+
+      const syncHighlight = () => {
+        if (!mirrorActive || mirrorOwner !== owner) return;
+        clearTimeout(highlightTimer);
+        highlightTimer = setTimeout(() => {
+          if (!mirrorActive || mirrorOwner !== owner) return;
+          void syncSearchMirror(
+            { highlightedIndex: index, scrollRatio: getInlineScrollRatio() },
+            { light: true },
+          );
+        }, 80);
+      };
+      btn.addEventListener("mouseenter", syncHighlight);
+      btn.addEventListener("focus", syncHighlight);
       btn.addEventListener("click", () => pick(result));
       panel.append(btn);
-    }
+    });
     panel.hidden = false;
     input.setAttribute("aria-expanded", "true");
   }
 
   async function runInlineSearch() {
     const query = input.value.trim();
-    if (query.length < 3 || looksLikeSongLink(query)) {
+    if (query.length < 2 || looksLikeSongLink(query) || /^https?:\/\//i.test(query)) {
       hide();
       return;
     }
@@ -2614,9 +2687,22 @@ function attachInlineSearch(input, kind) {
     if (state.controller) state.controller.abort();
     const controller = new AbortController();
     state.controller = controller;
+    const pitch = kind === "bgm" ? "" : getPitch();
     showStatus("Mencari lagu...");
+    if (!state.results.length) {
+      mirrorInline({
+        query,
+        pitch,
+        loading: true,
+        error: null,
+        highlightedIndex: -1,
+        scrollRatio: 0,
+        results: [],
+      });
+    } else {
+      mirrorInline({ query, pitch, loading: true, error: null }, { typing: true });
+    }
     const params = new URLSearchParams({ q: query });
-    const pitch = getPitch();
     if (pitch) params.set("pitch", pitch);
     if (kind !== "bgm") params.set("karaoke", "1");
     try {
@@ -2625,31 +2711,70 @@ function attachInlineSearch(input, kind) {
       if (token !== state.token) return;
       if (!response.ok) throw new Error(data.error || "Pencarian gagal. Coba lagi.");
       state.results = Array.isArray(data.results) ? data.results : [];
+      state.lastQuery = query;
       state.activeIndex = -1;
       renderResults();
+      panel.scrollTop = 0;
+      mirrorInline({
+        query: data.query || query,
+        pitch: data.pitch || pitch,
+        loading: false,
+        error: null,
+        highlightedIndex: -1,
+        scrollRatio: 0,
+        results: state.results,
+      });
     } catch (error) {
       if (error?.name === "AbortError" || token !== state.token) return;
       state.results = [];
       showStatus(error.message, true);
+      mirrorInline({
+        query,
+        pitch,
+        loading: false,
+        error: error.message,
+        highlightedIndex: -1,
+        scrollRatio: 0,
+        results: [],
+      });
     }
   }
 
   input.addEventListener("input", () => {
     clearTimeout(state.timer);
+    clearTimeout(typingMirrorTimer);
     const query = input.value.trim();
-    if (looksLikeSongLink(query) || query.length < 3) {
+    if (looksLikeSongLink(query) || /^https?:\/\//i.test(query) || query.length < 2) {
       state.token += 1;
       hide();
       return;
     }
+    const pitch = kind === "bgm" ? "" : getPitch();
+    typingMirrorTimer = setTimeout(() => {
+      mirrorInline({ query, pitch, loading: true, error: null }, { typing: true });
+    }, 90);
     state.timer = setTimeout(() => {
       void runInlineSearch();
     }, 350);
   });
 
   input.addEventListener("focus", () => {
+    clearTimeout(state.blurTimer);
     const query = input.value.trim();
-    if (input.dataset.videoId || query.length < 3 || looksLikeSongLink(query)) return;
+    if (input.dataset.videoId || query.length < 2 || looksLikeSongLink(query) || /^https?:\/\//i.test(query)) return;
+    if (state.lastQuery === query && state.results.length > 0) {
+      renderResults();
+      mirrorInline({
+        query,
+        pitch: kind === "bgm" ? "" : getPitch(),
+        loading: false,
+        error: null,
+        highlightedIndex: state.activeIndex,
+        scrollRatio: getInlineScrollRatio(),
+        results: state.results,
+      });
+      return;
+    }
     clearTimeout(state.timer);
     state.timer = setTimeout(() => {
       void runInlineSearch();
@@ -2658,7 +2783,8 @@ function attachInlineSearch(input, kind) {
 
   input.addEventListener("blur", () => {
     clearTimeout(state.timer);
-    setTimeout(hide, 180);
+    clearTimeout(state.blurTimer);
+    state.blurTimer = setTimeout(() => hide(), 180);
   });
 
   input.addEventListener("keydown", (event) => {
@@ -2678,8 +2804,21 @@ function attachInlineSearch(input, kind) {
     }
   });
 
+  panel.addEventListener(
+    "scroll",
+    () => {
+      if (!mirrorActive || mirrorOwner !== owner || !state.results.length) return;
+      clearTimeout(scrollMirrorTimer);
+      scrollMirrorTimer = setTimeout(() => {
+        if (!mirrorActive || mirrorOwner !== owner) return;
+        void syncSearchMirror({ scrollRatio: getInlineScrollRatio() }, { light: true });
+      }, 60);
+    },
+    { passive: true },
+  );
+
   panel.addEventListener("pointerdown", (event) => {
-    if (event.target.closest(".inline-result")) event.preventDefault();
+    event.preventDefault();
   });
 
   document.addEventListener("click", (event) => {
@@ -2706,6 +2845,7 @@ if (els.searchMirrorToggle) {
       hideSearchMirrorOnTv();
       return;
     }
+    mirrorOwner = "dialog";
     mirrorActive = true;
     updateMirrorButton();
     void syncSearchMirror();
@@ -2733,7 +2873,7 @@ els.searchDialog.addEventListener("close", () => {
   searchTarget = null;
   els.searchResults.removeAttribute("aria-busy");
   els.searchResults.classList.remove("is-loading");
-  hideSearchMirrorOnTv();
+  hideSearchMirrorOnTv("dialog");
 });
 
 els.searchResults.addEventListener("scroll", () => {
@@ -2751,6 +2891,7 @@ document.addEventListener("click", (event) => {
 });
 
 els.form.addEventListener("reset", () => {
+  for (const ctrl of inlineSearchControllers) ctrl.hide();
   delete els.song1.dataset.videoId;
   delete els.song2.dataset.videoId;
   resetTablePicker();
@@ -2758,6 +2899,7 @@ els.form.addEventListener("reset", () => {
 
 els.form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  for (const ctrl of inlineSearchControllers) ctrl.hide();
   const label = els.label.value.trim();
   if (!label) {
     toast("Pilih meja dulu.", true);
@@ -3014,6 +3156,7 @@ els.replaceForm.addEventListener("submit", async (event) => {
 els.replaceCancel.addEventListener("click", closeReplace);
 
 els.replaceDialog.addEventListener("close", () => {
+  for (const ctrl of inlineSearchControllers) ctrl.hide();
   replaceTarget = null;
 });
 
