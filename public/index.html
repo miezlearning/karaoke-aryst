@@ -3,8 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0d1015" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Karist" />
     <title>Karist - Operator</title>
+    <link rel="manifest" href="/manifest-operator.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/karist-logo.svg" />
+    <link rel="apple-touch-icon" href="/karist-logo.svg" />
     <script>
       try {
         var t = localStorage.getItem("karaoke_ui_theme");
@@ -175,21 +182,6 @@
             </svg>
             <span id="bgm-nav-label">Musik Latar</span>
           </button>
-          <a class="btn surface small" href="/pilih" target="_blank" rel="noreferrer">
-            <svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6.5 11.8V4.2l6-1.4v7.6"/>
-              <circle cx="4.8" cy="11.8" r="1.7"/>
-              <circle cx="10.8" cy="10.4" r="1.7"/>
-            </svg>
-            <span>Pilih Lagu</span>
-          </a>
-          <a class="btn surface small" href="/display" target="_blank" rel="noreferrer">
-            <svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-              <rect x="1.8" y="3" width="12.4" height="8.2" rx="1.4"/>
-              <path d="M5.5 13.5h5M8 11.2v2.3"/>
-            </svg>
-            <span>Layar TV</span>
-          </a>
         </div>
       </div>
     </header>
@@ -475,6 +467,16 @@
                   <div class="seg-group" role="group" aria-label="Tema Tampilan Operator">
                     <button class="seg-btn" type="button" data-theme-pick="light">Terang</button>
                     <button class="seg-btn" type="button" data-theme-pick="dark">Gelap</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-copy">
+                    <strong>Halaman Lain</strong>
+                    <p class="muted settings-desc">Dipindah ke sini agar tidak kepencet di tablet saat memutar lagu</p>
+                  </div>
+                  <div class="sec-code-actions">
+                    <a class="btn surface small" href="/pilih" target="_blank" rel="noreferrer">Buka Pilih Lagu</a>
+                    <a class="btn surface small" href="/display" target="_blank" rel="noreferrer">Buka Layar TV</a>
                   </div>
                 </div>
                 <div class="settings-row settings-row-inline danger-box">

@@ -103,6 +103,7 @@ body {
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -115,6 +116,18 @@ body {
 
 [hidden] {
   display: none !important;
+}
+
+button,
+.btn,
+.nav-tab,
+.seg-btn,
+.table-choice,
+.pick-tab,
+[role="tab"] {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 h1,

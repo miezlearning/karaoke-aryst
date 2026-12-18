@@ -2726,7 +2726,7 @@ function attachInlineSearch(input, kind) {
     if (!keepMirror) hideSearchMirrorOnTv(owner);
   }
 
-  const controllerHandle = { hide };
+  const controllerHandle = { hide, isOpen: () => !panel.hidden };
   inlineSearchControllers.add(controllerHandle);
 
   function showStatus(message, isError = false) {
@@ -3584,6 +3584,45 @@ if (els.secLogout) {
   });
 }
 
+function setupOperatorBackGuard() {
+  const pushGuard = () => {
+    try {
+      if (!history.state?.karistGuard) {
+        history.pushState({ karistGuard: 1 }, "", window.location.href);
+      }
+    } catch {
+      // Abaikan bila history API dibatasi oleh browser.
+    }
+  };
+  const armOnce = () => {
+    pushGuard();
+  };
+  window.addEventListener("pointerdown", armOnce, { once: true, passive: true });
+  window.addEventListener("keydown", armOnce, { once: true });
+  window.addEventListener("popstate", () => {
+    const openDialogs = [...document.querySelectorAll("dialog[open]")];
+    if (openDialogs.length) {
+      openDialogs[openDialogs.length - 1].close();
+      pushGuard();
+      return;
+    }
+    const openInline = [...inlineSearchControllers].find((ctrl) => ctrl.isOpen?.());
+    if (openInline) {
+      for (const ctrl of inlineSearchControllers) ctrl.hide();
+      pushGuard();
+      return;
+    }
+    if (els.workspace?.dataset.tab && els.workspace.dataset.tab !== "queue") {
+      activateTab("queue");
+      pushGuard();
+      return;
+    }
+    toast("Sudah di halaman utama.");
+    pushGuard();
+  });
+}
+
+setupOperatorBackGuard();
 applyTheme(document.documentElement.dataset.theme);
 tickClock();
 setInterval(tickClock, 30_000);

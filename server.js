@@ -22,8 +22,8 @@ const ACCESS_CODE_FILE = path.join(DATA_DIR, "kode-akses.txt");
 const CACHE_LIMIT_PRESETS = new Set([0, 1024, 2048, 5120]);
 const DEFAULT_CACHE_LIMIT_MB = 2048;
 const SESSION_COOKIE = "karist_sid";
-const OPERATOR_SESSION_MS = 24 * 60 * 60_000;
-const DISPLAY_SESSION_MS = 7 * 24 * 60 * 60_000;
+const OPERATOR_SESSION_MS = 30 * 24 * 60 * 60_000;
+const DISPLAY_SESSION_MS = 30 * 24 * 60 * 60_000;
 const LOGIN_WINDOW_MS = 60_000;
 const LOGIN_MAX_FAILS = 5;
 const LICENSE_PUBLIC_KEY_PEM = [
@@ -3591,6 +3591,7 @@ const STATIC_TYPES = {
   ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".woff2": "font/woff2",
 };
 

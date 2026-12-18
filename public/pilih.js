@@ -199,6 +199,10 @@ els.loginForm.addEventListener("submit", async (event) => {
 });
 
 els.logoutBtn.addEventListener("click", async () => {
+  const ok = window.confirm(
+    "Keluar dari Pilih Lagu? Anda perlu memasukkan kode akses 6 digit lagi untuk masuk.",
+  );
+  if (!ok) return;
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } catch {
@@ -921,6 +925,50 @@ els.doneBack.addEventListener("click", async () => {
   await refreshState().catch(() => {});
   switchMode("fix");
 });
+
+function setupPilihBackGuard() {
+  const pushGuard = () => {
+    try {
+      if (!history.state?.karistPilihGuard) {
+        history.pushState({ karistPilihGuard: 1 }, "", window.location.href);
+      }
+    } catch {
+      // Abaikan bila history API dibatasi oleh browser.
+    }
+  };
+  const armOnce = () => {
+    pushGuard();
+  };
+  window.addEventListener("pointerdown", armOnce, { once: true, passive: true });
+  window.addEventListener("keydown", armOnce, { once: true });
+  window.addEventListener("popstate", () => {
+    if (els.thumbDialog?.open) {
+      els.thumbDialog.close();
+      pushGuard();
+      return;
+    }
+    if (els.previewBox && !els.previewBox.hidden) {
+      closePreview();
+      pushGuard();
+      return;
+    }
+    if (els.fixPicker && !els.fixPicker.hidden) {
+      closeFixPicker();
+      renderFixList();
+      pushGuard();
+      return;
+    }
+    if (currentMode !== "create") {
+      switchMode("create");
+      pushGuard();
+      return;
+    }
+    toast("Sudah di halaman utama.");
+    pushGuard();
+  });
+}
+
+setupPilihBackGuard();
 
 (async () => {
   const ok = await checkStatus().catch(() => false);
