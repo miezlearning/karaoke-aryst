@@ -65,7 +65,7 @@ const DOCK_ENDING_SEC = 25;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
-const PRELOAD_AHEAD_SEC = 45;
+const PRELOAD_LOCAL_AHEAD_SEC = 10;
 
 const VIDEO_FADE_IN_MS = 900;
 const VIDEO_RESUME_FADE_MS = 450;
@@ -1155,7 +1155,7 @@ function renderIntro(nextState) {
   const isSameTicket = Boolean(intro.sameTicket);
   screenIntro.classList.toggle("is-same-ticket", isSameTicket);
 
-  preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
+  if (!videoTransitioning) preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
 
   if (isSameTicket) {
     if (introKicker) introKicker.textContent = "Lagu Berikutnya";
@@ -1667,10 +1667,13 @@ function maybePreloadNext(nextState) {
   const duration =
     Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
   const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-  if (duration > 0 && duration - position > PRELOAD_AHEAD_SEC) return;
+  if (!(duration > 0) || duration - position > PRELOAD_LOCAL_AHEAD_SEC) return;
   const item = getNextItem(nextState);
   const slot = item?.slot;
   if (!item || !slot || slot.status !== "ready" || slot.pending || !slot.videoId) return;
+  // Jangan memuat stream HLS lagu berikutnya saat lagu aktif masih berputar:
+  // dua stream bersamaan berebut bandwidth dan membuat lagu tersendat.
+  if (slot.streaming) return;
   if (
     item.ticket.id === current.ticketId &&
     slot.slotNo === current.slotNo &&
@@ -1678,13 +1681,8 @@ function maybePreloadNext(nextState) {
   ) {
     return;
   }
-  const src = slot.streaming ? "stream" : "file";
-  const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${src}`;
-  const hlsUrl =
-    slot.streaming && slot.streamProtocol !== "progressive"
-      ? `/hls/${encodeURIComponent(item.ticket.id)}/${slot.slotNo}/manifest.m3u8?v=${encodeURIComponent(slot.videoId)}`
-      : null;
-  preloadIntoStandby(mediaUrl, hlsUrl);
+  const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=file`;
+  preloadIntoStandby(mediaUrl, null);
 }
 
 function updateProgress() {
