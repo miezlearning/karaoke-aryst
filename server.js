@@ -1918,10 +1918,57 @@ function runTrackedYtDlp(state, args, options) {
   });
 }
 
-function ensureDownload(videoId) {
-  if (downloads.has(videoId)) return downloads.get(videoId);
-  const state = { cancelled: false, children: new Set() };
+// Batas unduhan penuh (yt-dlp) yang boleh berjalan bersamaan. Lebih dari dua
+// unduhan penuh sekaligus membuat jaringan penuh dan aliran HLS lagu yang
+// sedang diputar tersendat.
+const MAX_PARALLEL_DOWNLOADS = 2;
+let activeDownloadSlots = 0;
+const downloadWaiters = [];
+
+function rejectCancelledDownloadWaiters() {
+  for (let index = downloadWaiters.length - 1; index >= 0; index -= 1) {
+    const waiter = downloadWaiters[index];
+    if (!waiter.state.cancelled) continue;
+    downloadWaiters.splice(index, 1);
+    waiter.reject(createCancelledDownloadError());
+  }
+}
+
+function acquireDownloadSlot(state) {
+  if (state.cancelled) return Promise.reject(createCancelledDownloadError());
+  if (activeDownloadSlots < MAX_PARALLEL_DOWNLOADS) {
+    activeDownloadSlots += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    downloadWaiters.push({ state, resolve, reject });
+  });
+}
+
+function releaseDownloadSlot() {
+  activeDownloadSlots = Math.max(0, activeDownloadSlots - 1);
+  while (downloadWaiters.length && activeDownloadSlots < MAX_PARALLEL_DOWNLOADS) {
+    const waiter = downloadWaiters.shift();
+    if (waiter.state.cancelled) {
+      waiter.reject(createCancelledDownloadError());
+      continue;
+    }
+    activeDownloadSlots += 1;
+    waiter.resolve();
+  }
+}
+
+function ensureDownload(videoId, { background = false } = {}) {
+  if (downloads.has(videoId)) {
+    const existing = activeDownloadStates.get(videoId);
+    if (existing && !background) existing.background = false;
+    return downloads.get(videoId);
+  }
+  const state = { cancelled: false, children: new Set(), background };
   activeDownloadStates.set(videoId, state);
+  // Unduhan yang dibutuhkan untuk memutar lagu selalu menang atas pengisian
+  // cache latar; cache latar akan diantrekan ulang setelah unduhan ini selesai.
+  if (!background) cancelBackgroundDownloads(videoId);
   const promise = (async () => {
     const existing = findUsableCacheFile(videoId);
     if (existing) {
@@ -1929,61 +1976,66 @@ function ensureDownload(videoId) {
       return existing;
     }
 
-    const template = path.join(CACHE_DIR, `${videoId}.%(ext)s`);
-    const maxHeight = getMaxHeight();
-    const attempts = downloadAttempts(maxHeight);
-    let lastError = null;
+    await acquireDownloadSlot(state);
+    try {
+      const template = path.join(CACHE_DIR, `${videoId}.%(ext)s`);
+      const maxHeight = getMaxHeight();
+      const attempts = downloadAttempts(maxHeight);
+      let lastError = null;
 
-    for (let attempt = 0; attempt < attempts.length; attempt += 1) {
-      if (state.cancelled) break;
-      cleanStalePartials(videoId);
-      try {
-        await runTrackedYtDlp(
-          state,
-          [
-            ...YTDLP_BASE_ARGS,
-            "--no-playlist",
-            "--retries",
-            "4",
-            "--fragment-retries",
-            "4",
-            "-f",
-            attempts[attempt].format,
-            "--merge-output-format",
-            "mp4",
-            ...attempts[attempt].extra,
-            "-o",
-            template,
-            `https://www.youtube.com/watch?v=${videoId}`,
-          ],
-          { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
-        );
+      for (let attempt = 0; attempt < attempts.length; attempt += 1) {
         if (state.cancelled) break;
-        if (!hasUsableDownload(videoId)) {
-          throw new Error("Hasil unduhan tidak tergabung (ffmpeg tidak ditemukan di PATH).");
+        cleanStalePartials(videoId);
+        try {
+          await runTrackedYtDlp(
+            state,
+            [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--retries",
+              "4",
+              "--fragment-retries",
+              "4",
+              "-f",
+              attempts[attempt].format,
+              "--merge-output-format",
+              "mp4",
+              ...attempts[attempt].extra,
+              "-o",
+              template,
+              `https://www.youtube.com/watch?v=${videoId}`,
+            ],
+            { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
+          );
+          if (state.cancelled) break;
+          if (!hasUsableDownload(videoId)) {
+            throw new Error("Hasil unduhan tidak tergabung (ffmpeg tidak ditemukan di PATH).");
+          }
+          lastError = null;
+          break;
+        } catch (error) {
+          if (state.cancelled || error?.cancelled) break;
+          lastError = error;
+          if (attempt < attempts.length - 1) await sleepMs(1500);
         }
-        lastError = null;
-        break;
-      } catch (error) {
-        if (state.cancelled || error?.cancelled) break;
-        lastError = error;
-        if (attempt < attempts.length - 1) await sleepMs(1500);
       }
-    }
-    if (state.cancelled) {
-      cleanStalePartials(videoId);
-      throw createCancelledDownloadError();
-    }
-    if (lastError) {
-      cleanStalePartials(videoId);
-      throw new Error(friendlyYtError(lastError));
-    }
+      if (state.cancelled) {
+        cleanStalePartials(videoId);
+        throw createCancelledDownloadError();
+      }
+      if (lastError) {
+        cleanStalePartials(videoId);
+        throw new Error(friendlyYtError(lastError));
+      }
 
-    const finalPath = findUsableCacheFile(videoId);
-    if (!finalPath) throw new Error("Hasil unduhan tidak ditemukan atau tidak utuh.");
-    touchCacheFile(finalPath);
-    pruneCache();
-    return finalPath;
+      const finalPath = findUsableCacheFile(videoId);
+      if (!finalPath) throw new Error("Hasil unduhan tidak ditemukan atau tidak utuh.");
+      touchCacheFile(finalPath);
+      pruneCache();
+      return finalPath;
+    } finally {
+      releaseDownloadSlot();
+    }
   })().finally(() => {
     downloads.delete(videoId);
     if (activeDownloadStates.get(videoId) === state) activeDownloadStates.delete(videoId);
@@ -1993,6 +2045,186 @@ function ensureDownload(videoId) {
 }
 
 const slotCacheTimers = new Map();
+const cacheDownloadQueue = new Map();
+const failedCacheDownloads = new Map();
+const CACHE_DOWNLOAD_IDLE_GRACE_MS = 2500;
+const CACHE_DOWNLOAD_RETRY_MS = 10 * 60_000;
+let activeBackgroundCacheJob = null;
+let cacheDownloadPumpTimer = null;
+let cacheDownloadReadyAt = 0;
+
+function playbackMediaSource() {
+  if (state.intro) return state.intro.source === "file" ? "file" : "stream";
+  if (state.current) return state.current.source === "file" ? "file" : "stream";
+  return "";
+}
+
+function backgroundCacheAllowed() {
+  const source = playbackMediaSource();
+  // Lagu stream yang dijeda tidak memakai bandwidth, jadi unduhan latar boleh jalan.
+  if (source === "stream") return Boolean(state.current?.paused) && !state.intro;
+  if (source === "file") return true;
+  return Date.now() >= cacheDownloadReadyAt;
+}
+
+function clearCacheDownloadPumpTimer() {
+  if (!cacheDownloadPumpTimer) return;
+  clearTimeout(cacheDownloadPumpTimer);
+  cacheDownloadPumpTimer = null;
+}
+
+function cancelBackgroundDownloads(excludeVideoId = "") {
+  for (const [videoId, active] of activeDownloadStates) {
+    if (!active.background || videoId === excludeVideoId) continue;
+    active.cancelled = true;
+    for (const child of active.children) {
+      try {
+        child.kill();
+      } catch {
+        // Abaikan proses yang sudah selesai.
+      }
+    }
+  }
+  rejectCancelledDownloadWaiters();
+}
+
+function removeQueuedSlotCacheDownload(ticketId, slotNo) {
+  const key = `${ticketId}:${slotNo}`;
+  const timer = slotCacheTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    slotCacheTimers.delete(key);
+  }
+  cacheDownloadQueue.delete(key);
+}
+
+function requeueBackgroundCacheJob(job, { force = false } = {}) {
+  const slot = findSlot(job.ticketId, job.slotNo);
+  if (!slot || slot.videoId !== job.videoId) return;
+  if (slot.status !== "ready" || slot.pending || isUsableFile(slot.file)) return;
+  if (state.current?.ticketId === job.ticketId && state.current.slotNo === job.slotNo) return;
+  if (state.intro?.ticketId === job.ticketId && state.intro.slotNo === job.slotNo) return;
+  if (!force && ticketSlotOutOfPlay(job.ticketId, job.slotNo)) return;
+  failedCacheDownloads.delete(job.videoId);
+  if (!cacheDownloadQueue.has(job.key)) cacheDownloadQueue.set(job.key, job);
+}
+
+// Slot pada tiket yang sudah selesai/dibatalkan tidak akan pernah diputar lagi,
+// jadi tidak perlu diunduh penuh hanya untuk mengisi cache.
+function ticketSlotOutOfPlay(ticketId, slotNo) {
+  const ticket = findTicket(ticketId);
+  if (!ticket) return true;
+  if (!["waiting", "playing"].includes(ticket.status)) return true;
+  const slot = ticket.slots.find((item) => item.slotNo === slotNo);
+  if (!slot || slot.status === "removed") return true;
+  return !["ready", "playing", "preparing"].includes(slot.status);
+}
+
+// Slot yang sedang diputar tetap boleh diunduh saat lagu stream dijeda: begitu
+// tiba giliran berikutnya, sumbernya bisa langsung memakai file lokal.
+function slotCacheDownloadEligible(slot) {
+  if (!slot) return false;
+  return ["ready", "playing"].includes(slot.status);
+}
+
+function enqueueStreamingSlotCacheDownloads() {
+  for (const ticket of state.tickets) {
+    if (!["waiting", "playing"].includes(ticket.status)) continue;
+    for (const slot of ticket.slots || []) {
+      if (!slotCacheDownloadEligible(slot)) continue;
+      if (slot.pending || isUsableFile(slot.file)) continue;
+      if (!slot.videoId) continue;
+      if (state.intro?.ticketId === ticket.id && state.intro.slotNo === slot.slotNo) continue;
+      const failedAt = failedCacheDownloads.get(slot.videoId) || 0;
+      if (failedAt && Date.now() - failedAt < CACHE_DOWNLOAD_RETRY_MS) continue;
+      const key = `${ticket.id}:${slot.slotNo}`;
+      if (!cacheDownloadQueue.has(key)) {
+        cacheDownloadQueue.set(key, { key, ticketId: ticket.id, slotNo: slot.slotNo, videoId: slot.videoId });
+      }
+    }
+  }
+}
+
+function pumpBackgroundCacheDownloads() {
+  if (activeBackgroundCacheJob) return;
+  clearCacheDownloadPumpTimer();
+  if (!backgroundCacheAllowed()) {
+    if (!playbackMediaSource() && cacheDownloadQueue.size > 0) {
+      const wait = Math.max(0, cacheDownloadReadyAt - Date.now());
+      cacheDownloadPumpTimer = setTimeout(() => {
+        cacheDownloadPumpTimer = null;
+        pumpBackgroundCacheDownloads();
+      }, wait);
+    }
+    return;
+  }
+
+  enqueueStreamingSlotCacheDownloads();
+  while (cacheDownloadQueue.size > 0) {
+    const [key, job] = cacheDownloadQueue.entries().next().value;
+    cacheDownloadQueue.delete(key);
+    const liveSlot = findSlot(job.ticketId, job.slotNo);
+    if (!liveSlot || liveSlot.videoId !== job.videoId) continue;
+    if (!slotCacheDownloadEligible(liveSlot) || liveSlot.pending || isUsableFile(liveSlot.file)) continue;
+    if (state.intro?.ticketId === job.ticketId && state.intro.slotNo === job.slotNo) continue;
+    // Tidak perlu mengunduh lagu yang sudah tidak mungkin diputar.
+    if (ticketSlotOutOfPlay(job.ticketId, job.slotNo)) continue;
+
+    const existingFile = findUsableCacheFile(job.videoId);
+    if (existingFile) {
+      liveSlot.file = existingFile;
+      touchCacheFile(existingFile);
+      saveState();
+      broadcast();
+      continue;
+    }
+    if (!backgroundCacheAllowed()) {
+      cacheDownloadQueue.set(key, job);
+      return;
+    }
+
+    activeBackgroundCacheJob = job;
+    void ensureDownload(job.videoId, { background: true })
+      .then((file) => {
+        failedCacheDownloads.delete(job.videoId);
+        const stillSlot = findSlot(job.ticketId, job.slotNo);
+        if (!stillSlot || stillSlot.videoId !== job.videoId) return;
+        if (!slotCacheDownloadEligible(stillSlot)) return;
+        if (stillSlot.file === file) return;
+        stillSlot.file = file;
+        saveState();
+        broadcast();
+      })
+      .catch((error) => {
+        if (error?.cancelled) {
+          requeueBackgroundCacheJob(job, { force: true });
+          return;
+        }
+        // Jangan mengulang terus-menerus lagu yang memang gagal diunduh.
+        failedCacheDownloads.set(job.videoId, Date.now());
+        console.warn(`[cache] ${job.videoId} gagal disimpan: ${cleanError(error)}`);
+      })
+      .finally(() => {
+        if (activeBackgroundCacheJob === job) activeBackgroundCacheJob = null;
+        pumpBackgroundCacheDownloads();
+      });
+    return;
+  }
+}
+
+function applyBackgroundCachePolicy() {
+  if (backgroundCacheAllowed()) {
+    pumpBackgroundCacheDownloads();
+    return;
+  }
+  clearCacheDownloadPumpTimer();
+  cancelBackgroundDownloads();
+}
+
+function notePlaybackStopped() {
+  cacheDownloadReadyAt = Date.now() + CACHE_DOWNLOAD_IDLE_GRACE_MS;
+  pumpBackgroundCacheDownloads();
+}
 
 function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
   const key = `${ticketId}:${slotNo}`;
@@ -2002,26 +2234,18 @@ function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
     slotCacheTimers.delete(key);
     const slot = findSlot(ticketId, slotNo);
     if (!slot || slot.videoId !== videoId) return;
-    if (!["ready", "playing"].includes(slot.status)) return;
-    if (findUsableCacheFile(videoId)) return;
-    const isCurrentNow =
-      state.current?.ticketId === ticketId && state.current?.slotNo === slotNo;
-    const isIntroNow =
-      state.intro?.ticketId === ticketId && state.intro?.slotNo === slotNo;
-    if (isCurrentNow || isIntroNow) return;
-    void ensureDownload(videoId)
-      .then((file) => {
-        const liveSlot = findSlot(ticketId, slotNo);
-        if (!liveSlot || liveSlot.videoId !== videoId) return;
-        if (!["ready", "playing"].includes(liveSlot.status)) return;
-        liveSlot.file = file;
-        saveState();
-        broadcast();
-      })
-      .catch((error) => {
-        if (error?.cancelled) return;
-        console.warn(`[cache] ${videoId} gagal disimpan: ${cleanError(error)}`);
-      });
+    if (slot.status !== "ready" || slot.pending || isUsableFile(slot.file)) return;
+    if (state.intro?.ticketId === ticketId && state.intro.slotNo === slotNo) return;
+    const existingFile = findUsableCacheFile(videoId);
+    if (existingFile) {
+      slot.file = existingFile;
+      touchCacheFile(existingFile);
+      saveState();
+      broadcast();
+      return;
+    }
+    cacheDownloadQueue.set(key, { key, ticketId, slotNo, videoId });
+    pumpBackgroundCacheDownloads();
   }, 400);
   slotCacheTimers.set(key, timer);
 }
@@ -2162,6 +2386,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
       state.current.source = file ? "file" : "stream";
       touchCacheFile(file);
     }
+    applyBackgroundCachePolicy();
     logEvent("slot.replaced", {
       ticketId,
       number: ticket.number,
@@ -2682,7 +2907,9 @@ function startIntro(ticket, slot, totalSec) {
     endsAt: startedAtMs + totalSec * 1000,
   };
   if (source === "stream") cancelDownload(slot.videoId);
+  removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   broadcast();
+  applyBackgroundCachePolicy();
 
   introTimer = setTimeout(() => {
     introTimer = null;
@@ -2711,6 +2938,7 @@ function advance({ immediate = false } = {}) {
   if (state.current || state.intro) return;
   const next = findNext();
   if (!next) {
+    notePlaybackStopped();
     saveState();
     broadcast();
     return;
@@ -2771,6 +2999,7 @@ function startSlot(ticket, slot, { source } = {}) {
   slot.status = "playing";
   slot.startedAt = state.current.startedAt;
   if (mediaSource === "stream") cancelDownload(slot.videoId);
+  removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   touchCacheFile(slot.file);
   logEvent("slot.started", {
     ticketId: ticket.id,
@@ -2781,6 +3010,7 @@ function startSlot(ticket, slot, { source } = {}) {
   });
   saveState();
   broadcast();
+  applyBackgroundCachePolicy();
 }
 
 function finishCurrent(nextStatus, message = "", { log = true } = {}) {
@@ -2789,9 +3019,11 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   const ticket = findTicket(current.ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === current.slotNo);
   state.current = null;
+  notePlaybackStopped();
   lastDisplaySeen = 0;
   lastDisplayPlayingAt = 0;
   if (!ticket || !slot) return null;
+  removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
 
   slot.status = nextStatus;
   slot.endedAt = nowIso();
@@ -2821,10 +3053,15 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
 function endTicketAs(status, reason) {
   const current = state.current;
   const ticket = current ? findTicket(current.ticketId) : null;
+  const currentSlotRef = current
+    ? ticket?.slots.find((item) => item.slotNo === current.slotNo)
+    : null;
   state.current = null;
+  notePlaybackStopped();
   lastDisplaySeen = 0;
   lastDisplayPlayingAt = 0;
-  if (!ticket) return null;
+  if (!ticket || !currentSlotRef) return null;
+  removeQueuedSlotCacheDownload(ticket.id, currentSlotRef.slotNo);
 
   for (const slot of ticket.slots) {
     slot.prepareToken = null;
@@ -3720,12 +3957,7 @@ async function handleRequest(request, response) {
 
     // Batalkan persiapan lagu awal yang masih berjalan; pengganti mengambil alih slot.
     if (slot.status === "preparing") slot.prepareToken = null;
-    const replaceTimerKey = `${ticket.id}:${slotNo}`;
-    const replaceTimer = slotCacheTimers.get(replaceTimerKey);
-    if (replaceTimer) {
-      clearTimeout(replaceTimer);
-      slotCacheTimers.delete(replaceTimerKey);
-    }
+    removeQueuedSlotCacheDownload(ticket.id, slotNo);
     if (slot.videoId && slot.videoId !== videoId) {
       const previousVideoId = slot.videoId;
       if (!hasOtherActiveSlotVideo(previousVideoId, ticket.id, slotNo)) {
@@ -4021,6 +4253,8 @@ async function handleRequest(request, response) {
     }
     state.current.paused = true;
     broadcastPlayback();
+    // Lagu berhenti mengalir, jadi bandwidth bebas dipakai mengisi cache latar.
+    pumpBackgroundCacheDownloads();
     return sendJson(response, 200, { ok: true, playback: playbackView() });
   }
 
@@ -4030,6 +4264,8 @@ async function handleRequest(request, response) {
     }
     state.current.paused = false;
     broadcastPlayback();
+    // Aliran lagu kembali jalan; unduhan latar harus berhenti agar tidak tersendat.
+    applyBackgroundCachePolicy();
     return sendJson(response, 200, { ok: true, playback: playbackView() });
   }
 
@@ -4114,12 +4350,7 @@ async function handleRequest(request, response) {
 
     slot.prepareToken = null;
     slot.pending = null;
-    const timerKey = `${ticket.id}:${slotNo}`;
-    const pendingTimer = slotCacheTimers.get(timerKey);
-    if (pendingTimer) {
-      clearTimeout(pendingTimer);
-      slotCacheTimers.delete(timerKey);
-    }
+    removeQueuedSlotCacheDownload(ticket.id, slotNo);
 
     if (wasCurrent) {
       finishCurrent("skipped", "Dihapus operator.", { log: false });
