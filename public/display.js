@@ -1657,7 +1657,7 @@ function getNextItem(nextState) {
 }
 
 function maybePreloadNext(nextState) {
-  if (!nextState) return;
+  if (!nextState || videoTransitioning) return;
   if (nextState.intro) {
     preloadIntoStandby(nextState.intro.mediaUrl, nextState.intro.hlsUrl);
     return;
