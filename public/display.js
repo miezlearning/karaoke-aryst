@@ -1,4 +1,8 @@
-const video = document.querySelector("#video");
+const videoA = document.querySelector("#video");
+const videoAlt = document.querySelector("#video-alt");
+const videoDecks = [videoA, videoAlt].filter(Boolean);
+let activeDeckIndex = 0;
+let video = videoDecks[0];
 const bgmAudio = document.querySelector("#bgm-audio");
 const bgmAudioAlt = document.querySelector("#bgm-audio-alt");
 const bgmDecks = [bgmAudio, bgmAudioAlt].filter(Boolean);
@@ -42,6 +46,10 @@ const introRingFg = document.querySelector("#intro-ring-fg");
 const introNum = document.querySelector("#intro-num");
 const introTitle = document.querySelector("#intro-title");
 const introSub = document.querySelector("#intro-sub");
+const stageLoading = document.querySelector("#stage-loading");
+const stageLoadingThumb = document.querySelector("#stage-loading-thumb");
+const stageLoadingTitle = document.querySelector("#stage-loading-title");
+const stageLoadingMeta = document.querySelector("#stage-loading-meta");
 const displayGate = document.querySelector("#display-gate");
 const displayLicenseView = document.querySelector("#display-license-view");
 const displayLoginView = document.querySelector("#display-login-view");
@@ -57,6 +65,7 @@ const DOCK_ENDING_SEC = 25;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
+const PRELOAD_AHEAD_SEC = 45;
 
 const VIDEO_FADE_IN_MS = 900;
 const VIDEO_RESUME_FADE_MS = 450;
@@ -104,6 +113,9 @@ let videoTailFading = false;
 let activeHls = null;
 let activeHlsFallbackMediaUrl = "";
 let mediaFallbackGuardUntil = 0;
+let loadingMetaKey = "";
+let lastPreloadCheckAt = 0;
+const deckRuntime = new WeakMap();
 
 function isCrossfadeEnabled() {
   return state?.displayPrefs?.crossfadeEnabled !== false;
@@ -1099,7 +1111,6 @@ let introTickTimer = null;
 let lastIntroDigit = null;
 let introLocalEndsAt = 0;
 let introMaxSec = 8;
-let preloadedIntroUrl = null;
 
 function stopIntroOverlay() {
   if (introTickTimer) {
@@ -1144,10 +1155,7 @@ function renderIntro(nextState) {
   const isSameTicket = Boolean(intro.sameTicket);
   screenIntro.classList.toggle("is-same-ticket", isSameTicket);
 
-  if (!videoTransitioning && preloadedIntroUrl !== intro.mediaUrl) {
-    preloadedIntroUrl = intro.mediaUrl;
-    setVideoMedia(intro.mediaUrl, intro.hlsUrl);
-  }
+  preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
 
   if (isSameTicket) {
     if (introKicker) introKicker.textContent = "Lagu Berikutnya";
@@ -1209,10 +1217,28 @@ function renderIntro(nextState) {
   }
 }
 
-function destroyActiveHls() {
-  const hls = activeHls;
-  activeHls = null;
-  activeHlsFallbackMediaUrl = "";
+function getDeckRuntime(el) {
+  if (!el) return { hls: null, mediaUrl: "" };
+  let runtime = deckRuntime.get(el);
+  if (!runtime) {
+    runtime = { hls: null, mediaUrl: "" };
+    deckRuntime.set(el, runtime);
+  }
+  return runtime;
+}
+
+function getStandbyDeck() {
+  return videoDecks[1 - activeDeckIndex] || null;
+}
+
+function destroyDeckHls(el) {
+  const runtime = getDeckRuntime(el);
+  const hls = runtime.hls;
+  runtime.hls = null;
+  if (el === video) {
+    activeHls = null;
+    activeHlsFallbackMediaUrl = "";
+  }
   if (!hls) return;
   try {
     hls.destroy();
@@ -1221,11 +1247,72 @@ function destroyActiveHls() {
   }
 }
 
-function clearVideoMedia() {
-  destroyActiveHls();
-  video.pause();
-  video.removeAttribute("src");
-  video.load();
+function destroyActiveHls() {
+  destroyDeckHls(video);
+}
+
+function clearVideoMedia(el = video) {
+  const runtime = getDeckRuntime(el);
+  runtime.mediaUrl = "";
+  destroyDeckHls(el);
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
+}
+
+function syncStageLoading(forceShow = false) {
+  if (!stageLoading) return;
+  const current = state?.current;
+  if (!current || state?.intro) {
+    stageLoading.hidden = true;
+    return;
+  }
+  const frameReady = video.readyState >= 2 && !forceShow;
+  stageLoading.hidden = frameReady;
+  if (frameReady) return;
+  const key = `${current.ticketId}:${current.slotNo}:${current.startedAt}`;
+  if (key === loadingMetaKey) return;
+  loadingMetaKey = key;
+  if (stageLoadingThumb) {
+    if (current.thumbnail) {
+      stageLoadingThumb.src = current.thumbnail;
+      stageLoadingThumb.hidden = false;
+    } else {
+      stageLoadingThumb.removeAttribute("src");
+      stageLoadingThumb.hidden = true;
+    }
+  }
+  if (stageLoadingTitle) stageLoadingTitle.textContent = current.title || "Judul Lagu";
+  if (stageLoadingMeta) {
+    stageLoadingMeta.textContent = `#${padNumber(current.number)} · ${current.label || ""}`;
+  }
+}
+
+function preloadIntoStandby(mediaUrl, hlsUrl) {
+  const standby = getStandbyDeck();
+  if (!standby || !mediaUrl) return;
+  const runtime = getDeckRuntime(standby);
+  if (runtime.mediaUrl === mediaUrl) return;
+  standby.pause();
+  setVideoMedia(mediaUrl, hlsUrl, standby);
+}
+
+function swapToStandbyDeck() {
+  const oldDeck = video;
+  const nextDeck = getStandbyDeck();
+  if (!nextDeck || nextDeck === oldDeck) return;
+  cancelMediaFade(oldDeck);
+  oldDeck.pause();
+  oldDeck.classList.remove("is-active");
+  oldDeck.setAttribute("aria-hidden", "true");
+  nextDeck.classList.add("is-active");
+  nextDeck.removeAttribute("aria-hidden");
+  activeDeckIndex = 1 - activeDeckIndex;
+  video = nextDeck;
+  const runtime = getDeckRuntime(nextDeck);
+  activeHls = runtime.hls || null;
+  activeHlsFallbackMediaUrl = runtime.mediaUrl || "";
+  clearVideoMedia(oldDeck);
 }
 
 function fallbackToProgressiveMedia(hls, mediaUrl) {
@@ -1237,8 +1324,10 @@ function fallbackToProgressiveMedia(hls, mediaUrl) {
   destroyActiveHls();
   if (!fallbackUrl) return;
   if (resumeTo > 0.5) resumeAt = Math.max(resumeAt, resumeTo);
+  getDeckRuntime(video).mediaUrl = fallbackUrl;
   video.src = fallbackUrl;
   video.load();
+  syncStageLoading();
   const isActiveCurrent =
     state?.current && currentKey && getCurrentKeyFor(state.current) === currentKey;
   if (isActiveCurrent && unlocked && !state.playback?.paused && !video.ended) {
@@ -1247,24 +1336,34 @@ function fallbackToProgressiveMedia(hls, mediaUrl) {
   }
 }
 
-function attachHlsMedia(mediaUrl, hlsUrl) {
+function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
+  const runtime = getDeckRuntime(el);
+  runtime.mediaUrl = mediaUrl;
   if (typeof Hls === "undefined" || !Hls.isSupported()) {
-    video.src = mediaUrl;
-    video.load();
+    el.src = mediaUrl;
+    el.load();
     return;
   }
-  video.removeAttribute("src");
-  video.load();
+  el.removeAttribute("src");
+  el.load();
 
   const hls = new Hls({
     enableWorker: true,
     backBufferLength: 30,
   });
-  activeHls = hls;
-  activeHlsFallbackMediaUrl = mediaUrl;
+  runtime.hls = hls;
+  if (el === video) {
+    activeHls = hls;
+    activeHlsFallbackMediaUrl = mediaUrl;
+  }
   let mediaRecovered = false;
   hls.on(Hls.Events.ERROR, (_event, data) => {
-    if (hls !== activeHls || !data?.fatal) return;
+    if (runtime.hls !== hls || !data?.fatal) return;
+    if (el !== video) {
+      destroyDeckHls(el);
+      runtime.mediaUrl = "";
+      return;
+    }
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
       mediaRecovered = true;
       try {
@@ -1277,30 +1376,32 @@ function attachHlsMedia(mediaUrl, hlsUrl) {
     fallbackToProgressiveMedia(hls, mediaUrl);
   });
   hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-    if (hls === activeHls) hls.loadSource(hlsUrl);
+    if (runtime.hls === hls) hls.loadSource(hlsUrl);
   });
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
-    if (hls !== activeHls) return;
+    if (runtime.hls !== hls || el !== video) return;
     if (!state?.current || !currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
-    if (unlocked && !state.playback?.paused && video.paused && !video.ended) {
+    if (unlocked && !state.playback?.paused && el.paused && !el.ended) {
       void playCurrent();
     }
   });
-  hls.attachMedia(video);
+  hls.attachMedia(el);
 }
 
-function setVideoMedia(mediaUrl, hlsUrl = null) {
+function setVideoMedia(mediaUrl, hlsUrl = null, el = video) {
   if (!mediaUrl) {
-    clearVideoMedia();
+    clearVideoMedia(el);
     return;
   }
-  destroyActiveHls();
+  destroyDeckHls(el);
+  const runtime = getDeckRuntime(el);
+  runtime.mediaUrl = mediaUrl;
   if (hlsUrl) {
-    attachHlsMedia(mediaUrl, hlsUrl);
+    attachHlsMedia(mediaUrl, hlsUrl, el);
     return;
   }
-  video.src = mediaUrl;
-  video.load();
+  el.src = mediaUrl;
+  el.load();
 }
 
 function getCurrentKeyFor(current) {
@@ -1321,10 +1422,12 @@ function applyVideoState(nextState) {
   } else if (intro) {
     endingChimedKey = null;
     screenPause.hidden = true;
-    if (preloadedIntroUrl !== intro.mediaUrl) {
-      preloadedIntroUrl = intro.mediaUrl;
-      setVideoMedia(intro.mediaUrl, intro.hlsUrl);
-    }
+    cancelMediaFade(video);
+    videoPauseFading = false;
+    videoTailFading = false;
+    videoNeedsFadeIn = false;
+    if (getDeckRuntime(video).mediaUrl) clearVideoMedia();
+    preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
     applyPlayback(nextState.playback);
   } else {
     endingChimedKey = null;
@@ -1340,10 +1443,6 @@ function applyVideoState(nextState) {
         releaseVideo();
       }
     } else {
-      if (preloadedIntroUrl) {
-        preloadedIntroUrl = null;
-        clearVideoMedia();
-      }
       showIdle();
       renderIdle(nextState);
     }
@@ -1397,6 +1496,8 @@ function render(nextState) {
     renderIdle(nextState);
     if (!nextState.queue.length) showIdle();
   }
+  syncStageLoading();
+  if (!videoTransitioning) maybePreloadNext(nextState);
 }
 
 function loadCurrent(current) {
@@ -1416,16 +1517,36 @@ function loadCurrent(current) {
   appliedSeekId = Number(playback?.seekId) || 0;
   playAfterSeek = false;
   progressBar.style.width = "0%";
-  const alreadyPreloaded = preloadedIntroUrl === current.mediaUrl;
-  preloadedIntroUrl = null;
-  if (!alreadyPreloaded) {
-    setVideoMedia(current.mediaUrl, current.hlsUrl);
+
+  const activeRuntime = getDeckRuntime(video);
+  const standby = getStandbyDeck();
+  if (activeRuntime.mediaUrl === current.mediaUrl && video.readyState >= 1) {
+    // Media yang sama masih terpasang di deck aktif: ulangi dari posisi awal tanpa memuat ulang.
+    const targetPos = resumeAt > 0.5 ? resumeAt : 0;
+    try {
+      video.currentTime = targetPos;
+    } catch {
+      // Biarkan posisi lama bila belum bisa di-seek.
+    }
+    resumeAt = 0;
+  } else {
+    const standbyReady =
+      standby &&
+      !standby.error &&
+      getDeckRuntime(standby).mediaUrl === current.mediaUrl;
+    if (!standbyReady) {
+      setVideoMedia(current.mediaUrl, current.hlsUrl, standby || video);
+    }
+    swapToStandbyDeck();
   }
+
+  video.muted = Boolean(playback?.muted);
+  syncStageLoading(video.readyState < 2);
   if (unlocked) {
     if (playback?.paused) {
       screenPause.hidden = false;
       revealDockFor(DOCK_INTRO_MS);
-    } else if (resumeAt > 0.5) {
+    } else if (resumeAt > 0.5 && video.readyState < 1) {
       playAfterSeek = true;
     } else {
       void playCurrent();
@@ -1465,7 +1586,11 @@ function releaseVideo() {
   endedKey = null;
   errorKey = null;
   progressBar.style.width = "0%";
+  loadingMetaKey = "";
+  if (stageLoading) stageLoading.hidden = true;
   clearVideoMedia();
+  const standby = getStandbyDeck();
+  if (standby) clearVideoMedia(standby);
 }
 
 function renderIdle(nextState) {
@@ -1531,6 +1656,37 @@ function getNextItem(nextState) {
   return null;
 }
 
+function maybePreloadNext(nextState) {
+  if (!nextState) return;
+  if (nextState.intro) {
+    preloadIntoStandby(nextState.intro.mediaUrl, nextState.intro.hlsUrl);
+    return;
+  }
+  const current = nextState.current;
+  if (!current) return;
+  const duration =
+    Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
+  const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  if (duration > 0 && duration - position > PRELOAD_AHEAD_SEC) return;
+  const item = getNextItem(nextState);
+  const slot = item?.slot;
+  if (!item || !slot || slot.status !== "ready" || slot.pending || !slot.videoId) return;
+  if (
+    item.ticket.id === current.ticketId &&
+    slot.slotNo === current.slotNo &&
+    slot.videoId === current.videoId
+  ) {
+    return;
+  }
+  const src = slot.streaming ? "stream" : "file";
+  const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${src}`;
+  const hlsUrl =
+    slot.streaming && slot.streamProtocol !== "progressive"
+      ? `/hls/${encodeURIComponent(item.ticket.id)}/${slot.slotNo}/manifest.m3u8?v=${encodeURIComponent(slot.videoId)}`
+      : null;
+  preloadIntoStandby(mediaUrl, hlsUrl);
+}
+
 function updateProgress() {
   if (!state?.current) return;
   const duration =
@@ -1541,91 +1697,131 @@ function updateProgress() {
   progressBar.style.width = `${Math.min(100, Math.max(0, progress))}%`;
 }
 
-video.addEventListener("playing", () => {
-  hideUnlock();
-  if (!state?.current || !currentKey) return;
-  revealDockFor(DOCK_INTRO_MS);
-  if (state?.displayPrefs?.chimeEnabled !== false && state.current.ticketId !== lastChimedTicketId) {
-    lastChimedTicketId = state.current.ticketId;
-    playBellChime();
-  }
-});
+for (const deck of videoDecks) {
+  deck.addEventListener("playing", () => {
+    if (deck !== video) return;
+    hideUnlock();
+    syncStageLoading();
+    if (!state?.current || !currentKey) return;
+    revealDockFor(DOCK_INTRO_MS);
+    if (state?.displayPrefs?.chimeEnabled !== false && state.current.ticketId !== lastChimedTicketId) {
+      lastChimedTicketId = state.current.ticketId;
+      playBellChime();
+    }
+  });
 
-video.addEventListener("timeupdate", () => {
-  updateProgress();
-  updateDockVisibility();
-  if (
-    state?.current &&
-    isCrossfadeEnabled() &&
-    !state?.playback?.muted &&
-    !videoTransitioning &&
-    !videoPauseFading &&
-    !video.paused &&
-    Number.isFinite(video.duration) &&
-    video.duration > 12
-  ) {
-    const rem = video.duration - video.currentTime;
-    const targetVol = getVideoSettingVolume(state?.playback);
-    if (rem > 0 && rem <= VIDEO_END_FADE_SEC) {
-      videoTailFading = true;
-      cancelMediaFade(video);
-      const ratio = Math.max(0.02, Math.min(1, rem / VIDEO_END_FADE_SEC));
-      video.volume = targetVol * Math.pow(ratio, 1.35);
+  deck.addEventListener("loadeddata", () => {
+    if (deck !== video) return;
+    syncStageLoading();
+    if (
+      state?.current &&
+      currentKey &&
+      unlocked &&
+      !state.playback?.paused &&
+      !videoTransitioning &&
+      !playAfterSeek &&
+      deck.paused &&
+      !deck.ended
+    ) {
+      void playCurrent();
+    }
+  });
+
+  deck.addEventListener("emptied", () => {
+    if (deck !== video) return;
+    if (state?.current) syncStageLoading(true);
+  });
+
+  deck.addEventListener("timeupdate", () => {
+    if (deck !== video) return;
+    updateProgress();
+    updateDockVisibility();
+    if (
+      state?.current &&
+      isCrossfadeEnabled() &&
+      !state?.playback?.muted &&
+      !videoTransitioning &&
+      !videoPauseFading &&
+      !video.paused &&
+      Number.isFinite(video.duration) &&
+      video.duration > 12
+    ) {
+      const rem = video.duration - video.currentTime;
+      const targetVol = getVideoSettingVolume(state?.playback);
+      if (rem > 0 && rem <= VIDEO_END_FADE_SEC) {
+        videoTailFading = true;
+        cancelMediaFade(video);
+        const ratio = Math.max(0.02, Math.min(1, rem / VIDEO_END_FADE_SEC));
+        video.volume = targetVol * Math.pow(ratio, 1.35);
+      } else if (videoTailFading) {
+        videoTailFading = false;
+        fadeMediaVolume(video, targetVol, 320);
+      }
     } else if (videoTailFading) {
       videoTailFading = false;
-      fadeMediaVolume(video, targetVol, 320);
     }
-  } else if (videoTailFading) {
-    videoTailFading = false;
-  }
-  if (Date.now() - lastProgressSentAt >= 1000) {
+    if (Date.now() - lastPreloadCheckAt >= 1000) {
+      lastPreloadCheckAt = Date.now();
+      maybePreloadNext(state);
+    }
+    if (Date.now() - lastProgressSentAt >= 1000) {
+      void reportProgress();
+    }
+  });
+
+  deck.addEventListener("loadedmetadata", () => {
+    if (deck !== video) return;
+    applyResume();
+    updateProgress();
+    updateDockVisibility();
+    if (playAfterSeek) {
+      playAfterSeek = false;
+      if (unlocked) void playCurrent();
+    }
+  });
+
+  deck.addEventListener("seeked", () => {
+    if (deck !== video) return;
+    updateProgress();
+    updateDockVisibility();
     void reportProgress();
-  }
-});
-
-video.addEventListener("loadedmetadata", () => {
-  applyResume();
-  updateProgress();
-  updateDockVisibility();
-  if (playAfterSeek) {
-    playAfterSeek = false;
-    if (unlocked) void playCurrent();
-  }
-});
-
-video.addEventListener("seeked", () => {
-  updateProgress();
-  updateDockVisibility();
-  void reportProgress();
-});
-
-video.addEventListener("pause", () => {
-  updateDockVisibility();
-  void reportProgress();
-});
-
-video.addEventListener("play", () => {
-  updateDockVisibility();
-  void reportProgress();
-});
-
-video.addEventListener("ended", () => {
-  if (!state?.current || videoTransitioning || endedKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
-  endedKey = currentKey;
-  void post("/api/play/ended").catch(() => {
-    endedKey = null;
   });
-});
 
-video.addEventListener("error", () => {
-  if (activeHls || Date.now() < mediaFallbackGuardUntil) return;
-  if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
-  errorKey = currentKey;
-  const message = video.error?.message || "Video gagal diputar.";
-  void post("/api/play/error", { message }).catch(() => {
-    errorKey = null;
+  deck.addEventListener("pause", () => {
+    if (deck !== video) return;
+    updateDockVisibility();
+    void reportProgress();
   });
-});
+
+  deck.addEventListener("play", () => {
+    if (deck !== video) return;
+    updateDockVisibility();
+    void reportProgress();
+  });
+
+  deck.addEventListener("ended", () => {
+    if (deck !== video) return;
+    if (!state?.current || videoTransitioning || endedKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
+    endedKey = currentKey;
+    void post("/api/play/ended").catch(() => {
+      endedKey = null;
+    });
+  });
+
+  deck.addEventListener("error", () => {
+    if (deck !== video) {
+      if (getDeckRuntime(deck).mediaUrl) clearVideoMedia(deck);
+      return;
+    }
+    if (activeHls || Date.now() < mediaFallbackGuardUntil) return;
+    if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
+    errorKey = currentKey;
+    const message = video.error?.message || "Video gagal diputar.";
+    void post("/api/play/error", { message }).catch(() => {
+      errorKey = null;
+    });
+  });
+}
 
 for (const deck of bgmDecks) {
   deck.addEventListener("loadedmetadata", () => {

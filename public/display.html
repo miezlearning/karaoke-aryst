@@ -26,9 +26,21 @@
 
       <div id="stage-main" class="stage-main">
         <div id="stage-video-wrap" class="stage-video-wrap">
-          <video id="video" playsinline preload="auto" width="1920" height="1080"></video>
+          <video id="video" class="stage-video is-active" playsinline preload="auto" width="1920" height="1080"></video>
+          <video id="video-alt" class="stage-video" playsinline preload="auto" width="1920" height="1080" aria-hidden="true"></video>
           <audio id="bgm-audio" preload="auto"></audio>
           <audio id="bgm-audio-alt" preload="auto"></audio>
+
+          <div id="stage-loading" class="stage-loading" hidden aria-live="polite">
+            <div class="stage-loading-card">
+              <img id="stage-loading-thumb" class="stage-loading-thumb" alt="" width="320" height="180" />
+              <div class="stage-loading-copy">
+                <span class="stage-loading-kicker">Menyiapkan Lagu</span>
+                <strong id="stage-loading-title" class="stage-loading-title">Judul Lagu</strong>
+                <span id="stage-loading-meta" class="stage-loading-meta"></span>
+              </div>
+            </div>
+          </div>
 
           <div id="screen-pause" class="screen-pause" hidden aria-live="polite">
             <span class="screen-pause-icon" aria-hidden="true"></span>

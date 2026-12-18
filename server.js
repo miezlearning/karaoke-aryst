@@ -2209,6 +2209,7 @@ function slotView(slot, songNumber = slot.slotNo) {
     thumbnail: slot.thumbnail,
     status: slot.status,
     streaming: slot.status === "ready" && !slot.file,
+    streamProtocol: slot.streamProtocol || null,
     error: slot.error,
     lastError: slot.lastError || null,
     pending: slot.pending
