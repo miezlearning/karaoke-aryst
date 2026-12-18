@@ -437,8 +437,11 @@ function applyPlayback(playback) {
   if (!playback) return;
 
   const targetVol = getVideoSettingVolume(playback);
-  video.muted = Boolean(playback.muted);
-  for (const deck of bgmDecks) deck.muted = Boolean(playback.muted);
+  const nextMuted = Boolean(playback.muted);
+  if (video.muted !== nextMuted) video.muted = nextMuted;
+  for (const deck of bgmDecks) {
+    if (deck.muted !== nextMuted) deck.muted = nextMuted;
+  }
   screenPause.hidden = !(playback.active && playback.paused);
 
   if (videoTransitioning) return;
@@ -446,7 +449,7 @@ function applyPlayback(playback) {
   if (!videoPauseFading && !videoTailFading && !playback.paused) {
     const activeFade = mediaFades.get(video);
     if (!activeFade) {
-      video.volume = targetVol;
+      if (Math.abs(video.volume - targetVol) > 0.005) video.volume = targetVol;
     } else if (Math.abs(activeFade.targetVol - targetVol) > 0.015) {
       cancelMediaFade(video);
       video.volume = targetVol;
@@ -784,6 +787,7 @@ function updateDockVisibility() {
   if (!screenDock) return;
   const current = state?.current;
   const mode = getTickerMode(state);
+  document.body.dataset.tickerMode = mode;
   const searchActive = Boolean(state?.searchMirror?.active);
 
   if (!current || searchActive || mode === "off") {
@@ -886,7 +890,8 @@ function renderDock(nextState) {
     ...upcoming.map((u) => `${u.ticket.id}:${u.slot.slotNo}:${u.slot.title}`),
   ].join("|");
 
-  if (key !== lastTickerKey) {
+  const tickerChanged = key !== lastTickerKey;
+  if (tickerChanged) {
     lastTickerKey = key;
     const nodes = upcoming.length
       ? upcoming.map((entry) => createTickerItem("", entry.ticket.number, entry.ticket.label, entry.slot.title))
@@ -895,7 +900,9 @@ function renderDock(nextState) {
   }
 
   updateDockVisibility();
-  updateTickerMarquee();
+  if (tickerChanged && screenDock && !screenDock.hidden) {
+    updateTickerMarquee();
+  }
 }
 
 function connect() {
@@ -1016,9 +1023,11 @@ function resetBgmDeck(deck) {
   const meta = getDeckMeta(deck);
   if (!deck || !meta) return;
   cancelMediaFade(deck);
+  const hadMedia = Boolean(meta.trackId || deck.hasAttribute("src") || deck.currentSrc);
   meta.trackId = null;
   meta.pendingSeek = 0;
   meta.needsFadeIn = false;
+  if (!hadMedia) return;
   deck.pause();
   deck.removeAttribute("src");
   deck.load();
@@ -1234,7 +1243,7 @@ function renderIntro(nextState) {
   const isSameTicket = Boolean(intro.sameTicket);
   screenIntro.classList.toggle("is-same-ticket", isSameTicket);
 
-  preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
+  if (!videoTransitioning) preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
 
   if (isSameTicket) {
     if (introKicker) introKicker.textContent = "Lagu Berikutnya";
@@ -1332,8 +1341,10 @@ function destroyActiveHls() {
 
 function clearVideoMedia(el = video) {
   const runtime = getDeckRuntime(el);
+  const hadMedia = Boolean(runtime.mediaUrl || runtime.hls || el.hasAttribute("src") || el.currentSrc);
   runtime.mediaUrl = "";
   destroyDeckHls(el);
+  if (!hadMedia) return;
   el.pause();
   el.removeAttribute("src");
   el.load();
@@ -1396,8 +1407,8 @@ function swapToStandbyDeck() {
   activeHls = runtime.hls || null;
   activeHlsFallbackMediaUrl = runtime.mediaUrl || "";
   if (activeHls) {
-    activeHls.config.maxBufferLength = 16;
-    activeHls.config.maxMaxBufferLength = 24;
+    activeHls.config.maxBufferLength = 24;
+    activeHls.config.maxMaxBufferLength = 36;
     if (state?.playback && !state.playback.paused) {
       try {
         activeHls.startLoad();
@@ -1445,8 +1456,8 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
   const hls = new Hls({
     enableWorker: true,
     backBufferLength: 60,
-    maxBufferLength: isStandby ? 6 : 16,
-    maxMaxBufferLength: isStandby ? 10 : 24,
+    maxBufferLength: isStandby ? 6 : 24,
+    maxMaxBufferLength: isStandby ? 10 : 36,
     startFragPrefetch: true,
     maxFragLookUpTolerance: 0.05,
     nudgeMaxRetry: 5,
@@ -1763,17 +1774,15 @@ function getNextItem(nextState) {
 
 function maybePreloadNext(nextState) {
   if (!nextState) return;
+  // Selama lagu lama masih fade-out, jangan mulai memuat stream berikutnya:
+  // dua stream bersamaan berebut bandwidth dan membuat lagu yang sedang
+  // berputar tersendat. Setelah fade selesai preload dilanjutkan otomatis.
+  if (videoTransitioning) return;
   if (nextState.intro) {
     preloadIntoStandby(nextState.intro.mediaUrl, nextState.intro.hlsUrl);
     return;
   }
   const current = nextState.current;
-  if (videoTransitioning) {
-    if (current && getCurrentKeyFor(current) !== currentKey) {
-      preloadIntoStandby(current.mediaUrl, current.hlsUrl);
-    }
-    return;
-  }
   if (!current) return;
   const duration =
     Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
@@ -1789,7 +1798,17 @@ function maybePreloadNext(nextState) {
   ) {
     return;
   }
-  const aheadLimit = slot.streaming ? PRELOAD_STREAM_AHEAD_SEC : PRELOAD_LOCAL_AHEAD_SEC;
+  // Lagu lokal tidak memakai bandwidth jaringan, jadi stream berikutnya
+  // disiapkan sejak awal (bukan menunggu 8 detik terakhir) supaya saat di-skip
+  // deck standby sudah siap dan tidak ada jeda. Saat lagu aktif berupa stream,
+  // preload stream berikutnya tetap ditahan sampai 8 detik terakhir agar dua
+  // stream tidak berebut bandwidth dan lagu yang sedang diputar tidak tersendat.
+  const currentIsLocal = String(current.mediaUrl || "").includes("src=file");
+  const aheadLimit = slot.streaming
+    ? currentIsLocal
+      ? Infinity
+      : PRELOAD_STREAM_AHEAD_SEC
+    : PRELOAD_LOCAL_AHEAD_SEC;
   if (remaining > aheadLimit) return;
   const source = slot.streaming ? "stream" : "file";
   const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`;

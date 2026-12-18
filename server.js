@@ -1445,15 +1445,38 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {})
 // HLS dari web_embedded memberi resolusi 720p/1080p dengan audio menyatu,
 // sedangkan progressive di klien itu terkunci di 360p. Bila HLS tidak
 // tersedia, pemanggil turun ke aliran progresif 360p.
-async function resolvePlayableStream(videoId) {
-  try {
-    await resolveRemoteHlsStreamUrl(videoId);
-    return "hls";
-  } catch {
-    // Coba aliran progresif di bawah.
+let activeStreamResolveCount = 0;
+const streamResolveWaiters = [];
+
+async function withStreamResolveSlot(fn) {
+  const getLimit = () => (playbackMediaSource() ? 1 : 2);
+  if (activeStreamResolveCount >= getLimit()) {
+    await new Promise((resolve) => streamResolveWaiters.push(resolve));
   }
-  await resolveRemoteStreamUrl(videoId, { allowAudioOnly: false });
-  return "progressive";
+  activeStreamResolveCount += 1;
+  try {
+    if (playbackMediaSource()) await sleepMs(120);
+    return await fn();
+  } finally {
+    activeStreamResolveCount = Math.max(0, activeStreamResolveCount - 1);
+    while (streamResolveWaiters.length && activeStreamResolveCount < getLimit()) {
+      const next = streamResolveWaiters.shift();
+      next();
+    }
+  }
+}
+
+async function resolvePlayableStream(videoId) {
+  return withStreamResolveSlot(async () => {
+    try {
+      await resolveRemoteHlsStreamUrl(videoId);
+      return "hls";
+    } catch {
+      // Coba aliran progresif di bawah.
+    }
+    await resolveRemoteStreamUrl(videoId, { allowAudioOnly: false });
+    return "progressive";
+  });
 }
 
 function waitWithAbort(ms, signal) {
@@ -2414,7 +2437,7 @@ function backgroundCacheAllowed() {
   if (source === "stream") {
     return Boolean(state.current?.paused) && !state.intro && Date.now() >= pauseCacheAllowedAt;
   }
-  if (source === "file") return !playbackApproachingStreamTransition();
+  if (source === "file") return !playbackApproachingStreamTransition() && !hasPreparingQueueWork();
   if (hasPreparingQueueWork()) return false;
   return Date.now() >= cacheDownloadReadyAt;
 }
@@ -2611,6 +2634,14 @@ function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
   slotCacheTimers.set(key, timer);
 }
 
+function triggerPostPrepScheduling() {
+  if (!state.current) {
+    scheduleAdvance(0);
+  } else if (!hasPreparingQueueWork() && backgroundCacheAllowed()) {
+    pumpBackgroundCacheDownloads();
+  }
+}
+
 async function prepareNewSlot(ticketId, slotNo, videoId) {
   const ticket = findTicket(ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === slotNo);
@@ -2675,7 +2706,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     });
     saveState();
     broadcast();
-    if (!state.current) scheduleAdvance(0);
+    triggerPostPrepScheduling();
     if (streamMode) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!prepareStillActive(ticketId, slotNo, token)) return;
@@ -2690,7 +2721,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     });
     saveState();
     broadcast();
-    if (!state.current) scheduleAdvance(0);
+    triggerPostPrepScheduling();
   }
 }
 
@@ -2776,7 +2807,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     });
     saveState();
     broadcast();
-    if (!state.current) scheduleAdvance(0);
+    triggerPostPrepScheduling();
     if (streamMode && !isCurrent) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!replacementStillActive(ticketId, slotNo, token)) return;
@@ -2799,7 +2830,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     });
     saveState();
     broadcast();
-    if (!state.current) scheduleAdvance(0);
+    triggerPostPrepScheduling();
   }
 }
 
