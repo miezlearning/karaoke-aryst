@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Karist - Pilih Lagu</title>
+    <link rel="icon" type="image/svg+xml" href="/karist-logo.svg" />
+    <script>
+      try {
+        var t = localStorage.getItem("karaoke_ui_theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/pilih.css" />
+  </head>
+  <body class="customer">
+    <div id="gate" class="auth-gate" hidden role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <div class="auth-card">
+        <div class="auth-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="18" height="18" fill="none" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="2.4" height="11.6" rx="1.2" fill="#C8F526"/>
+              <path d="M6.4 8L12.6 2.8M6.4 8L12.8 13.2" stroke="#F8FAFC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="13.2" cy="8" r="1.4" fill="#C8F526"/>
+            </svg>
+          </span>
+          <span class="auth-brand-name">Karist</span>
+        </div>
+        <span class="auth-outlet-pill">Layar Pilih Lagu</span>
+        <h2 id="gate-title">Masukkan Kode Akses</h2>
+        <p class="auth-desc">
+          Petugas memasukkan 6 digit kode sekali pakai dari jendela server Karist. Setelah masuk, tablet ini tetap bisa dipakai tanpa login berulang.
+        </p>
+        <form id="login-form" class="auth-form">
+          <label for="code-input" class="sr-only">Kode Akses 6 Digit</label>
+          <input
+            class="input auth-code-input"
+            id="code-input"
+            type="text"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="9"
+            required
+            placeholder="000 000"
+          />
+          <p id="gate-error" class="auth-error" role="alert" hidden></p>
+          <button class="btn primary submit-btn" type="submit" id="login-submit">Masuk Pilih Lagu</button>
+        </form>
+      </div>
+    </div>
+
+    <main id="app" class="pick-shell" hidden>
+      <header class="pick-top">
+        <div class="pick-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="20" height="20" fill="none" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="2.4" height="11.6" rx="1.2" fill="#C8F526"/>
+              <path d="M6.4 8L12.6 2.8M6.4 8L12.8 13.2" stroke="#F8FAFC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="13.2" cy="8" r="1.4" fill="#C8F526"/>
+            </svg>
+          </span>
+          <div class="pick-title-wrap">
+            <h1>Pilih Lagu</h1>
+            <p>Serahkan tablet kembali ke petugas setelah selesai memilih</p>
+          </div>
+        </div>
+        <button class="btn ghost small" type="button" id="logout-btn">Keluar</button>
+      </header>
+
+      <p id="status-banner" class="pick-status" role="status" hidden></p>
+
+      <nav class="pick-tabs" role="tablist" aria-label="Mode pilih lagu">
+        <button class="pick-tab" type="button" role="tab" id="tab-create" aria-selected="true" aria-controls="view-create">Buat Tiket Baru</button>
+        <button class="pick-tab" type="button" role="tab" id="tab-fix" aria-selected="false" aria-controls="view-fix" tabindex="-1">Perbaiki Lagu</button>
+      </nav>
+
+      <section id="preview-box" class="pick-card pick-preview" hidden aria-labelledby="preview-title">
+        <div class="pick-preview-media">
+          <video id="preview-video" controls playsinline preload="auto"></video>
+        </div>
+        <div class="pick-preview-info">
+          <p class="pick-preview-status" id="preview-status">Pratinjau Lagu</p>
+          <strong id="preview-title">Judul Lagu</strong>
+          <button class="btn ghost small" type="button" id="preview-close">Tutup Pratinjau</button>
+        </div>
+      </section>
+
+      <section id="view-create" role="tabpanel" aria-labelledby="tab-create">
+        <div class="pick-card">
+          <h2>1. Pilih meja</h2>
+          <div id="table-picker" class="table-picker" role="group" aria-label="Pilih meja"></div>
+          <button class="table-custom-toggle" type="button" id="table-custom-toggle">Nama Meja Lain</button>
+          <input class="input pick-input" id="custom-table" placeholder="Nama meja lain" maxlength="60" hidden />
+        </div>
+
+        <div class="pick-card">
+          <h2>2. Pilih lagu</h2>
+
+          <div class="pick-field">
+            <label class="field-label" for="song1-input">Lagu 1 <span class="label-optional">(wajib)</span></label>
+            <div class="pick-search-row">
+              <input class="input pick-input" id="song1-input" placeholder="Ketik judul lagu atau tempel tautan" autocomplete="off" />
+              <button class="btn ghost" type="button" id="song1-search">Cari</button>
+            </div>
+            <div id="song1-selected" class="pick-selected" hidden></div>
+            <div id="song1-results" class="pick-results" hidden></div>
+          </div>
+
+          <div class="pick-field">
+            <label class="field-label" for="song2-input">Lagu 2 <span class="label-optional">(opsional)</span></label>
+            <div class="pick-search-row">
+              <input class="input pick-input" id="song2-input" placeholder="Ketik judul lagu kedua atau tempel tautan" autocomplete="off" />
+              <button class="btn ghost" type="button" id="song2-search">Cari</button>
+            </div>
+            <div id="song2-selected" class="pick-selected" hidden></div>
+            <div id="song2-results" class="pick-results" hidden></div>
+          </div>
+
+          <p class="muted">Tekan thumbnail untuk memperbesar. Tekan Cek untuk mendengarkan dulu sebelum memilih.</p>
+        </div>
+
+        <button class="btn primary pick-submit" type="button" id="create-submit">Terbitkan Tiket</button>
+      </section>
+
+      <section id="view-fix" role="tabpanel" aria-labelledby="tab-fix" hidden>
+        <div class="pick-card">
+          <h2>Lagu di antrian</h2>
+          <p class="muted">Tekan Ganti hanya pada lagu yang salah, lalu cari video yang benar.</p>
+          <div id="fix-list" class="fix-list"></div>
+        </div>
+
+        <div id="fix-picker" class="pick-card" hidden>
+          <h2 id="fix-target-title">Ganti Lagu</h2>
+          <p class="muted" id="fix-target-info"></p>
+          <div class="pick-field">
+            <label class="field-label" for="fix-search-input">Cari video yang benar</label>
+            <div class="pick-search-row">
+              <input class="input pick-input" id="fix-search-input" placeholder="Ketik judul lagu atau tempel tautan" autocomplete="off" />
+              <button class="btn ghost" type="button" id="fix-search-btn">Cari</button>
+            </div>
+            <div id="fix-results" class="pick-results" hidden></div>
+          </div>
+
+          <div id="fix-confirm" class="pick-selected" hidden>
+            <img id="fix-confirm-thumb" class="pick-selected-thumb" alt="" width="112" height="63" />
+            <div class="pick-selected-main">
+              <span class="pick-selected-kicker">Ganti lagu menjadi</span>
+              <strong id="fix-confirm-title">Judul Lagu</strong>
+              <span class="muted" id="fix-confirm-meta"></span>
+            </div>
+            <div class="pick-selected-actions">
+              <button class="btn primary small" type="button" id="fix-confirm-btn">Ya, Ganti Lagu</button>
+              <button class="btn ghost small" type="button" id="fix-cancel-confirm">Batal</button>
+            </div>
+          </div>
+
+          <button class="btn ghost" type="button" id="fix-close-btn">Batalkan Pergantian</button>
+        </div>
+      </section>
+
+      <section id="done-view" class="pick-card pick-done" hidden>
+        <span class="pick-done-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12.5 9.5 18 20 6.5"/>
+          </svg>
+        </span>
+        <h2 id="done-title">Selesai</h2>
+        <p id="done-text"></p>
+        <p class="muted">Serahkan tablet kembali ke petugas.</p>
+        <button class="btn primary pick-submit" type="button" id="done-again">Buat Pilihan Lain</button>
+        <button class="btn ghost" type="button" id="done-back">Kembali</button>
+      </section>
+    </main>
+
+    <dialog id="thumb-dialog" class="thumb-dialog" aria-labelledby="thumb-dialog-title">
+      <div class="thumb-dialog-body">
+        <div class="thumb-dialog-media">
+          <img id="thumb-dialog-img" class="thumb-dialog-img" alt="" width="1280" height="720" />
+        </div>
+        <div class="thumb-dialog-info">
+          <div class="thumb-dialog-head">
+            <div class="thumb-dialog-copy">
+              <h2 id="thumb-dialog-title">Judul Lagu</h2>
+              <p class="thumb-dialog-meta" id="thumb-dialog-meta"></p>
+            </div>
+            <button class="btn ghost small" type="button" id="thumb-dialog-close">Tutup</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/pilih.js" type="module"></script>
+  </body>
+</html>

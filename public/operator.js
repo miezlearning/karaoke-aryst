@@ -86,6 +86,11 @@ const els = {
   searchClose: document.querySelector("#search-close"),
   searchMirrorToggle: document.querySelector("#search-mirror-toggle"),
   searchMirrorStatus: document.querySelector("#search-mirror-status"),
+  thumbDialog: document.querySelector("#thumb-dialog"),
+  thumbDialogImg: document.querySelector("#thumb-dialog-img"),
+  thumbDialogTitle: document.querySelector("#thumb-dialog-title"),
+  thumbDialogMeta: document.querySelector("#thumb-dialog-meta"),
+  thumbDialogClose: document.querySelector("#thumb-dialog-close"),
   tablePicker: document.querySelector("#table-picker"),
   tableCustomToggle: document.querySelector("#table-custom-toggle"),
   pitchPicker: document.querySelector("#pitch-picker"),
@@ -134,6 +139,9 @@ const ICONS = {
   x: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
   search: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>',
   music: '<svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 11.8V4.2l6-1.4v7.6"/><circle cx="4.8" cy="11.8" r="1.7"/><circle cx="10.8" cy="10.4" r="1.7"/></svg>',
+  expand: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 2.5H2.5v3.7M9.8 2.5h3.7v3.7M6.2 13.5H2.5V9.8M9.8 13.5h3.7V9.8"/></svg>',
+  chevronUp: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 10 4.5-4.5L12.5 10"/></svg>',
+  chevronDown: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg>',
 };
 
 const DEFAULT_TABLES = Array.from({ length: 12 }, (_, index) => `Meja ${index + 1}`);
@@ -160,6 +168,7 @@ const EVENT_LABEL = {
   "ticket.done_auto": "Tiket selesai",
   "ticket.no_show": "Tiket dilewati",
   "ticket.void": "Tiket dibatalkan",
+  "ticket.moved": "Urutan antrian diubah",
   "slot.ready": "Lagu siap",
   "slot.failed": "Lagu gagal disiapkan",
   "slot.started": "Lagu mulai",
@@ -169,6 +178,7 @@ const EVENT_LABEL = {
   "slot.replace_requested": "Permintaan ganti lagu",
   "slot.replaced": "Lagu diganti",
   "slot.replace_failed": "Ganti lagu gagal",
+  "slot.removed": "Lagu dihapus dari antrian",
   "queue.wait_timeout": "Menunggu lagu terlalu lama",
   "server.recovered": "Server dipulihkan",
 };
@@ -548,7 +558,11 @@ let scrubbing = false;
 let volumeInteracting = false;
 
 function getUpcomingSlot(state) {
-  const tickets = [...(state?.queue || [])].sort((a, b) => a.number - b.number);
+  const tickets = [...(state?.queue || [])].sort(
+    (a, b) =>
+      (Number(a.queueOrder ?? a.number) || 0) - (Number(b.queueOrder ?? b.number) || 0) ||
+      a.number - b.number,
+  );
   const current = state?.current || null;
   if (current) {
     const own = tickets.find((ticket) => ticket.id === current.ticketId);
@@ -587,7 +601,7 @@ function nextUpText(state) {
   const up = getUpcomingSlot(state);
   if (!up) return "Berikutnya: belum ada lagu lain di antrian";
   if (up.sameTicket) {
-    return `Lanjut lagu ${up.slot.slotNo} tiket ini: <strong>${escapeHtml(up.slot.title || "...")}</strong>`;
+    return `Lanjut lagu ${up.slot.songNumber || up.slot.slotNo} tiket ini: <strong>${escapeHtml(up.slot.title || "...")}</strong>`;
   }
   return `Berikutnya: <strong>${padNumber(up.ticket.number)} · ${escapeHtml(up.ticket.label)}</strong>: ${escapeHtml(up.slot.title || "...")}`;
 }
@@ -1012,7 +1026,7 @@ function renderNow(state) {
       els.playNext.textContent = upcoming.ready ? "Putar Sekarang" : "Menyiapkan Lagu";
       els.playNext.title = upcoming.ready
         ? `Putar #${padNumber(upcoming.ticket.number)} ${upcoming.slot.title || ""}`
-        : "Tunggu unduhan lagu selesai";
+        : "Tunggu lagu selesai disiapkan";
     }
   }
 
@@ -1034,7 +1048,7 @@ function renderNow(state) {
           <div class="intro-deck-main">
             <div class="intro-deck-count" id="op-intro-count">${remSec}</div>
             <div class="now-empty-copy">
-              <strong>#${padNumber(intro.number)} · ${escapeHtml(intro.label)} · Lagu ${intro.slotNo}</strong>
+              <strong>#${padNumber(intro.number)} · ${escapeHtml(intro.label)} · Lagu ${intro.songNumber || intro.slotNo}</strong>
               <span>${escapeHtml(intro.title)} · ${intro.sameTicket ? "Lagu ke-2 bersiap mulai" : "Tamu bersiap ke mic"}</span>
             </div>
           </div>
@@ -1192,7 +1206,7 @@ function renderNow(state) {
               <div class="player-eyebrow">
                 <span class="stage-chip">${escapeHtml(current.label)}</span>
                 <span class="player-meta-sep" aria-hidden="true">·</span>
-                <span class="player-slot-meta">Lagu ${current.slotNo} · ${formatDuration(current.duration)}</span>
+                <span class="player-slot-meta">Lagu ${current.songNumber || current.slotNo} · ${formatDuration(current.duration)}</span>
               </div>
               <h3 class="now-title" title="${escapeHtml(current.title)}">${escapeHtml(current.title)}</h3>
             </div>
@@ -1259,13 +1273,20 @@ function slotStatusText(ticket, slot) {
     return `Mengganti${title}${tail}`;
   }
   if (slot.status === "preparing") return "Menyiapkan lagu";
+  if (slot.status === "ready" && slot.streaming) return "Siap (stream)";
   return SLOT_STATUS[slot.status] || slot.status;
 }
 
 function canReplace(ticket, slot) {
   if (["done", "no_show", "void"].includes(ticket.status)) return false;
-  if (["played", "skipped"].includes(slot.status)) return false;
+  if (["played", "skipped", "removed"].includes(slot.status)) return false;
   if (slot.pending) return false;
+  return true;
+}
+
+function canRemoveSlot(ticket, slot) {
+  if (["done", "no_show", "void"].includes(ticket.status)) return false;
+  if (["played", "skipped", "removed"].includes(slot.status)) return false;
   return true;
 }
 
@@ -1273,6 +1294,7 @@ function renderSlot(ticket, slot) {
   const isBusy = slot.status === "preparing" || slot.pending;
   const dotClass = slot.pending ? "replacing" : slot.status;
   const title = slot.title || slot.videoId || "Tanpa judul";
+  const songNumber = slot.songNumber || slot.slotNo;
   const status = slotStatusText(ticket, slot);
   const meta = [
     slot.duration ? formatDuration(slot.duration) : null,
@@ -1282,10 +1304,13 @@ function renderSlot(ticket, slot) {
   const replaceButton = canReplace(ticket, slot)
     ? `<button class="btn small ghost" type="button" data-action="replace" data-ticket="${ticket.id}" data-slot="${slot.slotNo}">Ganti</button>`
     : "";
+  const removeButton = canRemoveSlot(ticket, slot)
+    ? `<button class="btn small ghost danger" type="button" data-action="remove-slot" data-ticket="${ticket.id}" data-slot="${slot.slotNo}" aria-label="Hapus ${escapeHtml(title)} dari antrian">Hapus</button>`
+    : "";
 
   return `
     <div class="slot ${slot.status === "playing" ? "is-playing" : ""} ${slot.status === "failed" ? "is-failed" : ""}">
-      <span class="slot-index">${slot.slotNo}</span>
+      <span class="slot-index">${songNumber}</span>
       <div class="slot-main">
         <div class="slot-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
         <div class="slot-meta status-line">
@@ -1294,7 +1319,7 @@ function renderSlot(ticket, slot) {
         </div>
         ${error ? `<div class="slot-meta slot-error">${escapeHtml(error)}</div>` : ""}
       </div>
-      <div class="slot-actions">${replaceButton}</div>
+      <div class="slot-actions">${replaceButton}${removeButton}</div>
     </div>
   `;
 }
@@ -1310,6 +1335,14 @@ function renderQueue(state) {
     return;
   }
 
+  const waitingTickets = state.queue.filter(
+    (ticket) =>
+      ticket.status === "waiting" &&
+      state.current?.ticketId !== ticket.id &&
+      state.intro?.ticketId !== ticket.id,
+  );
+  const waitingIndexById = new Map(waitingTickets.map((ticket, index) => [ticket.id, index]));
+
   els.queueList.innerHTML = state.queue
     .map((ticket) => {
       const current = state.current?.ticketId === ticket.id;
@@ -1320,11 +1353,24 @@ function renderQueue(state) {
         .map((slot) => renderSlot(ticket, slot))
         .join("");
 
+      const waitingIndex = waitingIndexById.get(ticket.id);
+      const canMove = waitingIndex !== undefined;
+      const ticketName = `tiket ${padNumber(ticket.number)} ${escapeHtml(ticket.label)}`;
+      const moveActions = canMove
+        ? `
+          <div class="ticket-move-actions" role="group" aria-label="Pindah urutan ${ticketName}">
+            <button class="btn small ghost queue-move-btn" type="button" data-action="move-up" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke atas" title="Pindah ke atas" ${waitingIndex === 0 ? "disabled" : ""}>${ICONS.chevronUp}</button>
+            <button class="btn small ghost queue-move-btn" type="button" data-action="move-down" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke bawah" title="Pindah ke bawah" ${waitingIndex === waitingTickets.length - 1 ? "disabled" : ""}>${ICONS.chevronDown}</button>
+          </div>
+        `
+        : "";
+
       const actions = current || isIntro
         ? `
           <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
         : `
+          ${moveActions}
           <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati</button>
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan</button>
         `;
@@ -1419,8 +1465,10 @@ function openReplace(ticketId, slotNo) {
   replaceTarget = { ticketId, slotNo };
   const isPlaying =
     latest?.current?.ticketId === ticketId && latest.current.slotNo === slotNo;
+  const orderedSlots = [...(ticket.slots || [])].sort((a, b) => a.slotNo - b.slotNo);
+  const displayNo = orderedSlots.findIndex((item) => item.slotNo === slotNo) + 1 || slotNo;
   els.replaceContext.textContent =
-    `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${slotNo}` +
+    `Tiket ${padNumber(ticket.number)} · ${ticket.label} · lagu ${displayNo}` +
     (isPlaying
       ? " · Sedang diputar. Lagu lama tetap jalan sampai pengganti siap, lalu langsung diganti tanpa pindah nomor antrian."
       : "");
@@ -1650,6 +1698,99 @@ function closeSearchPreview() {
   updatePreviewButtons();
 }
 
+function thumbLargeSrc(result) {
+  const videoId = result?.videoId;
+  if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+    return `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+  }
+  return "";
+}
+
+function thumbFallbackSrc(result) {
+  const videoId = result?.videoId;
+  if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+    return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  }
+  return result?.thumbnail || "";
+}
+
+let thumbDialogReturnFocus = null;
+
+function openThumbDialog(result) {
+  if (!els.thumbDialog || !result) return;
+  const largeSrc = thumbLargeSrc(result);
+  const fallbackCandidates = [result.thumbnail, thumbFallbackSrc(result)].filter(Boolean);
+  const fallbackSrc = fallbackCandidates.find((src) => src !== largeSrc) || largeSrc;
+  const primarySrc = largeSrc || fallbackSrc;
+  if (!primarySrc) return;
+
+  thumbDialogReturnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (els.thumbDialogTitle) els.thumbDialogTitle.textContent = result.title || "Tanpa judul";
+  if (els.thumbDialogMeta) {
+    els.thumbDialogMeta.textContent =
+      [
+        result.channel || null,
+        result.duration ? formatDuration(result.duration) : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Katalog Lagu";
+  }
+  if (els.thumbDialogImg) {
+    els.thumbDialogImg.alt = `Cuplikan video ${result.title || "lagu"}`;
+    els.thumbDialogImg.onerror = () => {
+      els.thumbDialogImg.onerror = null;
+      if (fallbackSrc && fallbackSrc !== primarySrc) {
+        els.thumbDialogImg.src = fallbackSrc;
+      }
+    };
+    els.thumbDialogImg.src = primarySrc;
+  }
+  if (!els.thumbDialog.open) els.thumbDialog.showModal();
+  els.thumbDialogClose?.focus();
+}
+
+function createThumbZoomButton(result, { width = 104, height = 58 } = {}) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "thumb-zoom-btn";
+  button.title = "Perbesar cuplikan";
+  button.setAttribute("aria-label", `Perbesar cuplikan ${result.title || "lagu"}`);
+
+  const img = document.createElement("img");
+  img.src = result.thumbnail || thumbLargeSrc(result) || thumbFallbackSrc(result);
+  img.alt = "";
+  img.width = width;
+  img.height = height;
+  img.loading = "lazy";
+  img.referrerPolicy = "no-referrer";
+
+  const badge = document.createElement("span");
+  badge.className = "thumb-zoom-badge";
+  badge.setAttribute("aria-hidden", "true");
+  badge.innerHTML = ICONS.expand;
+
+  button.append(img, badge);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openThumbDialog(result);
+  });
+  return button;
+}
+
+if (els.thumbDialog) {
+  els.thumbDialogClose?.addEventListener("click", () => els.thumbDialog.close());
+  els.thumbDialog.addEventListener("click", (event) => {
+    if (event.target === els.thumbDialog) els.thumbDialog.close();
+  });
+  els.thumbDialog.addEventListener("close", () => {
+    if (els.thumbDialogImg) els.thumbDialogImg.onerror = null;
+    const target = thumbDialogReturnFocus;
+    thumbDialogReturnFocus = null;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  });
+}
+
 function openSearchPreview(result) {
   if (!els.searchPreview || !els.searchPreviewVideo || !result?.videoId) return;
   if (previewResult?.videoId === result.videoId && !els.searchPreview.hidden) {
@@ -1744,23 +1885,16 @@ function renderSearchResults(results) {
     const row = document.createElement("div");
     row.className = "search-result";
 
-    const main = document.createElement("button");
-    main.type = "button";
-    main.className = "search-result-main";
-    main.setAttribute("aria-label", `Pilih nomor ${index + 1}: ${result.title}`);
-
     const num = document.createElement("span");
     num.className = "search-num";
     num.textContent = String(index + 1);
 
-    const thumb = document.createElement("img");
-    thumb.className = "search-thumb";
-    thumb.width = 104;
-    thumb.height = 58;
-    thumb.src = result.thumbnail;
-    thumb.alt = "";
-    thumb.loading = "lazy";
-    thumb.referrerPolicy = "no-referrer";
+    const thumbBtn = createThumbZoomButton(result);
+
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "search-result-main";
+    main.setAttribute("aria-label", `Pilih nomor ${index + 1}: ${result.title}`);
 
     const copy = document.createElement("span");
     copy.className = "search-copy";
@@ -1775,7 +1909,7 @@ function renderSearchResults(results) {
     ].filter(Boolean).join(" · ") || "Katalog Lagu";
     copy.append(title, meta);
 
-    main.append(num, thumb, copy);
+    main.append(copy);
     main.addEventListener("click", () => chooseSearchResult(result));
     const syncHighlight = () => {
       if (!mirrorActive) return;
@@ -1789,6 +1923,7 @@ function renderSearchResults(results) {
     };
     main.addEventListener("mouseenter", syncHighlight);
     main.addEventListener("focus", syncHighlight);
+    thumbBtn.addEventListener("mouseenter", syncHighlight);
 
     const actions = document.createElement("div");
     actions.className = "search-result-actions";
@@ -1810,7 +1945,7 @@ function renderSearchResults(results) {
     pickBtn.addEventListener("click", () => chooseSearchResult(result));
 
     actions.append(previewBtn, pickBtn);
-    row.append(main, actions);
+    row.append(num, thumbBtn, main, actions);
     if (previewResult?.videoId === result.videoId) {
       row.classList.add("is-previewing");
       previewBtn.classList.add("is-active");
@@ -2587,7 +2722,8 @@ function attachInlineSearch(input, kind) {
     items.forEach((item, index) => {
       const active = index === state.activeIndex;
       item.classList.toggle("is-active", active);
-      item.setAttribute("aria-selected", String(active));
+      const option = item.querySelector(".inline-result-pick");
+      if (option) option.setAttribute("aria-selected", String(active));
       if (active) item.scrollIntoView({ block: "nearest" });
     });
     if (mirrorActive && mirrorOwner === owner) {
@@ -2624,26 +2760,19 @@ function attachInlineSearch(input, kind) {
     }
     panel.replaceChildren();
     state.results.forEach((result, index) => {
+      const row = document.createElement("div");
+      row.className = "inline-result";
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "inline-result";
+      btn.className = "inline-result-pick";
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", "false");
 
       const num = document.createElement("span");
       num.className = "inline-result-num";
       num.textContent = String(index + 1);
-      btn.append(num);
 
-      if (result.thumbnail) {
-        const img = document.createElement("img");
-        img.src = result.thumbnail;
-        img.alt = "";
-        img.width = 64;
-        img.height = 36;
-        img.loading = "lazy";
-        btn.append(img);
-      }
       const text = document.createElement("span");
       text.className = "inline-result-text";
       const title = document.createElement("span");
@@ -2655,7 +2784,9 @@ function attachInlineSearch(input, kind) {
         .filter(Boolean)
         .join(" \u00b7 ");
       text.append(title, meta);
-      btn.append(text);
+      btn.append(num, text);
+
+      const thumbBtn = createThumbZoomButton(result, { width: 64, height: 36 });
 
       const syncHighlight = () => {
         if (!mirrorActive || mirrorOwner !== owner) return;
@@ -2670,8 +2801,10 @@ function attachInlineSearch(input, kind) {
       };
       btn.addEventListener("mouseenter", syncHighlight);
       btn.addEventListener("focus", syncHighlight);
+      thumbBtn.addEventListener("mouseenter", syncHighlight);
       btn.addEventListener("click", () => pick(result));
-      panel.append(btn);
+      row.append(thumbBtn, btn);
+      panel.append(row);
     });
     panel.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -2781,10 +2914,23 @@ function attachInlineSearch(input, kind) {
     }, 150);
   });
 
+  function scheduleHideOnFocusLeave() {
+    clearTimeout(state.blurTimer);
+    state.blurTimer = setTimeout(() => {
+      if (panel.hidden || els.thumbDialog?.open) return;
+      const active = document.activeElement;
+      if (active === input || panel.contains(active) || host?.contains(active)) return;
+      hide();
+    }, 180);
+  }
+
+  host?.addEventListener("focusout", () => {
+    if (!panel.hidden) scheduleHideOnFocusLeave();
+  });
+
   input.addEventListener("blur", () => {
     clearTimeout(state.timer);
-    clearTimeout(state.blurTimer);
-    state.blurTimer = setTimeout(() => hide(), 180);
+    scheduleHideOnFocusLeave();
   });
 
   input.addEventListener("keydown", (event) => {
@@ -2822,6 +2968,9 @@ function attachInlineSearch(input, kind) {
   });
 
   document.addEventListener("click", (event) => {
+    if (els.thumbDialog && event.target instanceof Node && els.thumbDialog.contains(event.target)) {
+      return;
+    }
     if (!panel.contains(event.target) && event.target !== input) hide();
   });
 }
@@ -2939,7 +3088,7 @@ els.playNext.addEventListener("click", async () => {
   try {
     const data = await post("/api/play/next");
     if (data.waiting) {
-      toast(data.message || "Belum ada lagu siap. Tunggu proses unduh selesai");
+      toast(data.message || "Belum ada lagu siap. Tunggu proses penyiapan selesai");
     } else if (data.advanced) {
       toast("Berpindah ke lagu berikutnya");
     } else {
@@ -3078,6 +3227,76 @@ document.addEventListener("click", async (event) => {
   try {
     if (action === "replace") {
       openReplace(ticketId, Number(button.dataset.slot));
+      return;
+    }
+
+    if (action === "remove-slot") {
+      const slotNo = Number(button.dataset.slot);
+      const ticket = latest?.queue.find((item) => item.id === ticketId);
+      const slot = ticket?.slots.find((item) => item.slotNo === slotNo);
+      const title = slot?.title || "lagu ini";
+      const isPlayingNow =
+        (latest?.current?.ticketId === ticketId && latest.current.slotNo === slotNo) ||
+        (latest?.intro?.ticketId === ticketId && latest.intro.slotNo === slotNo);
+      const otherActive = (ticket?.slots || []).some(
+        (item) =>
+          item.slotNo !== slotNo &&
+          (["ready", "preparing", "playing"].includes(item.status) || Boolean(item.pending)),
+      );
+      const consequence = isPlayingNow
+        ? (otherActive ? " Lagu lain di tiket ini tetap lanjut." : " Tiket ini selesai.")
+        : (otherActive ? " Lagu lain di tiket ini tetap jalan." : " Tiket ini keluar dari antrian.");
+      const ok = await openConfirm({
+        title: "Hapus Lagu dari Antrian",
+        message: (isPlayingNow
+          ? `Lagu "${title}" akan dihentikan dan dihapus dari antrian.`
+          : `Lagu "${title}" akan dihapus dari antrian.`) + consequence,
+        confirmLabel: "Hapus Lagu",
+        danger: true,
+      });
+      if (!ok) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(
+          `/api/tickets/${encodeURIComponent(ticketId)}/slots/${encodeURIComponent(slotNo)}`,
+          { method: "DELETE" },
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 402) void bootOperator();
+          throw new Error(data.error || "Gagal menghapus lagu.");
+        }
+        toast("Lagu dihapus dari antrian");
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+      return;
+    }
+
+    if (action === "move-up" || action === "move-down") {
+      const direction = action === "move-up" ? "up" : "down";
+      button.disabled = true;
+      try {
+        await post(`/api/tickets/${encodeURIComponent(ticketId)}/move`, { direction });
+        toast(direction === "up" ? "Tiket dipindah ke atas" : "Tiket dipindah ke bawah");
+        const restoreFocus = () => {
+          if (document.activeElement && document.activeElement !== document.body) return;
+          const escapedId = CSS.escape(ticketId);
+          const sameDirection = document.querySelector(
+            `button[data-action="${action}"][data-ticket="${escapedId}"]`,
+          );
+          const otherDirection = document.querySelector(
+            `button[data-action="${direction === "up" ? "move-down" : "move-up"}"][data-ticket="${escapedId}"]`,
+          );
+          const target =
+            sameDirection && !sameDirection.disabled ? sameDirection : otherDirection;
+          target?.focus({ preventScroll: true });
+        };
+        requestAnimationFrame(restoreFocus);
+        setTimeout(restoreFocus, 80);
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
       return;
     }
 

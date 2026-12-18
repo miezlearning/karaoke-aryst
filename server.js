@@ -474,7 +474,7 @@ function loadAuthSessions() {
       if (entry?.hash && Number(entry.expiresAt) > now) {
         authSessions.set(String(entry.hash), {
           hash: String(entry.hash),
-          role: entry.role === "display" ? "display" : "operator",
+          role: entry.role === "display" ? "display" : entry.role === "customer" ? "customer" : "operator",
           label: String(entry.label || "").slice(0, 60),
           createdAt: entry.createdAt || nowIso(),
           expiresAt: Number(entry.expiresAt),
@@ -1215,23 +1215,27 @@ async function fetchSuggestions(rawQuery) {
   }
 }
 
-const PREVIEW_TTL_MS = 15 * 60_000;
-const PREVIEW_CACHE_MAX = 40;
-const previewUrlCache = new Map();
-const previewJobs = new Map();
+const STREAM_URL_TTL_MS = 15 * 60_000;
+const STREAM_URL_CACHE_MAX = 80;
+const streamUrlCache = new Map();
+const streamJobs = new Map();
+const PREVIEW_STREAM_FORMAT = "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba";
+const MAIN_STREAM_FORMAT =
+  "18/b[height<=360][ext=mp4][vcodec!=none][acodec!=none]/b[height<=360][vcodec!=none][acodec!=none]";
 
-async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
-  const cachedFile = path.join(CACHE_DIR, `${videoId}.mp4`);
-  if (isUsableFile(cachedFile)) {
-    return { type: "file", filePath: cachedFile };
-  }
+function streamCacheKey(videoId, allowAudioOnly) {
+  return `${allowAudioOnly ? "preview" : "main"}:${videoId}`;
+}
 
+async function resolveRemoteStreamUrl(videoId, { forceRefresh = false, allowAudioOnly = false } = {}) {
+  const key = streamCacheKey(videoId, allowAudioOnly);
+  if (forceRefresh) streamUrlCache.delete(key);
   if (!forceRefresh) {
-    const cached = previewUrlCache.get(videoId);
-    if (cached && Date.now() - cached.at < PREVIEW_TTL_MS) {
-      return { type: "remote", url: cached.url };
+    const cached = streamUrlCache.get(key);
+    if (cached && Date.now() - cached.at < STREAM_URL_TTL_MS) {
+      return cached.url;
     }
-    if (previewJobs.has(videoId)) return previewJobs.get(videoId);
+    if (streamJobs.has(key)) return streamJobs.get(key);
   }
 
   const job = (async () => {
@@ -1241,7 +1245,7 @@ async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
         ...YTDLP_BASE_ARGS,
         "--no-playlist",
         "-f",
-        "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba",
+        allowAudioOnly ? PREVIEW_STREAM_FORMAT : MAIN_STREAM_FORMAT,
         "-g",
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
@@ -1252,24 +1256,213 @@ async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
       .map((line) => line.trim())
       .find((line) => /^https?:\/\//i.test(line));
     if (!streamUrl) {
-      throw new Error("Aliran pratinjau lagu tidak tersedia.");
+      throw new Error(
+        allowAudioOnly ? "Aliran pratinjau lagu tidak tersedia." : "Aliran lagu tidak tersedia.",
+      );
     }
 
-    previewUrlCache.delete(videoId);
-    previewUrlCache.set(videoId, { at: Date.now(), url: streamUrl });
-    while (previewUrlCache.size > PREVIEW_CACHE_MAX) {
-      const oldest = previewUrlCache.keys().next().value;
-      previewUrlCache.delete(oldest);
+    streamUrlCache.delete(key);
+    streamUrlCache.set(key, { at: Date.now(), url: streamUrl });
+    while (streamUrlCache.size > STREAM_URL_CACHE_MAX) {
+      const oldest = streamUrlCache.keys().next().value;
+      streamUrlCache.delete(oldest);
     }
-    return { type: "remote", url: streamUrl };
+    return streamUrl;
   })();
 
   if (!forceRefresh) {
-    const tracked = job.finally(() => previewJobs.delete(videoId));
-    previewJobs.set(videoId, tracked);
+    const tracked = job.finally(() => streamJobs.delete(key));
+    streamJobs.set(key, tracked);
     return tracked;
   }
   return job;
+}
+
+const HLS_STREAM_MAX_HEIGHT = 1080;
+const HLS_SESSION_TTL_MS = 30 * 60_000;
+const HLS_SESSION_MAX = 96;
+const hlsStreamUrlCache = new Map();
+const hlsStreamJobs = new Map();
+const hlsSessions = new Map();
+
+function hlsStreamSelector(maxHeight) {
+  const limit = Math.max(360, Math.min(HLS_STREAM_MAX_HEIGHT, Number(maxHeight) || HLS_STREAM_MAX_HEIGHT));
+  return `b[height<=${limit}][protocol^=m3u8][vcodec!=none][acodec!=none]/b[height<=${limit}][protocol^=m3u8]`;
+}
+
+function hlsStreamCacheKey(videoId) {
+  return `${Math.min(HLS_STREAM_MAX_HEIGHT, getMaxHeight())}:${videoId}`;
+}
+
+async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {}) {
+  const key = hlsStreamCacheKey(videoId);
+  if (forceRefresh) hlsStreamUrlCache.delete(key);
+  if (!forceRefresh) {
+    const cached = hlsStreamUrlCache.get(key);
+    if (cached && Date.now() - cached.at < STREAM_URL_TTL_MS) {
+      return cached.url;
+    }
+    if (hlsStreamJobs.has(key)) return hlsStreamJobs.get(key);
+  }
+
+  const job = (async () => {
+    const { stdout } = await execFileP(
+      YTDLP,
+      [
+        ...YTDLP_BASE_ARGS,
+        "--no-playlist",
+        "--extractor-args",
+        "youtube:player_client=web_embedded",
+        "-f",
+        hlsStreamSelector(getMaxHeight()),
+        "-g",
+        `https://www.youtube.com/watch?v=${videoId}`,
+      ],
+      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true, env: ytDlpEnv() },
+    );
+    const streamUrl = String(stdout || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => /^https?:\/\//i.test(line));
+    if (!streamUrl) throw new Error("Aliran HLS lagu tidak tersedia.");
+
+    hlsStreamUrlCache.delete(key);
+    hlsStreamUrlCache.set(key, { at: Date.now(), url: streamUrl });
+    while (hlsStreamUrlCache.size > STREAM_URL_CACHE_MAX) {
+      const oldest = hlsStreamUrlCache.keys().next().value;
+      hlsStreamUrlCache.delete(oldest);
+    }
+    return streamUrl;
+  })();
+
+  if (!forceRefresh) {
+    const tracked = job.finally(() => hlsStreamJobs.delete(key));
+    hlsStreamJobs.set(key, tracked);
+    return tracked;
+  }
+  return job;
+}
+
+// HLS dari web_embedded memberi resolusi 720p/1080p dengan audio menyatu,
+// sedangkan progressive di klien itu terkunci di 360p. Bila HLS tidak
+// tersedia, pemanggil turun ke aliran progresif 360p.
+async function resolvePlayableStream(videoId) {
+  try {
+    await resolveRemoteHlsStreamUrl(videoId);
+    return "hls";
+  } catch {
+    // Coba aliran progresif di bawah.
+  }
+  await resolveRemoteStreamUrl(videoId, { allowAudioOnly: false });
+  return "progressive";
+}
+
+function waitWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || Object.assign(new Error("Aborted"), { name: "AbortError" }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function fetchUpstreamWithWarmup(targetUrl, { method = "GET", headers = {}, signal = null } = {}) {
+  const run = () => fetch(targetUrl, { method, headers, signal });
+  let upstream = await run();
+  const warmupDelays = [300, 500, 700, 1000];
+  for (const delay of warmupDelays) {
+    if (upstream.status !== 403) return upstream;
+    try {
+      await upstream.body?.cancel();
+    } catch {
+      // Abaikan body yang sudah tertutup.
+    }
+    await waitWithAbort(delay, signal);
+    upstream = await run();
+  }
+  return upstream;
+}
+
+function pruneHlsSessions() {
+  const cutoff = Date.now() - HLS_SESSION_TTL_MS;
+  for (const [id, session] of hlsSessions) {
+    if (session.at < cutoff) hlsSessions.delete(id);
+  }
+  while (hlsSessions.size > HLS_SESSION_MAX) {
+    const oldest = hlsSessions.keys().next().value;
+    hlsSessions.delete(oldest);
+  }
+}
+
+async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = null } = {}) {
+  const headers = { "User-Agent": INNERTUBE_HEADERS["User-Agent"] };
+  let activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh });
+  let upstream = await fetchUpstreamWithWarmup(activeUrl, { headers, signal });
+  if (upstream.status === 403 || upstream.status === 410) {
+    try {
+      await upstream.body?.cancel();
+    } catch {
+      // Abaikan body yang sudah tertutup.
+    }
+    activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh: true });
+    upstream = await fetchUpstreamWithWarmup(activeUrl, { headers, signal });
+  }
+  if (!upstream.ok && upstream.status !== 206) {
+    try {
+      await upstream.body?.cancel();
+    } catch {
+      // Abaikan body yang sudah tertutup.
+    }
+    throw new Error("Playlist streaming tidak tersedia.");
+  }
+  const text = await upstream.text();
+  const rawLines = text.split(/\r?\n/);
+  if (!rawLines.some((line) => line.trim() === "#EXTM3U")) {
+    throw new Error("Playlist streaming tidak dikenali.");
+  }
+  const lines = [];
+  const segments = [];
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("#")) {
+      lines.push(line);
+      continue;
+    }
+    const absolute = new URL(line, activeUrl).href;
+    if (!/^https:\/\//i.test(absolute)) {
+      throw new Error("Alamat segmen streaming tidak valid.");
+    }
+    lines.push(absolute);
+    segments.push(absolute);
+    if (segments.length > 4000) {
+      throw new Error("Playlist streaming terlalu panjang.");
+    }
+  }
+  if (!segments.length) throw new Error("Playlist streaming kosong.");
+  return { lines, segments, manifestUrl: activeUrl };
+}
+
+function hlsManifestUrlFor(ticketId, slotNo, videoId) {
+  return `/hls/${encodeURIComponent(ticketId)}/${slotNo}/manifest.m3u8?v=${encodeURIComponent(videoId)}`;
+}
+
+async function resolvePreviewStream(videoId, { forceRefresh = false } = {}) {
+  const cachedFile = path.join(CACHE_DIR, `${videoId}.mp4`);
+  if (isUsableFile(cachedFile)) {
+    return { type: "file", filePath: cachedFile };
+  }
+  const url = await resolveRemoteStreamUrl(videoId, { forceRefresh, allowAudioOnly: true });
+  return { type: "remote", url };
 }
 
 function scoreSearchEntry(entry, { cleanLower, tokens, karaoke, pitch }) {
@@ -1490,6 +1683,7 @@ function getProtectedCache() {
   for (const ticket of state.tickets) {
     if (!["waiting", "playing"].includes(ticket.status)) continue;
     for (const slot of ticket.slots || []) {
+      if (slot.status === "removed") continue;
       if (slot.videoId) ids.add(slot.videoId);
       if (slot.file) paths.add(path.resolve(slot.file).toLowerCase());
       if (slot.pending?.videoId) ids.add(slot.pending.videoId);
@@ -1636,16 +1830,16 @@ function cleanStalePartials(videoId) {
   }
 }
 
-function hasUsableDownload(videoId) {
+function findUsableCacheFile(videoId) {
   const target = path.join(CACHE_DIR, `${videoId}.mp4`);
-  if (isUsableFile(target)) return true;
+  if (isUsableFile(target)) return target;
   let names = [];
   try {
     names = fs.readdirSync(CACHE_DIR);
   } catch {
-    return false;
+    return "";
   }
-  return names.some(
+  const match = names.find(
     (name) =>
       name.startsWith(`${videoId}.`) &&
       !name.endsWith(".part") &&
@@ -1653,15 +1847,86 @@ function hasUsableDownload(videoId) {
       !/\.f\d+\./.test(name) &&
       isUsableFile(path.join(CACHE_DIR, name)),
   );
+  return match ? path.join(CACHE_DIR, match) : "";
+}
+
+function hasUsableDownload(videoId) {
+  return Boolean(findUsableCacheFile(videoId));
+}
+
+const activeDownloadStates = new Map();
+
+function createCancelledDownloadError() {
+  const error = new Error("Unduhan dihentikan.");
+  error.cancelled = true;
+  return error;
+}
+
+function cancelDownload(videoId) {
+  if (!videoId) return;
+  const active = activeDownloadStates.get(videoId);
+  if (!active) return;
+  active.cancelled = true;
+  for (const child of active.children) {
+    try {
+      child.kill();
+    } catch {
+      // Abaikan proses yang sudah selesai.
+    }
+  }
+}
+
+function hasOtherActiveSlotVideo(videoId, excludeTicketId, excludeSlotNo) {
+  if (!videoId) return false;
+  return state.tickets.some(
+    (ticket) =>
+      ["waiting", "playing"].includes(ticket.status) &&
+      (ticket.slots || []).some(
+        (slot) =>
+          slot.status !== "removed" &&
+          !(ticket.id === excludeTicketId && slot.slotNo === excludeSlotNo) &&
+          slot.videoId === videoId &&
+          ["ready", "playing", "preparing"].includes(slot.status),
+      ),
+  );
+}
+
+function runTrackedYtDlp(state, args, options) {
+  return new Promise((resolve, reject) => {
+    if (state.cancelled) {
+      reject(createCancelledDownloadError());
+      return;
+    }
+    const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
+      state.children.delete(child);
+      if (error) {
+        if (stderr) error.stderr = stderr;
+        if (stdout) error.stdout = stdout;
+        reject(error);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+    state.children.add(child);
+    if (state.cancelled) {
+      try {
+        child.kill();
+      } catch {
+        // Abaikan proses yang sudah selesai.
+      }
+    }
+  });
 }
 
 function ensureDownload(videoId) {
   if (downloads.has(videoId)) return downloads.get(videoId);
+  const state = { cancelled: false, children: new Set() };
+  activeDownloadStates.set(videoId, state);
   const promise = (async () => {
-    const target = path.join(CACHE_DIR, `${videoId}.mp4`);
-    if (isUsableFile(target)) {
-      touchCacheFile(target);
-      return target;
+    const existing = findUsableCacheFile(videoId);
+    if (existing) {
+      touchCacheFile(existing);
+      return existing;
     }
 
     const template = path.join(CACHE_DIR, `${videoId}.%(ext)s`);
@@ -1670,10 +1935,11 @@ function ensureDownload(videoId) {
     let lastError = null;
 
     for (let attempt = 0; attempt < attempts.length; attempt += 1) {
+      if (state.cancelled) break;
       cleanStalePartials(videoId);
       try {
-        await execFileP(
-          YTDLP,
+        await runTrackedYtDlp(
+          state,
           [
             ...YTDLP_BASE_ARGS,
             "--no-playlist",
@@ -1692,44 +1958,72 @@ function ensureDownload(videoId) {
           ],
           { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
         );
+        if (state.cancelled) break;
         if (!hasUsableDownload(videoId)) {
           throw new Error("Hasil unduhan tidak tergabung (ffmpeg tidak ditemukan di PATH).");
         }
         lastError = null;
         break;
       } catch (error) {
+        if (state.cancelled || error?.cancelled) break;
         lastError = error;
         if (attempt < attempts.length - 1) await sleepMs(1500);
       }
+    }
+    if (state.cancelled) {
+      cleanStalePartials(videoId);
+      throw createCancelledDownloadError();
     }
     if (lastError) {
       cleanStalePartials(videoId);
       throw new Error(friendlyYtError(lastError));
     }
 
-    let finalPath = "";
-    if (isUsableFile(target)) {
-      finalPath = target;
-    } else {
-      const candidates = fs
-        .readdirSync(CACHE_DIR)
-        .filter(
-          (name) =>
-            name.startsWith(`${videoId}.`) &&
-            !name.endsWith(".part") &&
-            !name.endsWith(".ytdl") &&
-            !/\.f\d+\./.test(name) &&
-            isUsableFile(path.join(CACHE_DIR, name)),
-        );
-      if (!candidates.length) throw new Error("Hasil unduhan tidak ditemukan atau tidak utuh.");
-      finalPath = path.join(CACHE_DIR, candidates[0]);
-    }
+    const finalPath = findUsableCacheFile(videoId);
+    if (!finalPath) throw new Error("Hasil unduhan tidak ditemukan atau tidak utuh.");
     touchCacheFile(finalPath);
     pruneCache();
     return finalPath;
-  })().finally(() => downloads.delete(videoId));
+  })().finally(() => {
+    downloads.delete(videoId);
+    if (activeDownloadStates.get(videoId) === state) activeDownloadStates.delete(videoId);
+  });
   downloads.set(videoId, promise);
   return promise;
+}
+
+const slotCacheTimers = new Map();
+
+function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
+  const key = `${ticketId}:${slotNo}`;
+  const previous = slotCacheTimers.get(key);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    slotCacheTimers.delete(key);
+    const slot = findSlot(ticketId, slotNo);
+    if (!slot || slot.videoId !== videoId) return;
+    if (!["ready", "playing"].includes(slot.status)) return;
+    if (findUsableCacheFile(videoId)) return;
+    const isCurrentNow =
+      state.current?.ticketId === ticketId && state.current?.slotNo === slotNo;
+    const isIntroNow =
+      state.intro?.ticketId === ticketId && state.intro?.slotNo === slotNo;
+    if (isCurrentNow || isIntroNow) return;
+    void ensureDownload(videoId)
+      .then((file) => {
+        const liveSlot = findSlot(ticketId, slotNo);
+        if (!liveSlot || liveSlot.videoId !== videoId) return;
+        if (!["ready", "playing"].includes(liveSlot.status)) return;
+        liveSlot.file = file;
+        saveState();
+        broadcast();
+      })
+      .catch((error) => {
+        if (error?.cancelled) return;
+        console.warn(`[cache] ${videoId} gagal disimpan: ${cleanError(error)}`);
+      });
+  }, 400);
+  slotCacheTimers.set(key, timer);
 }
 
 async function prepareNewSlot(ticketId, slotNo, videoId) {
@@ -1749,15 +2043,31 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     saveState();
     broadcast();
 
-    const file = await ensureDownload(meta.videoId);
-    if (!prepareStillActive(ticketId, slotNo, token)) return;
+    let file = findUsableCacheFile(meta.videoId);
+    let streamMode = false;
+    let streamProtocol = null;
+    if (!file) {
+      try {
+        streamProtocol = await resolvePlayableStream(meta.videoId);
+        streamMode = true;
+      } catch {
+        streamMode = false;
+      }
+      if (!prepareStillActive(ticketId, slotNo, token)) return;
+    }
+    if (!file && !streamMode) {
+      file = await ensureDownload(meta.videoId);
+      if (!prepareStillActive(ticketId, slotNo, token)) return;
+    }
+    if (file) touchCacheFile(file);
 
     Object.assign(slot, {
       videoId: meta.videoId,
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
-      file,
+      file: file || null,
+      streamProtocol: file ? null : streamProtocol,
       status: "ready",
       error: null,
       prepareToken: null,
@@ -1767,10 +2077,12 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
       number: ticket.number,
       slotNo,
       title: meta.title,
+      mode: streamMode ? "stream" : "file",
     });
     saveState();
     broadcast();
     if (!state.current) scheduleAdvance(0);
+    if (streamMode) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!prepareStillActive(ticketId, slotNo, token)) return;
     slot.status = "failed";
@@ -1802,8 +2114,23 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     saveState();
     broadcast();
 
-    const file = await ensureDownload(meta.videoId);
-    if (!replacementStillActive(ticketId, slotNo, token)) return;
+    let file = findUsableCacheFile(meta.videoId);
+    let streamMode = false;
+    let streamProtocol = null;
+    if (!file) {
+      try {
+        streamProtocol = await resolvePlayableStream(meta.videoId);
+        streamMode = true;
+      } catch {
+        streamMode = false;
+      }
+      if (!replacementStillActive(ticketId, slotNo, token)) return;
+    }
+    if (!file && !streamMode) {
+      file = await ensureDownload(meta.videoId);
+      if (!replacementStillActive(ticketId, slotNo, token)) return;
+    }
+    if (file) touchCacheFile(file);
 
     const isCurrent =
       slot.status === "playing" &&
@@ -1814,11 +2141,13 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
-      file,
+      file: file || null,
+      streamProtocol: file ? null : streamProtocol,
       status: isCurrent ? "playing" : "ready",
       error: null,
       lastError: null,
       pending: null,
+      prepareToken: null,
     });
     if (isCurrent) {
       const startedAt = nowIso();
@@ -1830,6 +2159,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
       state.current.seekId = (Number(state.current.seekId) || 0) + 1;
       state.current.displayPlaying = false;
       state.current.displayBlocked = false;
+      state.current.source = file ? "file" : "stream";
       touchCacheFile(file);
     }
     logEvent("slot.replaced", {
@@ -1838,10 +2168,12 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
       slotNo,
       title: meta.title,
       playing: isCurrent,
+      mode: streamMode ? "stream" : "file",
     });
     saveState();
     broadcast();
     if (!state.current) scheduleAdvance(0);
+    if (streamMode && !isCurrent) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!replacementStillActive(ticketId, slotNo, token)) return;
     slot.pending = null;
@@ -1850,7 +2182,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
       slot.status === "playing" &&
       state.current?.ticketId === ticketId &&
       state.current.slotNo === slotNo;
-    if (!isCurrent && !isUsableFile(slot.file)) {
+    if (!isCurrent && !["ready", "playing"].includes(slot.status) && !isUsableFile(slot.file)) {
       slot.status = "failed";
       slot.error = slot.lastError;
       slot.prepareToken = null;
@@ -1867,14 +2199,16 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
   }
 }
 
-function slotView(slot) {
+function slotView(slot, songNumber = slot.slotNo) {
   return {
     slotNo: slot.slotNo,
+    songNumber,
     videoId: slot.videoId,
     title: slot.title,
     duration: slot.duration,
     thumbnail: slot.thumbnail,
     status: slot.status,
+    streaming: slot.status === "ready" && !slot.file,
     error: slot.error,
     lastError: slot.lastError || null,
     pending: slot.pending
@@ -1889,17 +2223,48 @@ function slotView(slot) {
   };
 }
 
+function visibleTicketSlots(ticket) {
+  return ticket.slots
+    .filter((slot) => slot.status !== "removed")
+    .sort((a, b) => a.slotNo - b.slotNo);
+}
+
+function queueOrderValue(ticket) {
+  const order = Number(ticket?.queueOrder);
+  return Number.isFinite(order) ? order : Number(ticket?.number) || 0;
+}
+
+function compareQueueTickets(a, b) {
+  return queueOrderValue(a) - queueOrderValue(b) || (Number(a.number) || 0) - (Number(b.number) || 0);
+}
+
+function activeTicketsInQueueOrder() {
+  return state.tickets
+    .filter((ticket) => ["waiting", "playing"].includes(ticket.status))
+    .sort(compareQueueTickets);
+}
+
+function nextQueueOrder() {
+  return state.tickets.reduce((max, ticket) => Math.max(max, queueOrderValue(ticket)), 0) + 1;
+}
+
 function ticketView(ticket) {
   return {
     id: ticket.id,
     number: ticket.number,
+    queueOrder: queueOrderValue(ticket),
     label: ticket.label,
     status: ticket.status,
     createdAt: ticket.createdAt,
     startedAt: ticket.startedAt || null,
     finishedAt: ticket.finishedAt || null,
-    slots: ticket.slots.map(slotView),
+    slots: visibleTicketSlots(ticket).map((slot, index) => slotView(slot, index + 1)),
   };
+}
+
+function resolvePlaybackSource(entry, slot) {
+  if (entry?.source === "stream" || entry?.source === "file") return entry.source;
+  return isUsableFile(slot?.file) ? "file" : "stream";
 }
 
 function currentView() {
@@ -1907,16 +2272,24 @@ function currentView() {
   const ticket = findTicket(state.current.ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === state.current.slotNo);
   if (!ticket || !slot) return null;
+  const songNumber =
+    visibleTicketSlots(ticket).findIndex((item) => item.slotNo === slot.slotNo) + 1 || slot.slotNo;
+  const source = resolvePlaybackSource(state.current, slot);
   return {
     ticketId: ticket.id,
     number: ticket.number,
     label: ticket.label,
     slotNo: slot.slotNo,
+    songNumber,
     title: slot.title,
     duration: slot.duration,
     videoId: slot.videoId,
     thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
-    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}`,
+    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`,
+    hlsUrl:
+      source === "stream" && slot.streamProtocol !== "progressive"
+        ? hlsManifestUrlFor(ticket.id, slot.slotNo, slot.videoId)
+        : null,
     startedAt: state.current.startedAt,
   };
 }
@@ -2074,9 +2447,7 @@ async function prepareBgmTrack(trackId, videoId) {
 
 function publicState() {
   const activeStatuses = new Set(["waiting", "playing"]);
-  const active = state.tickets
-    .filter((ticket) => activeStatuses.has(ticket.status))
-    .sort((a, b) => a.number - b.number);
+  const active = activeTicketsInQueueOrder();
   const history = state.tickets
     .filter((ticket) => !activeStatuses.has(ticket.status))
     .sort((a, b) => b.number - a.number)
@@ -2177,9 +2548,7 @@ setInterval(() => {
 }, 2000);
 
 function peekNextSlot() {
-  const active = state.tickets
-    .filter((ticket) => ["waiting", "playing"].includes(ticket.status))
-    .sort((a, b) => a.number - b.number);
+  const active = activeTicketsInQueueOrder();
 
   const inspectTicket = (ticket) => {
     const slots = [...ticket.slots].sort((a, b) => a.slotNo - b.slotNo);
@@ -2214,9 +2583,7 @@ function peekNextSlot() {
 }
 
 function findNext() {
-  const active = state.tickets
-    .filter((ticket) => ["waiting", "playing"].includes(ticket.status))
-    .sort((a, b) => a.number - b.number);
+  const active = activeTicketsInQueueOrder();
 
   for (const ticket of active) {
     if (state.current && state.current.ticketId === ticket.id) continue;
@@ -2255,15 +2622,23 @@ function introView() {
   const ticket = findTicket(state.intro.ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === state.intro.slotNo);
   if (!ticket || !slot) return null;
+  const songNumber =
+    visibleTicketSlots(ticket).findIndex((item) => item.slotNo === slot.slotNo) + 1 || slot.slotNo;
+  const source = resolvePlaybackSource(state.intro, slot);
   return {
     ticketId: ticket.id,
     number: ticket.number,
     label: ticket.label,
     slotNo: slot.slotNo,
+    songNumber,
     title: slot.title,
     duration: slot.duration,
     thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
-    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}`,
+    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`,
+    hlsUrl:
+      source === "stream" && slot.streamProtocol !== "progressive"
+        ? hlsManifestUrlFor(ticket.id, slot.slotNo, slot.videoId)
+        : null,
     sameTicket: Boolean(state.intro.sameTicket),
     totalSec: state.intro.totalSec,
     remainingMs: Math.max(0, Number(state.intro.endsAt) - Date.now()),
@@ -2291,6 +2666,7 @@ function clearIntro() {
 function startIntro(ticket, slot, totalSec) {
   clearIntro();
   const sameTicket = Boolean(lastStageTicketId && lastStageTicketId === ticket.id);
+  const source = isUsableFile(slot.file) ? "file" : "stream";
   ticket.status = "playing";
   saveState();
 
@@ -2300,9 +2676,11 @@ function startIntro(ticket, slot, totalSec) {
     slotNo: slot.slotNo,
     sameTicket,
     totalSec,
+    source,
     startedAt: new Date(startedAtMs).toISOString(),
     endsAt: startedAtMs + totalSec * 1000,
   };
+  if (source === "stream") cancelDownload(slot.videoId);
   broadcast();
 
   introTimer = setTimeout(() => {
@@ -2313,7 +2691,7 @@ function startIntro(ticket, slot, totalSec) {
     const nextTicket = findTicket(intro.ticketId);
     const nextSlot = nextTicket?.slots.find((item) => item.slotNo === intro.slotNo);
     if (nextTicket && nextSlot && nextTicket.status === "playing" && nextSlot.status === "ready") {
-      startSlot(nextTicket, nextSlot);
+      startSlot(nextTicket, nextSlot, { source: intro.source });
       return;
     }
     scheduleAdvance(0);
@@ -2364,8 +2742,14 @@ function advance({ immediate = false } = {}) {
   startSlot(next.ticket, next.slot);
 }
 
-function startSlot(ticket, slot) {
+function startSlot(ticket, slot, { source } = {}) {
   clearIntro();
+  const mediaSource =
+    source === "stream" || source === "file"
+      ? source
+      : isUsableFile(slot.file)
+        ? "file"
+        : "stream";
   lastStageTicketId = ticket.id;
   state.current = {
     ticketId: ticket.id,
@@ -2377,6 +2761,7 @@ function startSlot(ticket, slot) {
     seekId: 0,
     displayPlaying: false,
     displayBlocked: false,
+    source: mediaSource,
   };
   lastDisplaySeen = 0;
   lastDisplayPlayingAt = 0;
@@ -2384,18 +2769,20 @@ function startSlot(ticket, slot) {
   ticket.startedAt = ticket.startedAt || state.current.startedAt;
   slot.status = "playing";
   slot.startedAt = state.current.startedAt;
+  if (mediaSource === "stream") cancelDownload(slot.videoId);
   touchCacheFile(slot.file);
   logEvent("slot.started", {
     ticketId: ticket.id,
     number: ticket.number,
     slotNo: slot.slotNo,
     title: slot.title,
+    mode: mediaSource,
   });
   saveState();
   broadcast();
 }
 
-function finishCurrent(nextStatus, message = "") {
+function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   const current = state.current;
   if (!current) return null;
   const ticket = findTicket(current.ticketId);
@@ -2415,13 +2802,15 @@ function finishCurrent(nextStatus, message = "") {
   ticket.status = remaining ? "waiting" : "done";
   if (!remaining) ticket.finishedAt = nowIso();
 
-  logEvent(`slot.${nextStatus}`, {
-    ticketId: ticket.id,
-    number: ticket.number,
-    slotNo: slot.slotNo,
-    title: slot.title,
-    message: message || undefined,
-  });
+  if (log) {
+    logEvent(`slot.${nextStatus}`, {
+      ticketId: ticket.id,
+      number: ticket.number,
+      slotNo: slot.slotNo,
+      title: slot.title,
+      message: message || undefined,
+    });
+  }
   pruneCache();
   saveState();
   broadcast();
@@ -2540,6 +2929,9 @@ function servePublic(request, response, pathname) {
   if (pathname === "/display") {
     return sendStaticFile(request, response, path.join(PUBLIC_DIR, "display.html"));
   }
+  if (pathname === "/pilih") {
+    return sendStaticFile(request, response, path.join(PUBLIC_DIR, "pilih.html"));
+  }
   let decoded;
   try {
     decoded = decodeURIComponent(pathname);
@@ -2617,21 +3009,314 @@ function streamLocalFileRange(request, response, file) {
   fs.createReadStream(file, { start, end }).pipe(response);
 }
 
-function serveMedia(request, response, ticketId, slotNo) {
+async function proxyRemoteMediaStream(request, response, {
+  videoId,
+  allowAudioOnly = false,
+  fallbackFile = "",
+  errorMessage = "Aliran lagu tidak tersedia.",
+}) {
+  const controller = new AbortController();
+  let usedFallback = false;
+  const abortUpstream = () => {
+    if (!response.writableEnded && !controller.signal.aborted) controller.abort();
+  };
+  request.on("aborted", abortUpstream);
+  response.on("close", abortUpstream);
+
+  const useFallback = () => {
+    if (
+      usedFallback ||
+      !fallbackFile ||
+      response.headersSent ||
+      response.destroyed ||
+      response.writableEnded
+    ) {
+      return false;
+    }
+    usedFallback = true;
+    if (!controller.signal.aborted) controller.abort();
+    touchCacheFile(fallbackFile);
+    streamLocalFileRange(request, response, fallbackFile);
+    return true;
+  };
+
+  const fetchUpstream = (targetUrl) => {
+    const headers = {
+      "User-Agent": INNERTUBE_HEADERS["User-Agent"],
+    };
+    if (request.headers.range) headers.Range = request.headers.range;
+    return fetchUpstreamWithWarmup(targetUrl, {
+      method: request.method === "HEAD" ? "HEAD" : "GET",
+      headers,
+      signal: controller.signal,
+    });
+  };
+
+  const cancelBody = async (upstream) => {
+    try {
+      await upstream?.body?.cancel();
+    } catch {
+      // Abaikan body yang sudah tertutup.
+    }
+  };
+
+  const failResponse = (detail) => {
+    if (useFallback()) return;
+    if (response.destroyed || response.writableEnded) return;
+    if (!response.headersSent) {
+      sendJson(response, 502, { error: detail || errorMessage });
+    } else {
+      response.destroy();
+    }
+  };
+
+  try {
+    let upstream;
+    try {
+      const streamUrl = await resolveRemoteStreamUrl(videoId, { allowAudioOnly });
+      upstream = await fetchUpstream(streamUrl);
+      if (upstream.status === 403 || upstream.status === 410) {
+        await cancelBody(upstream);
+        const refreshedUrl = await resolveRemoteStreamUrl(videoId, {
+          forceRefresh: true,
+          allowAudioOnly,
+        });
+        upstream = await fetchUpstream(refreshedUrl);
+      }
+    } catch (error) {
+      if (error?.name === "AbortError" || controller.signal.aborted) return;
+      failResponse(cleanError(error) || errorMessage);
+      return;
+    }
+
+    if (!upstream.ok && upstream.status !== 206) {
+      await cancelBody(upstream);
+      failResponse(errorMessage);
+      return;
+    }
+
+    const resHeaders = {
+      "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+      "Content-Type": upstream.headers.get("content-type") || "video/mp4",
+      "Cache-Control": "no-store",
+    };
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) resHeaders["Content-Length"] = contentLength;
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) resHeaders["Content-Range"] = contentRange;
+
+    response.writeHead(upstream.status, resHeaders);
+    if (request.method === "HEAD" || !upstream.body) {
+      return response.end();
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body);
+    nodeStream.on("error", () => {
+      if (!response.destroyed) response.destroy();
+    });
+    nodeStream.pipe(response);
+  } catch (error) {
+    if (error?.name === "AbortError" || controller.signal.aborted) return;
+    failResponse(cleanError(error) || errorMessage);
+  }
+}
+
+function findMediaSlot(ticketId, slotNo) {
   const ticket = findTicket(ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === Number(slotNo));
-  if (!slot?.file) {
-    return sendJson(response, 404, { error: "File belum siap." });
+  if (!slot || slot.status === "removed") return null;
+  return slot;
+}
+
+async function serveHlsManifest(request, response, ticketId, slotNo, expectedVideoId) {
+  const slot = findMediaSlot(ticketId, slotNo);
+  if (!slot) {
+    return sendJson(response, 404, { error: "Lagu tidak ditemukan di antrian." });
+  }
+  const videoId = slot.videoId;
+  if (!videoId || !VIDEO_ID_RE.test(videoId)) {
+    return sendJson(response, 404, { error: "Lagu belum siap diputar." });
+  }
+  if (expectedVideoId && expectedVideoId !== videoId) {
+    return sendJson(response, 404, { error: "Aliran lagu tidak cocok." });
+  }
+
+  let data;
+  try {
+    data = await loadHlsPlaylistData(videoId);
+  } catch (error) {
+    if (!response.headersSent) {
+      sendJson(response, 502, {
+        error: cleanError(error) || "Playlist streaming tidak tersedia.",
+      });
+    }
+    return;
+  }
+
+  pruneHlsSessions();
+  const sessionId = crypto.randomBytes(12).toString("base64url");
+  hlsSessions.set(sessionId, {
+    ticketId,
+    slotNo: slot.slotNo,
+    videoId,
+    manifestUrl: data.manifestUrl,
+    segments: data.segments,
+    at: Date.now(),
+  });
+
+  let segmentIndex = 0;
+  const playlist = data.lines
+    .map((line) => {
+      if (line.startsWith("#")) return line;
+      const index = segmentIndex;
+      segmentIndex += 1;
+      return `seg/${sessionId}/${index}.ts`;
+    })
+    .join("\n");
+
+  response.writeHead(200, {
+    "Content-Type": "application/vnd.apple.mpegurl",
+    "Cache-Control": "no-store",
+  });
+  if (request.method === "HEAD") return response.end();
+  return response.end(playlist);
+}
+
+async function serveHlsSegment(request, response, ticketId, slotNo, sessionId, indexRaw) {
+  const slot = findMediaSlot(ticketId, slotNo);
+  if (!slot) {
+    return sendJson(response, 404, { error: "Lagu tidak ditemukan di antrian." });
+  }
+  const session = hlsSessions.get(sessionId);
+  if (
+    !session ||
+    session.ticketId !== ticketId ||
+    session.slotNo !== slot.slotNo ||
+    session.videoId !== slot.videoId
+  ) {
+    return sendJson(response, 404, { error: "Segmen streaming tidak ditemukan." });
+  }
+  const index = Number(indexRaw);
+  if (!Number.isInteger(index) || index < 0 || index >= session.segments.length) {
+    return sendJson(response, 404, { error: "Segmen streaming tidak ditemukan." });
+  }
+  session.at = Date.now();
+
+  const controller = new AbortController();
+  const abortUpstream = () => {
+    if (!response.writableEnded && !controller.signal.aborted) controller.abort();
+  };
+  request.on("aborted", abortUpstream);
+  response.on("close", abortUpstream);
+
+  const headers = { "User-Agent": INNERTUBE_HEADERS["User-Agent"] };
+  if (request.headers.range) headers.Range = request.headers.range;
+  const fetchSegment = (targetUrl) =>
+    fetchUpstreamWithWarmup(targetUrl, { headers, signal: controller.signal });
+
+  try {
+    let upstream = await fetchSegment(session.segments[index]);
+    if (upstream.status === 403 || upstream.status === 410) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // Abaikan body yang sudah tertutup.
+      }
+      const data = await loadHlsPlaylistData(session.videoId, {
+        forceRefresh: true,
+        signal: controller.signal,
+      });
+      session.segments = data.segments;
+      session.at = Date.now();
+      const refreshedUrl = session.segments[index];
+      if (refreshedUrl) upstream = await fetchSegment(refreshedUrl);
+    }
+    if (!upstream.ok && upstream.status !== 206) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // Abaikan body yang sudah tertutup.
+      }
+      if (!response.headersSent && !response.destroyed) {
+        sendJson(response, 502, { error: "Segmen streaming tidak tersedia." });
+      }
+      return;
+    }
+
+    const resHeaders = {
+      "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+      "Content-Type": "video/mp2t",
+      "Cache-Control": "no-store",
+    };
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) resHeaders["Content-Length"] = contentLength;
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) resHeaders["Content-Range"] = contentRange;
+
+    response.writeHead(upstream.status, resHeaders);
+    if (request.method === "HEAD" || !upstream.body) {
+      try {
+        await upstream.body?.cancel();
+      } catch {
+        // Abaikan body yang sudah tertutup.
+      }
+      return response.end();
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body);
+    nodeStream.on("error", () => {
+      if (!response.destroyed) response.destroy();
+    });
+    nodeStream.pipe(response);
+  } catch (error) {
+    if (error?.name === "AbortError" || controller.signal.aborted) return;
+    if (!response.headersSent && !response.destroyed) {
+      sendJson(response, 502, { error: cleanError(error) || "Segmen streaming tidak tersedia." });
+    } else if (!response.destroyed) {
+      response.destroy();
+    }
+  }
+}
+
+async function serveMedia(request, response, ticketId, slotNo, sourceParam) {
+  const ticket = findTicket(ticketId);
+  const slot = ticket?.slots.find((item) => item.slotNo === Number(slotNo));
+  if (!slot || slot.status === "removed") {
+    return sendJson(response, 404, { error: "Lagu tidak ditemukan di antrian." });
   }
 
   const cacheRoot = path.resolve(CACHE_DIR) + path.sep;
-  const file = path.resolve(slot.file);
-  if (!file.startsWith(cacheRoot)) {
-    response.writeHead(403);
-    return response.end();
+  let localFile = "";
+  if (slot.file) {
+    const file = path.resolve(slot.file);
+    if (file.startsWith(cacheRoot)) localFile = file;
+  }
+  const usableLocal = isUsableFile(localFile) ? localFile : "";
+  const source = sourceParam === "stream" || sourceParam === "file" ? sourceParam : "";
+
+  if (source === "file") {
+    if (!usableLocal) return sendJson(response, 404, { error: "File lagu belum siap." });
+    touchCacheFile(usableLocal);
+    return streamLocalFileRange(request, response, usableLocal);
+  }
+  if (source !== "stream" && usableLocal) {
+    touchCacheFile(usableLocal);
+    return streamLocalFileRange(request, response, usableLocal);
+  }
+  if (!slot.videoId || !VIDEO_ID_RE.test(slot.videoId)) {
+    if (usableLocal) {
+      touchCacheFile(usableLocal);
+      return streamLocalFileRange(request, response, usableLocal);
+    }
+    return sendJson(response, 404, { error: "Lagu belum siap diputar." });
   }
 
-  return streamLocalFileRange(request, response, file);
+  return proxyRemoteMediaStream(request, response, {
+    videoId: slot.videoId,
+    allowAudioOnly: false,
+    fallbackFile: usableLocal,
+    errorMessage: "Lagu tidak dapat dialirkan.",
+  });
 }
 
 function serveBgmMedia(request, response, trackId) {
@@ -2668,69 +3353,11 @@ async function servePreview(request, response, videoId) {
     return streamLocalFileRange(request, response, stream.filePath);
   }
 
-  const controller = new AbortController();
-  const abortUpstream = () => controller.abort();
-  request.on("close", abortUpstream);
-  response.on("close", abortUpstream);
-
-  const fetchUpstream = (targetUrl) => {
-    const headers = {
-      "User-Agent": INNERTUBE_HEADERS["User-Agent"],
-    };
-    if (request.headers.range) headers.Range = request.headers.range;
-    return fetch(targetUrl, {
-      method: request.method === "HEAD" ? "HEAD" : "GET",
-      headers,
-      signal: controller.signal,
-    });
-  };
-
-  try {
-    let upstream = await fetchUpstream(stream.url);
-    if (upstream.status === 403 || upstream.status === 410) {
-      previewUrlCache.delete(videoId);
-      const refreshed = await resolvePreviewStream(videoId, { forceRefresh: true });
-      if (refreshed.type === "file") {
-        return streamLocalFileRange(request, response, refreshed.filePath);
-      }
-      upstream = await fetchUpstream(refreshed.url);
-    }
-
-    if (!upstream.ok && upstream.status !== 206) {
-      if (!response.headersSent) {
-        return sendJson(response, 502, { error: "Pratinjau lagu tidak tersedia." });
-      }
-      return response.end();
-    }
-
-    const resHeaders = {
-      "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
-      "Content-Type": upstream.headers.get("content-type") || "audio/mp4",
-      "Cache-Control": "no-store",
-    };
-    const contentLength = upstream.headers.get("content-length");
-    if (contentLength) resHeaders["Content-Length"] = contentLength;
-    const contentRange = upstream.headers.get("content-range");
-    if (contentRange) resHeaders["Content-Range"] = contentRange;
-
-    response.writeHead(upstream.status, resHeaders);
-    if (request.method === "HEAD" || !upstream.body) {
-      return response.end();
-    }
-
-    const nodeStream = Readable.fromWeb(upstream.body);
-    nodeStream.on("error", () => {
-      if (!response.destroyed) response.destroy();
-    });
-    nodeStream.pipe(response);
-  } catch (error) {
-    if (error?.name === "AbortError" || controller.signal.aborted) return;
-    if (!response.headersSent) {
-      sendJson(response, 502, { error: cleanError(error) || "Pratinjau terputus." });
-    } else if (!response.destroyed) {
-      response.destroy();
-    }
-  }
+  return proxyRemoteMediaStream(request, response, {
+    videoId,
+    allowAudioOnly: true,
+    errorMessage: "Pratinjau lagu tidak tersedia.",
+  });
 }
 
 function currentSlot() {
@@ -2807,13 +3434,13 @@ async function handleRequest(request, response) {
     }
 
     clearLoginFailures(ip);
-    const role = body?.role === "display" ? "display" : "operator";
+    const role = body?.role === "display" ? "display" : body?.role === "customer" ? "customer" : "operator";
     const ttlMs = role === "display" ? DISPLAY_SESSION_MS : OPERATOR_SESSION_MS;
     const token = crypto.randomBytes(32).toString("base64url");
     const session = {
       hash: hashToken(token),
       role,
-      label: String(body?.label || (role === "display" ? "Layar TV" : "Operator")).slice(0, 60),
+      label: String(body?.label || (role === "display" ? "Layar TV" : role === "customer" ? "Pelanggan" : "Operator")).slice(0, 60),
       createdAt: nowIso(),
       expiresAt: Date.now() + ttlMs,
     };
@@ -2846,7 +3473,12 @@ async function handleRequest(request, response) {
   }
 
   let currentSession = null;
-  if (pathname.startsWith("/api/") || pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/")) {
+  if (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/media/") ||
+    pathname.startsWith("/bgm/media/") ||
+    pathname.startsWith("/hls/")
+  ) {
     const lic = getLicenseStatus();
     if (!lic.valid) {
       return sendJson(response, 402, {
@@ -2866,10 +3498,18 @@ async function handleRequest(request, response) {
 
     const isDisplayAllowed =
       (method === "GET" && pathname === "/api/events" && url.searchParams.get("role") === "display") ||
-      ((method === "GET" || method === "HEAD") && (pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/"))) ||
+      ((method === "GET" || method === "HEAD") && (pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/") || pathname.startsWith("/hls/"))) ||
       (method === "POST" && ["/api/play/progress", "/api/play/ended", "/api/play/error", "/api/bgm/next", "/api/bgm/progress"].includes(pathname));
 
-    if (!isDisplayAllowed && currentSession.role !== "operator") {
+    const isCustomerAllowed =
+      currentSession.role === "customer" &&
+      ((method === "GET" && ["/api/state", "/api/search", "/api/suggest", "/api/config"].includes(pathname)) ||
+        (method === "GET" && /^\/api\/preview\/[A-Za-z0-9_-]{11}$/.test(pathname)) ||
+        (method === "GET" && pathname === "/api/events" && url.searchParams.get("role") === "customer") ||
+        (method === "POST" && pathname === "/api/tickets") ||
+        (method === "POST" && /^\/api\/tickets\/[^/]+\/slots\/[^/]+\/replace$/.test(pathname)));
+
+    if (!isDisplayAllowed && !isCustomerAllowed && currentSession.role !== "operator") {
       return sendJson(response, 403, {
         error: "Akses ini hanya untuk perangkat Operator.",
         code: "FORBIDDEN",
@@ -3010,6 +3650,7 @@ async function handleRequest(request, response) {
     const ticket = {
       id: `tk_${crypto.randomUUID().slice(0, 8)}`,
       number,
+      queueOrder: nextQueueOrder(),
       label: label || `Tiket ${String(number).padStart(3, "0")}`,
       status: "waiting",
       createdAt: nowIso(),
@@ -3055,7 +3696,7 @@ async function handleRequest(request, response) {
     if (["done", "no_show", "void"].includes(ticket.status)) {
       return sendJson(response, 409, { error: "Tiket ini sudah selesai." });
     }
-    if (["played", "skipped"].includes(slot.status)) {
+    if (["played", "skipped", "removed"].includes(slot.status)) {
       return sendJson(response, 409, { error: "Lagu ini sudah diputar sampai selesai atau dilewati." });
     }
     if (slot.pending) {
@@ -3078,6 +3719,18 @@ async function handleRequest(request, response) {
 
     // Batalkan persiapan lagu awal yang masih berjalan; pengganti mengambil alih slot.
     if (slot.status === "preparing") slot.prepareToken = null;
+    const replaceTimerKey = `${ticket.id}:${slotNo}`;
+    const replaceTimer = slotCacheTimers.get(replaceTimerKey);
+    if (replaceTimer) {
+      clearTimeout(replaceTimer);
+      slotCacheTimers.delete(replaceTimerKey);
+    }
+    if (slot.videoId && slot.videoId !== videoId) {
+      const previousVideoId = slot.videoId;
+      if (!hasOtherActiveSlotVideo(previousVideoId, ticket.id, slotNo)) {
+        cancelDownload(previousVideoId);
+      }
+    }
 
     slot.pending = {
       videoId,
@@ -3130,7 +3783,7 @@ async function handleRequest(request, response) {
     }
     return sendJson(response, 202, {
       waiting: true,
-      message: "Belum ada lagu siap. Tunggu proses unduh selesai.",
+      message: "Belum ada lagu siap. Tunggu proses penyiapan selesai.",
     });
   }
 
@@ -3143,7 +3796,7 @@ async function handleRequest(request, response) {
     const ticket = findTicket(intro.ticketId);
     const slot = ticket?.slots.find((item) => item.slotNo === intro.slotNo);
     if (ticket && slot && ticket.status === "playing" && slot.status === "ready") {
-      startSlot(ticket, slot);
+      startSlot(ticket, slot, { source: intro.source });
       return sendJson(response, 200, { ok: true, current: currentView() });
     }
     scheduleAdvance(0);
@@ -3340,7 +3993,7 @@ async function handleRequest(request, response) {
     if (!target) {
       target = state.tickets
         .filter((ticket) => ticket.status === "waiting")
-        .sort((a, b) => a.number - b.number)[0] || null;
+        .sort(compareQueueTickets)[0] || null;
     }
     const currentSlot = state.current && target?.id === state.current.ticketId
       ? target.slots?.find((s) => s.slotNo === state.current.slotNo)
@@ -3430,6 +4083,150 @@ async function handleRequest(request, response) {
     finishCurrent("failed", message);
     scheduleAdvance(400);
     return sendJson(response, 200, { ok: true });
+  }
+
+  const slotDeleteMatch =
+    method === "DELETE" && pathname.match(/^\/api\/tickets\/([^/]+)\/slots\/([^/]+)$/);
+  if (slotDeleteMatch) {
+    const ticket = findTicket(decodeURIComponent(slotDeleteMatch[1]));
+    if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    if (!["waiting", "playing"].includes(ticket.status)) {
+      return sendJson(response, 409, { error: "Tiket ini sudah selesai." });
+    }
+    const slotNo = Number(decodeURIComponent(slotDeleteMatch[2]));
+    const slot = Number.isInteger(slotNo)
+      ? ticket.slots.find((item) => item.slotNo === slotNo && item.status !== "removed")
+      : null;
+    if (!slot) return sendJson(response, 404, { error: "Lagu tidak ditemukan di antrian." });
+    if (["played", "skipped"].includes(slot.status)) {
+      return sendJson(response, 409, {
+        error: "Lagu ini sudah selesai diputar atau dilewati.",
+      });
+    }
+
+    const wasCurrent =
+      state.current?.ticketId === ticket.id && state.current.slotNo === slotNo;
+    const wasIntro =
+      state.intro?.ticketId === ticket.id && state.intro.slotNo === slotNo;
+    const removingVideoId = slot.videoId;
+    const removedTitle = slot.title || slot.videoId || "Tanpa judul";
+
+    slot.prepareToken = null;
+    slot.pending = null;
+    const timerKey = `${ticket.id}:${slotNo}`;
+    const pendingTimer = slotCacheTimers.get(timerKey);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      slotCacheTimers.delete(timerKey);
+    }
+
+    if (wasCurrent) {
+      finishCurrent("skipped", "Dihapus operator.", { log: false });
+    } else if (wasIntro) {
+      clearIntro();
+    }
+
+    slot.status = "removed";
+    slot.pending = null;
+    slot.prepareToken = null;
+    slot.file = null;
+    slot.error = null;
+    slot.endedAt = nowIso();
+
+    const remainingSlots = ticket.slots.filter(
+      (item) =>
+        item !== slot &&
+        (["ready", "preparing", "playing"].includes(item.status) || Boolean(item.pending)),
+    );
+    if (wasIntro) {
+      if (remainingSlots.length) {
+        ticket.status = "waiting";
+      } else {
+        ticket.status = "void";
+        ticket.finishedAt = nowIso();
+      }
+    } else if (!wasCurrent) {
+      if (!remainingSlots.length) {
+        ticket.status = "void";
+        ticket.finishedAt = nowIso();
+      }
+    } else if (!remainingSlots.length && ticket.status !== "done") {
+      ticket.status = "done";
+      ticket.finishedAt = ticket.finishedAt || nowIso();
+    }
+
+    if (removingVideoId && !hasOtherActiveSlotVideo(removingVideoId, ticket.id, slotNo)) {
+      cancelDownload(removingVideoId);
+    }
+
+    logEvent("slot.removed", {
+      ticketId: ticket.id,
+      number: ticket.number,
+      slotNo,
+      title: removedTitle,
+      playing: wasCurrent,
+    });
+    pruneCache();
+    saveState();
+    broadcast();
+    if (wasCurrent || wasIntro) {
+      scheduleAdvance(400);
+    } else if (!state.current) {
+      scheduleAdvance(0);
+    }
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const moveMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/move$/);
+  if (moveMatch) {
+    const ticket = findTicket(decodeURIComponent(moveMatch[1]));
+    if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    const body = await readJsonBody(request);
+    const direction = body?.direction === "down" ? "down" : body?.direction === "up" ? "up" : "";
+    if (!direction) {
+      return sendJson(response, 400, { error: "Arah perpindahan tidak valid." });
+    }
+    const blocked =
+      ticket.status !== "waiting" ||
+      state.current?.ticketId === ticket.id ||
+      state.intro?.ticketId === ticket.id;
+    if (blocked) {
+      return sendJson(response, 409, {
+        error: "Hanya tiket yang menunggu yang bisa dipindah.",
+      });
+    }
+    const waiting = activeTicketsInQueueOrder().filter(
+      (item) =>
+        item.status === "waiting" &&
+        item.id !== state.current?.ticketId &&
+        item.id !== state.intro?.ticketId,
+    );
+    const index = waiting.findIndex((item) => item.id === ticket.id);
+    if (index < 0) {
+      return sendJson(response, 409, {
+        error: "Hanya tiket yang menunggu yang bisa dipindah.",
+      });
+    }
+    const neighbor = waiting[direction === "up" ? index - 1 : index + 1];
+    if (!neighbor) {
+      return sendJson(response, 200, { ok: true, moved: false });
+    }
+    const ticketOrder = queueOrderValue(ticket);
+    const neighborOrder = queueOrderValue(neighbor);
+    ticket.queueOrder = neighborOrder;
+    neighbor.queueOrder = ticketOrder === neighborOrder
+      ? neighborOrder + (direction === "up" ? -1 : 1)
+      : ticketOrder;
+    logEvent("ticket.moved", {
+      ticketId: ticket.id,
+      number: ticket.number,
+      label: ticket.label,
+      direction,
+      neighborNumber: neighbor.number,
+    });
+    saveState();
+    broadcast();
+    return sendJson(response, 200, { ok: true, moved: true });
   }
 
   const skipMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/skip$/);
@@ -3744,6 +4541,34 @@ async function handleRequest(request, response) {
       response,
       decodeURIComponent(mediaMatch[1]),
       decodeURIComponent(mediaMatch[2]),
+      url.searchParams.get("src"),
+    );
+  }
+
+  const hlsManifestMatch =
+    (method === "GET" || method === "HEAD") &&
+    pathname.match(/^\/hls\/([^/]+)\/([^/]+)\/manifest\.m3u8$/);
+  if (hlsManifestMatch) {
+    return serveHlsManifest(
+      request,
+      response,
+      decodeURIComponent(hlsManifestMatch[1]),
+      decodeURIComponent(hlsManifestMatch[2]),
+      url.searchParams.get("v") || "",
+    );
+  }
+
+  const hlsSegmentMatch =
+    (method === "GET" || method === "HEAD") &&
+    pathname.match(/^\/hls\/([^/]+)\/([^/]+)\/seg\/([A-Za-z0-9_-]+)\/(\d+)\.ts$/);
+  if (hlsSegmentMatch) {
+    return serveHlsSegment(
+      request,
+      response,
+      decodeURIComponent(hlsSegmentMatch[1]),
+      decodeURIComponent(hlsSegmentMatch[2]),
+      hlsSegmentMatch[3],
+      hlsSegmentMatch[4],
     );
   }
 
@@ -3784,17 +4609,70 @@ const server = http.createServer((request, response) => {
   });
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-  const lic = getLicenseStatus();
-  console.log(`\nKarist berjalan di http://localhost:${PORT}`);
+function classifyInterfaceName(name) {
+  const value = String(name || "");
+  if (/wi-?fi|wireless|wlan/i.test(value)) return "Wi-Fi";
+  if (/ethernet|\blan\b/i.test(value)) return "LAN kabel";
+  return value;
+}
+
+function isVirtualInterface(name) {
+  return /vethernet|vmware|virtualbox|hyper-v|wsl|docker|tailscale|loopback/i.test(String(name || ""));
+}
+
+function collectLanInterfaces() {
+  const entries = [];
   for (const [name, addresses] of Object.entries(os.networkInterfaces())) {
     for (const address of addresses || []) {
-      if (address.family === "IPv4" && !address.internal) {
-        console.log(`LAN ${name}: http://${address.address}:${PORT}`);
-      }
+      if (address.family !== "IPv4" || address.internal) continue;
+      const ip = address.address;
+      entries.push({
+        name,
+        ip,
+        label: classifyInterfaceName(name),
+        ignored: ip.startsWith("169.254.") || isVirtualInterface(name),
+      });
     }
   }
-  console.log(`Layar TV: http://localhost:${PORT}/display`);
+  const physical = entries.filter((entry) => !entry.ignored);
+  const claimed = new Set(physical.map((entry) => entry.ip));
+  const unique = new Set();
+  const dedupedPhysical = physical.filter((entry) => {
+    if (unique.has(entry.ip)) return false;
+    unique.add(entry.ip);
+    return true;
+  });
+  const other = entries.filter((entry) => entry.ignored && !claimed.has(entry.ip) && !unique.has(entry.ip));
+  return { physical: dedupedPhysical, other };
+}
+
+server.listen(PORT, "0.0.0.0", () => {
+  const lic = getLicenseStatus();
+  const { physical, other } = collectLanInterfaces();
+  const recommended = physical.find((entry) => entry.label === "LAN kabel") || physical[0] || null;
+  console.log(`\nKarist berjalan di komputer ini (${os.hostname()}): http://localhost:${PORT}`);
+  const interfaceText = (entry) =>
+    entry.label === entry.name ? entry.label : `${entry.label} ${entry.name}`;
+  if (recommended) {
+    console.log(`Alamat utama (${interfaceText(recommended)}): http://${recommended.ip}:${PORT}`);
+  }
+  for (const entry of physical) {
+    if (entry === recommended) continue;
+    console.log(`Alamat lain (${interfaceText(entry)}): http://${entry.ip}:${PORT}`);
+  }
+  for (const entry of other) {
+    console.log(`Diabaikan (${entry.name}): ${entry.ip} (adapter virtual/link-local, bukan untuk pengunjung)`);
+  }
+  console.log(
+    recommended
+      ? `Layar TV: http://localhost:${PORT}/display atau http://${recommended.ip}:${PORT}/display`
+      : `Layar TV: http://localhost:${PORT}/display`,
+  );
+  console.log(
+    recommended
+      ? `Pilih Lagu: http://${recommended.ip}:${PORT}/pilih`
+      : `Pilih Lagu: http://localhost:${PORT}/pilih`,
+  );
   console.log("------------------------------------------------------------");
   console.log(`ID Perangkat : ${getDeviceId()}`);
   console.log(
