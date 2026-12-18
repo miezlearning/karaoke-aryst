@@ -29,6 +29,7 @@ const els = {
   resetTables: document.querySelector("#reset-tables"),
   settingsChimeToggle: document.querySelector("#settings-chime-toggle"),
   settingsCrossfadeToggle: document.querySelector("#settings-crossfade-toggle"),
+  settingsBgCacheToggle: document.querySelector("#settings-bg-cache-toggle"),
   tickerModeDesc: document.querySelector("#ticker-mode-desc"),
   introModeDesc: document.querySelector("#intro-mode-desc"),
   cacheModeDesc: document.querySelector("#cache-mode-desc"),
@@ -797,6 +798,14 @@ function renderSettings(state) {
     els.settingsCrossfadeToggle.classList.toggle("primary", crossfadeEnabled);
     els.settingsCrossfadeToggle.classList.toggle("surface", !crossfadeEnabled);
     els.settingsCrossfadeToggle.textContent = crossfadeEnabled ? "Aktif" : "Nonaktif";
+  }
+
+  const bgCacheEnabled = settings.backgroundCacheEnabled !== false;
+  if (els.settingsBgCacheToggle) {
+    els.settingsBgCacheToggle.setAttribute("aria-pressed", String(bgCacheEnabled));
+    els.settingsBgCacheToggle.classList.toggle("primary", bgCacheEnabled);
+    els.settingsBgCacheToggle.classList.toggle("surface", !bgCacheEnabled);
+    els.settingsBgCacheToggle.textContent = bgCacheEnabled ? "Aktif" : "Nonaktif";
   }
 
   const maxHeight = Number(settings.maxHeight) || 1080;
@@ -2252,6 +2261,16 @@ if (els.settingsCrossfadeToggle) {
     void updateSettings(
       { crossfadeEnabled: next },
       next ? "Efek transisi audio dinyalakan." : "Efek transisi audio dimatikan.",
+    );
+  });
+}
+
+if (els.settingsBgCacheToggle) {
+  els.settingsBgCacheToggle.addEventListener("click", () => {
+    const next = !(latest?.settings?.backgroundCacheEnabled !== false);
+    void updateSettings(
+      { backgroundCacheEnabled: next },
+      next ? "Unduh cache di latar dinyalakan." : "Unduh cache di latar dimatikan.",
     );
   });
 }

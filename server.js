@@ -175,6 +175,7 @@ function freshState() {
       crossfadeEnabled: true,
       introMode: "smart",
       cacheLimitMb: DEFAULT_CACHE_LIMIT_MB,
+      backgroundCacheEnabled: true,
     },
   };
 }
@@ -222,6 +223,10 @@ function getIntroMode() {
 function getCacheLimitMb() {
   const val = Number(state?.settings?.cacheLimitMb);
   return CACHE_LIMIT_PRESETS.has(val) ? val : DEFAULT_CACHE_LIMIT_MB;
+}
+
+function getBackgroundCacheEnabled() {
+  return state?.settings?.backgroundCacheEnabled !== false;
 }
 
 function loadState() {
@@ -2404,6 +2409,20 @@ let activeBackgroundCacheJob = null;
 let cacheDownloadPumpTimer = null;
 let cacheDownloadReadyAt = 0;
 let pauseCacheAllowedAt = 0;
+let standbyHlsQuietUntil = 0;
+
+function noteStandbyHlsActivity(ticketId, slotNo, ttlMs = 8000) {
+  if (
+    state.current &&
+    state.current.ticketId === ticketId &&
+    Number(state.current.slotNo) === Number(slotNo)
+  ) {
+    return;
+  }
+  const nextUntil = Date.now() + ttlMs;
+  if (nextUntil > standbyHlsQuietUntil) standbyHlsQuietUntil = nextUntil;
+  if (activeBackgroundCacheJob) applyBackgroundCachePolicy();
+}
 
 function playbackMediaSource() {
   if (state.intro) return state.intro.source === "file" ? "file" : "stream";
@@ -2431,13 +2450,20 @@ function hasPreparingQueueWork() {
 }
 
 function backgroundCacheAllowed() {
+  if (!getBackgroundCacheEnabled()) return false;
   const source = playbackMediaSource();
   // Lagu stream yang dijeda tidak memakai bandwidth, namun tunggu sebentar
   // agar jeda singkat/seek tidak langsung memicu dan membunuh unduhan.
   if (source === "stream") {
     return Boolean(state.current?.paused) && !state.intro && Date.now() >= pauseCacheAllowedAt;
   }
-  if (source === "file") return !playbackApproachingStreamTransition() && !hasPreparingQueueWork();
+  if (source === "file") {
+    return (
+      !playbackApproachingStreamTransition() &&
+      !hasPreparingQueueWork() &&
+      Date.now() >= standbyHlsQuietUntil
+    );
+  }
   if (hasPreparingQueueWork()) return false;
   return Date.now() >= cacheDownloadReadyAt;
 }
@@ -2524,14 +2550,18 @@ function pumpBackgroundCacheDownloads() {
   if (activeBackgroundCacheJob) return;
   clearCacheDownloadPumpTimer();
   if (!backgroundCacheAllowed()) {
+    if (!getBackgroundCacheEnabled()) return;
     const source = playbackMediaSource();
+    if (!source && hasPreparingQueueWork()) return;
+    enqueueStreamingSlotCacheDownloads();
     if (cacheDownloadQueue.size > 0) {
       let wait = 0;
       if (!source) {
-        if (hasPreparingQueueWork()) return;
         wait = Math.max(0, cacheDownloadReadyAt - Date.now());
       } else if (source === "stream" && state.current?.paused && !state.intro) {
         wait = Math.max(0, pauseCacheAllowedAt - Date.now());
+      } else if (source === "file" && Date.now() < standbyHlsQuietUntil) {
+        wait = Math.max(0, standbyHlsQuietUntil - Date.now());
       }
       if (wait > 0 || !source) {
         cacheDownloadPumpTimer = setTimeout(() => {
@@ -2611,6 +2641,7 @@ function notePlaybackStopped() {
 }
 
 function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
+  if (!getBackgroundCacheEnabled()) return;
   const key = `${ticketId}:${slotNo}`;
   const previous = slotCacheTimers.get(key);
   if (previous) clearTimeout(previous);
@@ -2642,13 +2673,26 @@ function triggerPostPrepScheduling() {
   }
 }
 
-async function prepareNewSlot(ticketId, slotNo, videoId) {
+const TRANSIENT_PREPARE_ERROR_RE =
+  /\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|502|503|504|429)\b|timed?\s*out|fetch failed|network|socket hang up|connection (reset|aborted|closed)|ssl|eof|temporary|temporarily/i;
+const PERMANENT_PREPARE_ERROR_RE =
+  /melebihi batas|live stream|video tunggal|durasi video tidak diketahui|private|unavailable|removed|copyright|age[- ]?restrict|members[- ]only|tidak tersedia di negara|video telah dihapus|video pribadi|sign in|confirm you.?re not a bot|403|forbidden|unduhan dihentikan/i;
+
+function isTransientPrepareError(error) {
+  if (!error || error.cancelled) return false;
+  const text = [error.code, error.cause?.code, cleanError(error)].filter(Boolean).join(" ");
+  if (!text || PERMANENT_PREPARE_ERROR_RE.test(text)) return false;
+  return TRANSIENT_PREPARE_ERROR_RE.test(text);
+}
+
+async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCount = 0 } = {}) {
   const ticket = findTicket(ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === slotNo);
   if (!slot) return;
 
-  const token = crypto.randomUUID();
-  slot.prepareToken = token;
+  const activeToken = token || crypto.randomUUID();
+  if (token && !prepareStillActive(ticketId, slotNo, activeToken)) return;
+  slot.prepareToken = activeToken;
 
   try {
     let file = findUsableCacheFile(videoId);
@@ -2658,7 +2702,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     const streamPromise = !file ? resolvePlayableStream(videoId).catch(() => null) : null;
 
     const meta = await metaPromise;
-    if (!prepareStillActive(ticketId, slotNo, token)) return;
+    if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     slot.title = meta.title;
     slot.duration = meta.duration;
     slot.thumbnail = meta.thumbnail;
@@ -2669,7 +2713,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     if (!file && streamPromise) {
       streamProtocol = await streamPromise;
       streamMode = Boolean(streamProtocol);
-      if (!prepareStillActive(ticketId, slotNo, token)) return;
+      if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     }
     if (!file && !streamMode && meta.videoId && meta.videoId !== videoId) {
       try {
@@ -2678,11 +2722,11 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
       } catch {
         streamMode = false;
       }
-      if (!prepareStillActive(ticketId, slotNo, token)) return;
+      if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     }
     if (!file && !streamMode) {
       file = await ensureDownload(meta.videoId);
-      if (!prepareStillActive(ticketId, slotNo, token)) return;
+      if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     }
     if (file) touchCacheFile(file);
 
@@ -2709,7 +2753,21 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
     triggerPostPrepScheduling();
     if (streamMode) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
-    if (!prepareStillActive(ticketId, slotNo, token)) return;
+    if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
+    if (retryCount < 1 && isTransientPrepareError(error)) {
+      logEvent("slot.retry", {
+        ticketId,
+        number: ticket.number,
+        slotNo,
+        error: cleanError(error),
+      });
+      await sleepMs(2000);
+      if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
+      return prepareNewSlot(ticketId, slotNo, videoId, {
+        token: activeToken,
+        retryCount: retryCount + 1,
+      });
+    }
     slot.status = "failed";
     slot.error = cleanError(error);
     slot.prepareToken = null;
@@ -2725,7 +2783,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId) {
   }
 }
 
-async function prepareReplacement(ticketId, slotNo, videoId, token) {
+async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount = 0) {
   const ticket = findTicket(ticketId);
   const slot = findSlot(ticketId, slotNo);
   if (!ticket || !slot || !replacementStillActive(ticketId, slotNo, token)) return;
@@ -2811,6 +2869,17 @@ async function prepareReplacement(ticketId, slotNo, videoId, token) {
     if (streamMode && !isCurrent) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!replacementStillActive(ticketId, slotNo, token)) return;
+    if (retryCount < 1 && isTransientPrepareError(error)) {
+      logEvent("slot.replace_retry", {
+        ticketId,
+        number: ticket.number,
+        slotNo,
+        error: cleanError(error),
+      });
+      await sleepMs(2000);
+      if (!replacementStillActive(ticketId, slotNo, token)) return;
+      return prepareReplacement(ticketId, slotNo, videoId, token, retryCount + 1);
+    }
     slot.pending = null;
     slot.lastError = cleanError(error);
     const isCurrent =
@@ -2965,6 +3034,7 @@ function settingsView() {
     maxHeight: getMaxHeight(),
     maxSongSeconds: getMaxSongSeconds(),
     cacheLimitMb: getCacheLimitMb(),
+    backgroundCacheEnabled: getBackgroundCacheEnabled(),
     cacheStats: cachedCacheStats,
   };
 }
@@ -3417,6 +3487,7 @@ function startSlot(ticket, slot, { source } = {}) {
   slot.status = "playing";
   slot.startedAt = state.current.startedAt;
   if (mediaSource === "stream") cancelDownload(slot.videoId);
+  standbyHlsQuietUntil = 0;
   removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   touchCacheFile(slot.file);
   logEvent("slot.started", {
@@ -3439,6 +3510,7 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   state.current = null;
   prewarmedNextSlotKey = "";
   pauseCacheAllowedAt = 0;
+  standbyHlsQuietUntil = 0;
   notePlaybackStopped();
   lastDisplaySeen = 0;
   lastDisplayPlayingAt = 0;
@@ -3480,6 +3552,7 @@ function endTicketAs(status, reason) {
   state.current = null;
   prewarmedNextSlotKey = "";
   pauseCacheAllowedAt = 0;
+  standbyHlsQuietUntil = 0;
   notePlaybackStopped();
   lastDisplaySeen = 0;
   lastDisplayPlayingAt = 0;
@@ -3802,6 +3875,7 @@ async function serveHlsManifest(request, response, ticketId, slotNo, expectedVid
   if (expectedVideoId && expectedVideoId !== videoId) {
     return sendJson(response, 404, { error: "Aliran lagu tidak cocok." });
   }
+  noteStandbyHlsActivity(ticketId, slot.slotNo, 8000);
 
   let data;
   try {
@@ -3865,6 +3939,7 @@ async function serveHlsSegment(request, response, ticketId, slotNo, sessionId, i
     return sendJson(response, 404, { error: "Segmen streaming tidak ditemukan." });
   }
   session.at = Date.now();
+  noteStandbyHlsActivity(ticketId, slot.slotNo, 6000);
   prefetchHlsRange(session, index + 1, HLS_SEG_PREFETCH_AHEAD);
 
   const entry = fetchHlsSegmentEntry(session, index, { prefetch: false });
@@ -4624,16 +4699,22 @@ async function handleRequest(request, response) {
         state.settings.maxSongSeconds = Math.max(180, Math.min(1800, Math.round(ms)));
       }
     }
+    let bgCacheChanged = false;
     if (body?.cacheLimitMb !== undefined) {
       const limitMb = Number(body.cacheLimitMb);
       if (CACHE_LIMIT_PRESETS.has(limitMb)) {
         state.settings.cacheLimitMb = limitMb;
       }
     }
+    if (typeof body?.backgroundCacheEnabled === "boolean") {
+      bgCacheChanged = state.settings.backgroundCacheEnabled !== body.backgroundCacheEnabled;
+      state.settings.backgroundCacheEnabled = body.backgroundCacheEnabled;
+    }
     state.settings.settingsVersion = 2;
     pruneCache();
     saveState();
     broadcast();
+    if (bgCacheChanged) applyBackgroundCachePolicy();
     const view = settingsView();
     return sendJson(response, 200, { ok: true, settings: view, displayPrefs: view });
   }
@@ -5173,6 +5254,7 @@ async function handleRequest(request, response) {
     clearIntro();
     prewarmedNextSlotKey = "";
     pauseCacheAllowedAt = 0;
+    standbyHlsQuietUntil = 0;
     clearHlsSegmentVideoCache();
     hlsPlaylistCache.clear();
     hlsSessions.clear();
