@@ -700,7 +700,8 @@ function updatePlayerUI(playback) {
 
 async function postPlayback(action, body = {}, successMessage = "") {
   try {
-    await post(`/api/play/${action}`, body);
+    const data = await post(`/api/play/${action}`, body);
+    if (data?.playback && latest) latest.playback = data.playback;
     if (successMessage) toast(successMessage);
   } catch (error) {
     toast(error.message, true);
@@ -3184,8 +3185,16 @@ els.nowCard.addEventListener("input", (event) => {
 els.nowCard.addEventListener("change", (event) => {
   const seek = event.target.closest("[data-player-seek]");
   if (seek) {
-    scrubbing = false;
-    void postPlayback("seek", { position: Number(seek.value) });
+    const pos = Number(seek.value);
+    if (latest?.playback) {
+      latest.playback.position = pos;
+      latest.playback.positionAt = new Date().toISOString();
+    }
+    scrubbing = true;
+    void postPlayback("seek", { position: pos }).finally(() => {
+      scrubbing = false;
+      if (latest) updatePlayerUI(latest);
+    });
     return;
   }
   const volume = event.target.closest("[data-player-volume]");

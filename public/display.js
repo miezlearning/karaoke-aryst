@@ -65,7 +65,8 @@ const DOCK_ENDING_SEC = 25;
 const BELL_CARD_MS = 6000;
 const IDLE_DELAY_MS = 900;
 const PROGRESS_MS = 2000;
-const PRELOAD_LOCAL_AHEAD_SEC = 10;
+const PRELOAD_LOCAL_AHEAD_SEC = 20;
+const PRELOAD_STREAM_AHEAD_SEC = 8;
 
 const VIDEO_FADE_IN_MS = 900;
 const VIDEO_RESUME_FADE_MS = 450;
@@ -110,6 +111,10 @@ let videoNeedsFadeIn = false;
 let videoPauseFading = false;
 let videoTransitioning = false;
 let videoTailFading = false;
+let seekBuffering = false;
+let seekBufferingTarget = 0;
+let seekRestoreTimer = null;
+let firstFrameKey = "";
 let activeHls = null;
 let activeHlsFallbackMediaUrl = "";
 let mediaFallbackGuardUntil = 0;
@@ -338,9 +343,52 @@ async function keepAwake() {
   }
 }
 
+function clearSeekBuffering() {
+  seekBuffering = false;
+  seekBufferingTarget = 0;
+  if (seekRestoreTimer) {
+    clearTimeout(seekRestoreTimer);
+    seekRestoreTimer = null;
+  }
+}
+
+function isPositionBuffered(el, pos, minAhead = 2.0) {
+  if (!el || !el.buffered) return false;
+  const duration =
+    Number.isFinite(el.duration) && el.duration > 0
+      ? el.duration
+      : Number(state?.current?.duration) || 0;
+  const requiredAhead =
+    duration > 0 ? Math.min(minAhead, Math.max(0.25, duration - pos - 0.15)) : minAhead;
+  for (let i = 0; i < el.buffered.length; i += 1) {
+    const start = el.buffered.start(i);
+    const end = el.buffered.end(i);
+    if (pos >= start - 0.1 && pos + requiredAhead <= end) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function maybeResumeAfterSeekBuffer() {
+  if (!seekBuffering) return;
+  if (!state?.current || !currentKey || state?.playback?.paused || videoTransitioning) {
+    clearSeekBuffering();
+    return;
+  }
+  if (video.readyState < 2) return;
+  if (isPositionBuffered(video, seekBufferingTarget, 2.0) || video.readyState >= 4) {
+    clearSeekBuffering();
+    if (unlocked && video.paused && !video.ended) {
+      void playCurrent({ resumeFade: true });
+    }
+  }
+}
+
 function seekToPosition(position) {
   const target = Math.max(0, Number(position) || 0);
   if (video.readyState < 1) {
+    clearSeekBuffering();
     resumeAt = target;
     return;
   }
@@ -349,10 +397,33 @@ function seekToPosition(position) {
       ? video.duration
       : Number(state?.current?.duration) || 0;
   const seekTo = duration ? Math.min(target, Math.max(0, duration - 1)) : target;
+  const shouldBufferSeek =
+    Boolean(activeHls) &&
+    !state?.playback?.paused &&
+    !videoTransitioning &&
+    !isPositionBuffered(video, seekTo, 2.0);
+  if (shouldBufferSeek) {
+    clearSeekBuffering();
+    seekBuffering = true;
+    seekBufferingTarget = seekTo;
+    cancelMediaFade(video);
+    videoPauseFading = false;
+    video.pause();
+    seekRestoreTimer = setTimeout(() => {
+      if (!seekBuffering) return;
+      clearSeekBuffering();
+      if (state?.current && !state?.playback?.paused && !videoTransitioning && unlocked && video.paused && !video.ended) {
+        void playCurrent({ resumeFade: true });
+      }
+    }, 1800);
+  } else {
+    clearSeekBuffering();
+  }
   try {
     video.currentTime = seekTo;
     resumeAt = 0;
   } catch {
+    clearSeekBuffering();
     resumeAt = target;
   }
 }
@@ -393,6 +464,7 @@ function applyPlayback(playback) {
   if (playback.paused) {
     playAfterSeek = false;
     videoNeedsFadeIn = false;
+    clearSeekBuffering();
     if (!video.paused) {
       if (isCrossfadeEnabled() && !video.muted && video.volume > 0.04) {
         if (!videoPauseFading) {
@@ -421,7 +493,7 @@ function applyPlayback(playback) {
     fadeMediaVolume(video, targetVol, VIDEO_RESUME_FADE_MS);
   }
 
-  if (!unlocked || video.ended) return;
+  if (!unlocked || video.ended || seekBuffering) return;
   if (video.paused) {
     if (video.readyState < 1) {
       playAfterSeek = true;
@@ -432,9 +504,12 @@ function applyPlayback(playback) {
 }
 
 async function reportProgress(keepalive = false) {
-  if (!state?.current || !currentKey) return;
+  if (!state?.current || !currentKey || videoTransitioning) return;
+  if (getCurrentKeyFor(state.current) !== currentKey) return;
   // Seek operator yang belum sempat diterapkan jangan tertimpa posisi 0.
-  const position = resumeAt > 0 ? resumeAt : video.currentTime;
+  const position = seekBuffering
+    ? (seekBufferingTarget || video.currentTime)
+    : (resumeAt > 0 ? resumeAt : video.currentTime);
   if (!Number.isFinite(position)) return;
   lastProgressSentAt = Date.now();
   try {
@@ -447,7 +522,7 @@ async function reportProgress(keepalive = false) {
         slotNo: state.current.slotNo,
         position,
         seekId: Number(state.playback?.seekId) || 0,
-        playing: !video.paused && !video.ended && video.readyState >= 1,
+        playing: (!video.paused && !video.ended && video.readyState >= 1) || (seekBuffering && !state?.playback?.paused),
         blocked: !unlocked,
       }),
       keepalive,
@@ -469,16 +544,19 @@ async function playCurrent({ resumeFade = false } = {}) {
     video.pause();
     return;
   }
+  if (seekBuffering) return;
+  if (video.readyState < 1) {
+    playAfterSeek = true;
+    return;
+  }
   if (resumeAt) {
-    if (video.readyState < 1) {
-      playAfterSeek = true;
-      return;
-    }
     applyResume();
+    if (seekBuffering) return;
   }
   const targetVol = getVideoSettingVolume(state?.playback);
-  const useFadeIn = isCrossfadeEnabled() && !state?.playback?.muted && (videoNeedsFadeIn || resumeFade);
-  const fadeMs = videoNeedsFadeIn && resumeAt <= 1 ? VIDEO_FADE_IN_MS : VIDEO_RESUME_FADE_MS;
+  const hadInitialFade = videoNeedsFadeIn;
+  const useFadeIn = isCrossfadeEnabled() && !state?.playback?.muted && (hadInitialFade || resumeFade);
+  const fadeMs = hadInitialFade && video.currentTime <= 1 ? VIDEO_FADE_IN_MS : VIDEO_RESUME_FADE_MS;
   videoNeedsFadeIn = false;
   if (useFadeIn) {
     cancelMediaFade(video);
@@ -493,6 +571,7 @@ async function playCurrent({ resumeFade = false } = {}) {
       fadeMediaVolume(video, targetVol, fadeMs);
     }
   } catch (error) {
+    if (hadInitialFade && !state?.playback?.paused) videoNeedsFadeIn = true;
     if (
       error?.name === "AbortError" ||
       error?.name === "NotSupportedError" ||
@@ -1155,7 +1234,7 @@ function renderIntro(nextState) {
   const isSameTicket = Boolean(intro.sameTicket);
   screenIntro.classList.toggle("is-same-ticket", isSameTicket);
 
-  if (!videoTransitioning) preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
+  preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
 
   if (isSameTicket) {
     if (introKicker) introKicker.textContent = "Lagu Berikutnya";
@@ -1267,7 +1346,11 @@ function syncStageLoading(forceShow = false) {
     stageLoading.hidden = true;
     return;
   }
-  const frameReady = video.readyState >= 2 && !forceShow;
+  if (video.readyState >= 2 && currentKey) {
+    firstFrameKey = currentKey;
+  }
+  const hasRenderedFirstFrame = Boolean(currentKey && firstFrameKey === currentKey);
+  const frameReady = (video.readyState >= 2 || hasRenderedFirstFrame) && !forceShow;
   stageLoading.hidden = frameReady;
   if (frameReady) return;
   const key = `${current.ticketId}:${current.slotNo}:${current.startedAt}`;
@@ -1312,6 +1395,17 @@ function swapToStandbyDeck() {
   const runtime = getDeckRuntime(nextDeck);
   activeHls = runtime.hls || null;
   activeHlsFallbackMediaUrl = runtime.mediaUrl || "";
+  if (activeHls) {
+    activeHls.config.maxBufferLength = 16;
+    activeHls.config.maxMaxBufferLength = 24;
+    if (state?.playback && !state.playback.paused) {
+      try {
+        activeHls.startLoad();
+      } catch {
+        // Abaikan bila aliran belum siap dimuat.
+      }
+    }
+  }
   clearVideoMedia(oldDeck);
 }
 
@@ -1347,9 +1441,15 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
   el.removeAttribute("src");
   el.load();
 
+  const isStandby = el !== video;
   const hls = new Hls({
     enableWorker: true,
-    backBufferLength: 30,
+    backBufferLength: 60,
+    maxBufferLength: isStandby ? 6 : 16,
+    maxMaxBufferLength: isStandby ? 10 : 24,
+    startFragPrefetch: true,
+    maxFragLookUpTolerance: 0.05,
+    nudgeMaxRetry: 5,
   });
   runtime.hls = hls;
   if (el === video) {
@@ -1381,7 +1481,8 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
     if (runtime.hls !== hls || el !== video) return;
     if (!state?.current || !currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
-    if (unlocked && !state.playback?.paused && el.paused && !el.ended) {
+    if (unlocked && !state.playback?.paused && !videoTransitioning && !seekBuffering && el.paused && !el.ended) {
+      playAfterSeek = false;
       void playCurrent();
     }
   });
@@ -1497,7 +1598,7 @@ function render(nextState) {
     if (!nextState.queue.length) showIdle();
   }
   syncStageLoading();
-  if (!videoTransitioning) maybePreloadNext(nextState);
+  maybePreloadNext(nextState);
 }
 
 function loadCurrent(current) {
@@ -1505,9 +1606,11 @@ function loadCurrent(current) {
   if (key === currentKey) return;
 
   cancelMediaFade(video);
+  clearSeekBuffering();
   videoPauseFading = false;
   videoTailFading = false;
   videoNeedsFadeIn = isCrossfadeEnabled();
+  firstFrameKey = "";
   currentKey = key;
   endingChimedKey = null;
   endedKey = null;
@@ -1546,7 +1649,7 @@ function loadCurrent(current) {
     if (playback?.paused) {
       screenPause.hidden = false;
       revealDockFor(DOCK_INTRO_MS);
-    } else if (resumeAt > 0.5 && video.readyState < 1) {
+    } else if (video.readyState < 1) {
       playAfterSeek = true;
     } else {
       void playCurrent();
@@ -1579,9 +1682,11 @@ function showIdle() {
 
 function releaseVideo() {
   cancelMediaFade(video);
+  clearSeekBuffering();
   videoPauseFading = false;
   videoTailFading = false;
   videoNeedsFadeIn = false;
+  firstFrameKey = "";
   currentKey = null;
   endedKey = null;
   errorKey = null;
@@ -1657,23 +1762,26 @@ function getNextItem(nextState) {
 }
 
 function maybePreloadNext(nextState) {
-  if (!nextState || videoTransitioning) return;
+  if (!nextState) return;
   if (nextState.intro) {
     preloadIntoStandby(nextState.intro.mediaUrl, nextState.intro.hlsUrl);
     return;
   }
   const current = nextState.current;
+  if (videoTransitioning) {
+    if (current && getCurrentKeyFor(current) !== currentKey) {
+      preloadIntoStandby(current.mediaUrl, current.hlsUrl);
+    }
+    return;
+  }
   if (!current) return;
   const duration =
     Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
   const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-  if (!(duration > 0) || duration - position > PRELOAD_LOCAL_AHEAD_SEC) return;
+  const remaining = duration > 0 ? duration - position : Infinity;
   const item = getNextItem(nextState);
   const slot = item?.slot;
   if (!item || !slot || slot.status !== "ready" || slot.pending || !slot.videoId) return;
-  // Jangan memuat stream HLS lagu berikutnya saat lagu aktif masih berputar:
-  // dua stream bersamaan berebut bandwidth dan membuat lagu tersendat.
-  if (slot.streaming) return;
   if (
     item.ticket.id === current.ticketId &&
     slot.slotNo === current.slotNo &&
@@ -1681,8 +1789,15 @@ function maybePreloadNext(nextState) {
   ) {
     return;
   }
-  const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=file`;
-  preloadIntoStandby(mediaUrl, null);
+  const aheadLimit = slot.streaming ? PRELOAD_STREAM_AHEAD_SEC : PRELOAD_LOCAL_AHEAD_SEC;
+  if (remaining > aheadLimit) return;
+  const source = slot.streaming ? "stream" : "file";
+  const mediaUrl = `/media/${item.ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`;
+  const hlsUrl =
+    slot.streaming && slot.streamProtocol !== "progressive"
+      ? `/hls/${item.ticket.id}/${slot.slotNo}/manifest.m3u8?v=${encodeURIComponent(slot.videoId)}`
+      : null;
+  preloadIntoStandby(mediaUrl, hlsUrl);
 }
 
 function updateProgress() {
@@ -1711,6 +1826,7 @@ for (const deck of videoDecks) {
   deck.addEventListener("loadeddata", () => {
     if (deck !== video) return;
     syncStageLoading();
+    maybeResumeAfterSeekBuffer();
     if (
       state?.current &&
       currentKey &&
@@ -1718,6 +1834,7 @@ for (const deck of videoDecks) {
       !state.playback?.paused &&
       !videoTransitioning &&
       !playAfterSeek &&
+      !seekBuffering &&
       deck.paused &&
       !deck.ended
     ) {
@@ -1725,9 +1842,25 @@ for (const deck of videoDecks) {
     }
   });
 
+  deck.addEventListener("canplay", () => {
+    if (deck !== video) return;
+    syncStageLoading();
+    maybeResumeAfterSeekBuffer();
+  });
+
+  deck.addEventListener("canplaythrough", () => {
+    if (deck !== video) return;
+    maybeResumeAfterSeekBuffer();
+  });
+
+  deck.addEventListener("progress", () => {
+    if (deck !== video) return;
+    maybeResumeAfterSeekBuffer();
+  });
+
   deck.addEventListener("emptied", () => {
     if (deck !== video) return;
-    if (state?.current) syncStageLoading(true);
+    if (state?.current && firstFrameKey !== currentKey) syncStageLoading(true);
   });
 
   deck.addEventListener("timeupdate", () => {
@@ -1774,12 +1907,15 @@ for (const deck of videoDecks) {
     updateDockVisibility();
     if (playAfterSeek) {
       playAfterSeek = false;
-      if (unlocked) void playCurrent();
+      if (unlocked && !state?.playback?.paused && !videoTransitioning && !seekBuffering) {
+        void playCurrent();
+      }
     }
   });
 
   deck.addEventListener("seeked", () => {
     if (deck !== video) return;
+    maybeResumeAfterSeekBuffer();
     updateProgress();
     updateDockVisibility();
     void reportProgress();
