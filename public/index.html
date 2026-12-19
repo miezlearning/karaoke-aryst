@@ -133,7 +133,7 @@
                 <circle cx="8" cy="8" r="5.5"/>
                 <path d="M8 4.8V8l2.2 1.3"/>
               </svg>
-              <span>Riwayat</span>
+              <span>Rekap Meja</span>
             </button>
             <button
               class="nav-tab"
@@ -307,11 +307,18 @@
             aria-labelledby="tab-history"
             hidden
           >
-            <div class="panel-head">
-              <h2>Riwayat Sesi</h2>
+            <div class="panel-head recap-panel-head">
+              <div class="recap-head-title">
+                <h2>Rekap Per Meja</h2>
+                <span class="queue-count" id="recap-summary">0 Meja</span>
+              </div>
+              <div class="recap-head-actions">
+                <button class="btn small surface" type="button" id="recap-copy-all" hidden>Salin Rekap</button>
+              </div>
             </div>
-            <div id="history-list" class="panel-body log-table">
-              <p class="muted">Memuat riwayat</p>
+            <div id="recap-filter-bar" class="recap-filter-bar" role="group" aria-label="Filter meja" hidden></div>
+            <div id="history-list" class="panel-body recap-list">
+              <p class="muted">Memuat rekap</p>
             </div>
           </section>
 
