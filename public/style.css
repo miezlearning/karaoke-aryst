@@ -29,9 +29,9 @@
   --ink-card-ctrl: rgba(255, 255, 255, 0.2);
   --ink-card-text: #f3f6fa;
   --ink-card-muted: #9fa9b8;
-  --line: rgba(15, 18, 22, 0.12);
-  --line-ctrl: rgba(15, 18, 22, 0.26);
-  --line-ctrl-2: rgba(15, 18, 22, 0.36);
+  --line: rgba(15, 18, 22, 0.14);
+  --line-ctrl: #768192;
+  --line-ctrl-2: #5c6675;
   --text: #0b0e12;
   --muted: #3c4552;
   --accent: #c8f526;
@@ -62,9 +62,9 @@
   --ink-card-ctrl: rgba(255, 255, 255, 0.22);
   --ink-card-text: #f3f6fa;
   --ink-card-muted: #b8c2d0;
-  --line: rgba(255, 255, 255, 0.12);
-  --line-ctrl: rgba(255, 255, 255, 0.24);
-  --line-ctrl-2: rgba(255, 255, 255, 0.34);
+  --line: rgba(255, 255, 255, 0.14);
+  --line-ctrl: #646f80;
+  --line-ctrl-2: #727e90;
   --text: #f5f7fa;
   --muted: #b8c2d0;
   --accent: #c8f526;
@@ -876,8 +876,9 @@ input[type="range"]:not(:disabled) {
 .player-volume {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 12px 4px 4px;
+  padding: 6px 12px 6px 6px;
   border: 1px solid var(--ink-card-line);
   border-radius: var(--radius-md);
   background: rgba(21, 26, 34, 0.94);
@@ -887,16 +888,24 @@ input[type="range"]:not(:disabled) {
 }
 
 .player-mute-btn {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 6px;
-  border-radius: 6px;
-  border-color: transparent;
-  background: transparent;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.vol-step-btn {
+  flex: none;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .custom-slider-vol {
-  width: 88px;
+  width: 96px;
 }
 
 .player-volume-value {
@@ -1131,9 +1140,15 @@ input[type="range"]:not(:disabled) {
   font-weight: 600;
 }
 
+.label-required {
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .label-optional {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -1177,6 +1192,16 @@ input[type="range"]:not(:disabled) {
 .input-row .btn {
   flex: none;
   white-space: nowrap;
+}
+
+.input-clear-btn {
+  padding-inline: 12px;
+  color: var(--danger);
+}
+
+.input-clear-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
 }
 
 .settings-add-form {
@@ -1457,13 +1482,12 @@ input[type="range"]:not(:disabled) {
 
 .ticket-move-actions {
   display: inline-flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 .queue-move-btn {
-  width: 36px;
-  min-width: 36px;
-  padding: 0;
+  padding: 8px 12px;
+  white-space: nowrap;
 }
 
 .slots {
@@ -2178,6 +2202,10 @@ dialog::backdrop {
   border-color: var(--danger);
   background: var(--danger);
   color: #ffffff;
+}
+
+[data-theme="dark"] .confirm-dialog.is-danger #confirm-ok {
+  color: #0b0e12;
 }
 
 .confirm-dialog.is-danger #confirm-ok:hover:not(:disabled) {
@@ -4097,6 +4125,254 @@ body.display.has-current .screen-search-item-title {
   }
 }
 
+/* Large Text Mode ("Besar (Lansia)"): user toggle in Pengaturan */
+
+[data-text-scale="large"] body.operator {
+  font-size: 18px;
+}
+
+[data-text-scale="large"] .brand-title {
+  font-size: 20px;
+}
+
+[data-text-scale="large"] .nav-tab {
+  min-height: 52px;
+  padding: 10px 16px;
+  font-size: 17px;
+}
+
+[data-text-scale="large"] .panel-head h2,
+[data-text-scale="large"] .board-head h2 {
+  font-size: 21px;
+}
+
+[data-text-scale="large"] .field label,
+[data-text-scale="large"] .field-label,
+[data-text-scale="large"] .settings-copy strong {
+  font-size: 18px;
+}
+
+[data-text-scale="large"] .hint,
+[data-text-scale="large"] .settings-desc,
+[data-text-scale="large"] .slot-meta,
+[data-text-scale="large"] .inline-result-meta,
+[data-text-scale="large"] .player-status,
+[data-text-scale="large"] .player-next,
+[data-text-scale="large"] .log-sub,
+[data-text-scale="large"] .confirm-message,
+[data-text-scale="large"] .label-required,
+[data-text-scale="large"] .label-optional {
+  font-size: 16px;
+}
+
+[data-text-scale="large"] .input {
+  min-height: 54px;
+  font-size: 18px;
+}
+
+[data-text-scale="large"] .btn,
+[data-text-scale="large"] .btn.small,
+[data-text-scale="large"] .seg-btn,
+[data-text-scale="large"] .table-choice,
+[data-text-scale="large"] .table-custom-toggle,
+[data-text-scale="large"] .pitch-choice,
+[data-text-scale="large"] .suggest-chip,
+[data-text-scale="large"] .search-preview-btn,
+[data-text-scale="large"] .search-pick,
+[data-text-scale="large"] .vol-step-btn,
+[data-text-scale="large"] .player-mute-btn,
+[data-text-scale="large"] .queue-move-btn,
+[data-text-scale="large"] .bgm-icon-btn,
+[data-text-scale="large"] .bgm-play-btn,
+[data-text-scale="large"] .intro-step-btn {
+  min-height: 52px;
+  font-size: 17px;
+}
+
+[data-text-scale="large"] .intro-step-btn {
+  min-width: 52px;
+  font-size: 20px;
+}
+
+[data-text-scale="large"] .bgm-track-remove {
+  width: 44px;
+  height: 44px;
+}
+
+[data-text-scale="large"] .intro-sec-input {
+  min-height: 52px;
+  width: 80px;
+  font-size: 18px;
+}
+
+[data-text-scale="large"] .intro-custom-label {
+  font-size: 16px;
+}
+
+[data-text-scale="large"] .intro-custom-label small {
+  font-size: 14px;
+}
+
+[data-text-scale="large"] .submit-btn {
+  min-height: 58px;
+  font-size: 19px;
+}
+
+[data-text-scale="large"] .table-picker {
+  gap: 10px;
+  padding: 10px;
+}
+
+[data-text-scale="large"] .table-choice {
+  min-height: 54px;
+  padding: 10px 8px;
+}
+
+[data-text-scale="large"] .now-title {
+  font-size: 24px;
+}
+
+[data-text-scale="large"] .ticket-number {
+  font-size: 18px;
+}
+
+[data-text-scale="large"] .ticket-label {
+  font-size: 20px;
+}
+
+[data-text-scale="large"] .slot-title,
+[data-text-scale="large"] .log-main strong {
+  font-size: 17px;
+}
+
+[data-text-scale="large"] .inline-result-title {
+  font-size: 16px;
+}
+
+[data-text-scale="large"] .toast {
+  font-size: 16px;
+  padding: 14px 20px;
+}
+
+[data-text-scale="large"] .custom-slider {
+  height: 40px;
+}
+
+[data-text-scale="large"] .custom-slider::-webkit-slider-runnable-track {
+  height: 10px;
+}
+
+[data-text-scale="large"] .custom-slider::-webkit-slider-thumb {
+  width: 28px;
+  height: 28px;
+  margin-top: -9px;
+}
+
+[data-text-scale="large"] .custom-slider::-moz-range-track {
+  height: 10px;
+}
+
+[data-text-scale="large"] .custom-slider::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+}
+
+/* Tablet & touch ergonomics (720px–1120px + coarse pointers) */
+
+@media (pointer: coarse), (max-width: 1120px) {
+  .btn,
+  .btn.small,
+  .nav-tab,
+  .seg-btn,
+  .table-choice,
+  .table-custom-toggle,
+  .queue-move-btn,
+  .player-mute-btn,
+  .vol-step-btn,
+  .intro-step-btn,
+  .intro-sec-input,
+  .bgm-icon-btn,
+  .bgm-play-btn,
+  .suggest-chip,
+  .pitch-choice,
+  .search-preview-btn,
+  .search-pick,
+  .input {
+    min-height: 48px;
+  }
+
+  .intro-step-btn {
+    min-width: 48px;
+  }
+
+  .table-custom-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 4px;
+  }
+
+  .player-controls,
+  .player-head-actions,
+  .ticket-actions,
+  .ticket-move-actions,
+  .slot-actions,
+  .input-row,
+  .sec-code-actions,
+  .bgm-transport {
+    gap: 10px;
+  }
+
+  .table-picker {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .table-chip-remove,
+  .bgm-track-remove {
+    width: 44px;
+    height: 44px;
+  }
+
+  .custom-slider {
+    height: 36px;
+  }
+
+  .custom-slider::-webkit-slider-runnable-track {
+    height: 8px;
+  }
+
+  .custom-slider::-webkit-slider-thumb {
+    width: 24px;
+    height: 24px;
+    margin-top: -8px;
+  }
+
+  .custom-slider::-moz-range-track {
+    height: 8px;
+  }
+
+  .custom-slider::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+  }
+
+  .search-toggle {
+    min-height: 44px;
+  }
+
+  .search-toggle input {
+    width: 24px;
+    height: 24px;
+  }
+
+  .search-toggle input:checked::after {
+    left: 7px;
+    top: 3px;
+    width: 6px;
+    height: 12px;
+  }
+}
+
 /* Tablet & compact desktop breakpoint */
 
 @media (max-width: 1120px) {
@@ -4203,7 +4479,7 @@ body.display.has-current .screen-search-item-title {
   }
 
   .shell {
-    padding: 16px 16px 32px;
+    padding: 16px 16px 140px;
   }
 
   .table-picker {
@@ -4237,8 +4513,8 @@ body.display.has-current .screen-search-item-title {
   }
 
   .table-chip-remove {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
   }
 
   .settings-row-inline {
@@ -4311,9 +4587,8 @@ body.display.has-current .screen-search-item-title {
   }
 
   .queue-move-btn {
-    width: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    min-height: 48px;
+    padding: 8px 12px;
   }
 
   .slot {

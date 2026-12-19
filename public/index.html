@@ -16,6 +16,8 @@
       try {
         var t = localStorage.getItem("karaoke_ui_theme");
         if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+        var s = localStorage.getItem("karaoke_ui_scale");
+        if (s === "normal" || s === "large") document.documentElement.dataset.textScale = s;
       } catch {}
     </script>
     <link rel="stylesheet" href="/style.css" />
@@ -199,7 +201,7 @@
             </div>
             <form id="ticket-form" class="panel-body">
               <div class="field">
-                <span class="field-label" id="table-label">Meja</span>
+                <span class="field-label" id="table-label">1. Pilih Meja</span>
                 <div
                   id="table-picker"
                   class="table-picker"
@@ -220,7 +222,7 @@
                 />
               </div>
               <div class="field">
-                <label for="song1">Lagu 1</label>
+                <label for="song1">2. Lagu 1 <span class="label-required">(wajib)</span></label>
                 <div class="input-row">
                   <input
                     class="input"
@@ -229,11 +231,12 @@
                     required
                     placeholder="Ketik judul lagu atau tempel tautan"
                   />
-                  <button class="btn ghost" type="button" data-search="song1">Cari</button>
+                  <button class="btn ghost input-clear-btn" type="button" data-clear-input="song1" aria-label="Hapus isi Lagu 1" hidden>Hapus</button>
+                  <button class="btn ghost" type="button" data-search="song1">Cari Lagu</button>
                 </div>
               </div>
               <div class="field">
-                <label for="song2">Lagu 2 <span class="label-optional">(opsional)</span></label>
+                <label for="song2">3. Lagu 2 <span class="label-optional">(opsional)</span></label>
                 <div class="input-row">
                   <input
                     class="input"
@@ -241,7 +244,8 @@
                     name="song2"
                     placeholder="Ketik judul lagu kedua atau tempel tautan"
                   />
-                  <button class="btn ghost" type="button" data-search="song2">Cari</button>
+                  <button class="btn ghost input-clear-btn" type="button" data-clear-input="song2" aria-label="Hapus isi Lagu 2" hidden>Hapus</button>
+                  <button class="btn ghost" type="button" data-search="song2">Cari Lagu</button>
                 </div>
               </div>
               <button class="btn primary submit-btn" type="submit" id="issue-button">
@@ -467,6 +471,16 @@
                   <div class="seg-group" role="group" aria-label="Tema Tampilan Operator">
                     <button class="seg-btn" type="button" data-theme-pick="light">Terang</button>
                     <button class="seg-btn" type="button" data-theme-pick="dark">Gelap</button>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-copy">
+                    <strong>Ukuran Teks Tablet / Operator</strong>
+                    <p class="muted settings-desc">Perbesar teks dan tombol di perangkat ini agar lebih mudah dibaca</p>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="Ukuran Teks Tablet / Operator">
+                    <button class="seg-btn" type="button" data-text-scale="normal">Normal</button>
+                    <button class="seg-btn" type="button" data-text-scale="large">Besar (Lansia)</button>
                   </div>
                 </div>
                 <div class="settings-row">
@@ -707,6 +721,7 @@
                   <rect x="2.5" y="3.2" width="1.8" height="9.6" rx="0.6"/>
                   <path d="M13 3.2v9.6L5.5 8 13 3.2Z"/>
                 </svg>
+                <span>Sebelumnya</span>
               </button>
               <button class="btn primary small bgm-play-btn" type="button" id="bgm-toggle" aria-pressed="false">
                 <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
@@ -722,6 +737,7 @@
                 title="Lagu Berikutnya"
                 disabled
               >
+                <span>Berikutnya</span>
                 <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
                   <path d="M3 3.2v9.6L10.5 8 3 3.2Z"/>
                   <rect x="11.7" y="3.2" width="1.8" height="9.6" rx="0.6"/>
@@ -730,6 +746,13 @@
             </div>
 
             <div class="bgm-vol-row">
+              <button
+                class="btn small deck-btn vol-step-btn"
+                type="button"
+                id="bgm-vol-down"
+                aria-label="Kecilkan volume musik latar"
+                title="Turunkan volume 10%"
+              >−</button>
               <svg class="ico bgm-vol-ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M2.5 6.2h2.6l3.4-2.8v9.2L5.1 9.8H2.5z"/>
                 <path d="M11.2 5.7a3.2 3.2 0 0 1 0 4.6"/>
@@ -745,6 +768,13 @@
                 aria-label="Volume Musik Latar"
                 style="--pct: 28%"
               />
+              <button
+                class="btn small deck-btn vol-step-btn"
+                type="button"
+                id="bgm-vol-up"
+                aria-label="Besarkan volume musik latar"
+                title="Naikkan volume 10%"
+              >+</button>
               <span class="bgm-vol-value" id="bgm-volume-value">35%</span>
             </div>
           </div>

@@ -50,6 +50,8 @@ const els = {
   bgmNextBtn: document.querySelector("#bgm-next-btn"),
   bgmTrackCount: document.querySelector("#bgm-track-count"),
   bgmToggle: document.querySelector("#bgm-toggle"),
+  bgmVolDown: document.querySelector("#bgm-vol-down"),
+  bgmVolUp: document.querySelector("#bgm-vol-up"),
   bgmVolumeSlider: document.querySelector("#bgm-volume-slider"),
   bgmVolumeValue: document.querySelector("#bgm-volume-value"),
   bgmTrackList: document.querySelector("#bgm-track-list"),
@@ -319,6 +321,31 @@ function applyTheme(theme) {
     const active = btn.dataset.themePick === next;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function applyTextScale(scale) {
+  const next = scale === "large" ? "large" : "normal";
+  document.documentElement.dataset.textScale = next;
+  try {
+    localStorage.setItem("karaoke_ui_scale", next);
+  } catch {
+    // Abaikan jika penyimpanan lokal diblokir.
+  }
+  for (const btn of document.querySelectorAll("[data-text-scale]")) {
+    const active = btn.dataset.textScale === next;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function syncClearButtons() {
+  for (const name of ["song1", "song2"]) {
+    const input = els[name];
+    const clearBtn = document.querySelector(`[data-clear-input="${name}"]`);
+    if (clearBtn && input) {
+      clearBtn.hidden = !input.value.trim();
+    }
   }
 }
 
@@ -687,9 +714,11 @@ function updatePlayerUI(playback) {
   }
   if (volumeValue) volumeValue.textContent = `${playback.volume ?? 100}%`;
   if (muteBtn) {
-    muteBtn.innerHTML = playback.muted ? ICONS.volumeOff : ICONS.volumeOn;
+    muteBtn.innerHTML = playback.muted
+      ? `${ICONS.volumeOff}<span>Bisu</span>`
+      : `${ICONS.volumeOn}<span>Suara</span>`;
     muteBtn.setAttribute("aria-pressed", String(Boolean(playback.muted)));
-    muteBtn.setAttribute("aria-label", playback.muted ? "Suara mati" : "Suara");
+    muteBtn.setAttribute("aria-label", playback.muted ? "Suara mati, tekan untuk menyalakan" : "Suara aktif, tekan untuk membisukan");
     muteBtn.title = playback.muted ? "Nyalakan suara" : "Matikan suara";
   }
   if (status) {
@@ -1239,14 +1268,16 @@ function renderNow(state) {
           <div class="player-bar">
             <div class="player-controls">
               <button class="btn primary player-play-btn" type="button" data-player-pause data-player-control aria-pressed="false">${ICONS.pause}<span>Jeda</span></button>
-              <button class="btn small deck-btn" type="button" data-player-back data-player-control title="Mundur 5 detik">−5 Dtk</button>
-              <button class="btn small deck-btn" type="button" data-player-forward data-player-control title="Maju 5 detik">+5 Dtk</button>
-              <button class="btn small deck-btn" type="button" data-player-restart data-player-control>${ICONS.restart}<span>Ulang</span></button>
+              <button class="btn small deck-btn" type="button" data-player-back data-player-control title="Mundur 5 detik">Mundur 5 dtk</button>
+              <button class="btn small deck-btn" type="button" data-player-forward data-player-control title="Maju 5 detik">Maju 5 dtk</button>
+              <button class="btn small deck-btn" type="button" data-player-restart data-player-control>${ICONS.restart}<span>Ulang Lagu</span></button>
             </div>
             <div class="player-volume">
-              <button class="btn small deck-btn player-mute-btn" type="button" data-player-mute aria-pressed="false" aria-label="Suara" title="Matikan suara">${ICONS.volumeOn}</button>
+              <button class="btn small deck-btn player-mute-btn" type="button" data-player-mute aria-pressed="false" aria-label="Suara aktif, tekan untuk membisukan" title="Matikan suara">${ICONS.volumeOn}<span>Suara</span></button>
+              <button class="btn small deck-btn vol-step-btn" type="button" data-player-vol-down aria-label="Kecilkan suara TV" title="Turunkan volume 10%">− 10%</button>
               <input id="volume-slider" class="custom-slider custom-slider-vol" type="range" min="0" max="100" step="1" value="100"
                 data-player-volume aria-label="Volume TV" style="--pct: 100%" />
+              <button class="btn small deck-btn vol-step-btn" type="button" data-player-vol-up aria-label="Besarkan suara TV" title="Naikkan volume 10%">+ 10%</button>
               <span class="player-volume-value" data-player-volume-value>100%</span>
             </div>
           </div>
@@ -1376,20 +1407,20 @@ function renderQueue(state) {
       const moveActions = canMove
         ? `
           <div class="ticket-move-actions" role="group" aria-label="Pindah urutan ${ticketName}">
-            <button class="btn small ghost queue-move-btn" type="button" data-action="move-up" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke atas" title="Pindah ke atas" ${waitingIndex === 0 ? "disabled" : ""}>${ICONS.chevronUp}</button>
-            <button class="btn small ghost queue-move-btn" type="button" data-action="move-down" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke bawah" title="Pindah ke bawah" ${waitingIndex === waitingTickets.length - 1 ? "disabled" : ""}>${ICONS.chevronDown}</button>
+            <button class="btn small ghost queue-move-btn" type="button" data-action="move-up" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke atas" title="Pindah ke atas" ${waitingIndex === 0 ? "disabled" : ""}>${ICONS.chevronUp}<span>Naik</span></button>
+            <button class="btn small ghost queue-move-btn" type="button" data-action="move-down" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke bawah" title="Pindah ke bawah" ${waitingIndex === waitingTickets.length - 1 ? "disabled" : ""}>${ICONS.chevronDown}<span>Turun</span></button>
           </div>
         `
         : "";
 
       const actions = current || isIntro
         ? `
-          <button class="btn small ghost" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
+          <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
         : `
           ${moveActions}
-          <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati</button>
-          <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan</button>
+          <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati Giliran</button>
+          <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `;
 
       return `
@@ -2083,6 +2114,7 @@ function chooseSearchResult(result) {
 
   els[target].value = result.title;
   els[target].dataset.videoId = result.videoId;
+  syncClearButtons();
   els.searchDialog.close();
   toast(`Lagu dipilih untuk ${searchTargetLabel(target)}.`);
   els[target].focus();
@@ -2252,6 +2284,18 @@ document.addEventListener("click", (event) => {
   const themeBtn = event.target.closest("[data-theme-pick]");
   if (themeBtn) {
     applyTheme(themeBtn.dataset.themePick);
+    return;
+  }
+
+  const scaleBtn = event.target.closest("[data-text-scale]");
+  if (scaleBtn) {
+    const nextScale = scaleBtn.dataset.textScale === "large" ? "large" : "normal";
+    applyTextScale(nextScale);
+    toast(
+      nextScale === "large"
+        ? "Ukuran teks diperbesar untuk perangkat ini."
+        : "Ukuran teks dikembalikan ke normal.",
+    );
   }
 });
 
@@ -2535,6 +2579,25 @@ if (els.bgmVolumeSlider) {
       toast(error.message, true);
     }
   };
+  const stepBgmVolume = async (delta) => {
+    const current = Number(latest?.bgm?.volume ?? els.bgmVolumeSlider.value) || 35;
+    const next = Math.max(10, Math.min(100, Math.round((current + delta) / 5) * 5));
+    els.bgmVolumeSlider.value = String(next);
+    setSliderFill(els.bgmVolumeSlider);
+    if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${next}%`;
+    try {
+      const res = await post("/api/bgm/volume", { volume: next });
+      if (latest && res?.bgm) {
+        latest.bgm = res.bgm;
+        renderSettings(latest);
+      }
+      toast(`Volume musik latar ${next}%.`);
+    } catch (error) {
+      toast(error.message, true);
+    }
+  };
+  els.bgmVolDown?.addEventListener("click", () => void stepBgmVolume(-10));
+  els.bgmVolUp?.addEventListener("click", () => void stepBgmVolume(10));
   els.bgmVolumeSlider.addEventListener("change", () => void commitBgmVol());
   els.bgmVolumeSlider.addEventListener("pointerup", () => {
     bgmVolumeInteracting = false;
@@ -2771,6 +2834,7 @@ function attachInlineSearch(input, kind) {
     }
     input.value = result.title || "";
     input.dataset.videoId = result.videoId;
+    syncClearButtons();
     if (kind === "song1") {
       els.song2?.focus();
     } else if (kind === "replace") {
@@ -3061,16 +3125,46 @@ els.searchResults.addEventListener("scroll", () => {
 }, { passive: true });
 
 document.addEventListener("click", (event) => {
+  const clearBtn = event.target.closest("button[data-clear-input]");
+  if (clearBtn) {
+    const targetName = clearBtn.dataset.clearInput;
+    const input = els[targetName];
+    if (!input) return;
+    input.value = "";
+    delete input.dataset.videoId;
+    for (const ctrl of inlineSearchControllers) ctrl.hide();
+    syncClearButtons();
+    input.focus();
+    return;
+  }
   const button = event.target.closest("button[data-search]");
   if (!button) return;
   openSearch(button.dataset.search);
 });
+
+for (const name of ["song1", "song2"]) {
+  els[name]?.addEventListener("input", syncClearButtons);
+}
+
+for (const formEl of [els.form, els.replaceForm, els.bgmAddForm].filter(Boolean)) {
+  formEl.addEventListener("focusin", (event) => {
+    if (window.innerWidth > 1120) return;
+    const field = event.target?.closest?.("input, textarea");
+    if (!field) return;
+    setTimeout(() => {
+      if (document.activeElement === field) {
+        field.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    }, 280);
+  });
+}
 
 els.form.addEventListener("reset", () => {
   for (const ctrl of inlineSearchControllers) ctrl.hide();
   delete els.song1.dataset.videoId;
   delete els.song2.dataset.videoId;
   resetTablePicker();
+  requestAnimationFrame(syncClearButtons);
 });
 
 els.form.addEventListener("submit", async (event) => {
@@ -3157,6 +3251,32 @@ function togglePause() {
   }
 }
 
+function confirmRestart() {
+  if (!latest?.current) return;
+  void openConfirm({
+    title: "Ulang Lagu dari Awal",
+    message: "Lagu yang sedang diputar akan dimulai ulang dari detik 0:00",
+    confirmLabel: "Ya, Ulang Lagu",
+    danger: false,
+  }).then((ok) => {
+    if (ok) void postPlayback("restart", {}, "Lagu diulang dari awal.");
+  });
+}
+
+function stepTvVolume(delta) {
+  const rawCurrent = latest?.playback?.volume;
+  const current = rawCurrent !== undefined && rawCurrent !== null ? Number(rawCurrent) : 100;
+  const next = Math.max(0, Math.min(100, Math.round((current + delta) / 5) * 5));
+  const slider = els.nowCard.querySelector("[data-player-volume]");
+  const label = els.nowCard.querySelector("[data-player-volume-value]");
+  if (slider) {
+    slider.value = String(next);
+    setSliderFill(slider);
+  }
+  if (label) label.textContent = `${next}%`;
+  void postPlayback("volume", { volume: next, muted: next === 0 }, `Volume TV ${next}%.`);
+}
+
 els.nowCard.addEventListener("click", (event) => {
   if (event.target.closest("[data-player-pause]")) {
     togglePause();
@@ -3171,7 +3291,15 @@ els.nowCard.addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest("[data-player-restart]")) {
-    void postPlayback("restart", {}, "Lagu diulang dari awal.");
+    confirmRestart();
+    return;
+  }
+  if (event.target.closest("[data-player-vol-down]")) {
+    stepTvVolume(-10);
+    return;
+  }
+  if (event.target.closest("[data-player-vol-up]")) {
+    stepTvVolume(10);
     return;
   }
   if (event.target.closest("[data-player-mute]")) {
@@ -3248,7 +3376,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     seekRelative(5);
   } else if (event.code === "KeyR") {
-    void postPlayback("restart", {}, "Lagu diulang dari awal.");
+    confirmRestart();
   }
 });
 
@@ -3631,6 +3759,8 @@ function setupOperatorBackGuard() {
 
 setupOperatorBackGuard();
 applyTheme(document.documentElement.dataset.theme);
+applyTextScale(document.documentElement.dataset.textScale || "normal");
+syncClearButtons();
 tickClock();
 setInterval(tickClock, 30_000);
 renderTablePicker(DEFAULT_TABLES);
