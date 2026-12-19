@@ -2078,13 +2078,15 @@ function renderSearchResults(results) {
 
 async function runSearch(query, { live = false } = {}) {
   const clean = String(query || "").trim();
-  const karaoke = Boolean(els.searchKaraoke?.checked);
-  const pitch = getPitch();
+  const isBgm = searchTarget === "bgm";
+  const karaoke = isBgm ? false : Boolean(els.searchKaraoke?.checked);
+  const pitch = isBgm ? "" : getPitch();
   const params = new URLSearchParams({ q: clean });
   if (pitch) params.set("pitch", pitch);
-  if (karaoke) params.set("karaoke", "1");
+  if (isBgm) params.set("bgm", "1");
+  else if (karaoke) params.set("karaoke", "1");
 
-  const key = `${karaoke ? 1 : 0}:${pitch}:${clean.toLowerCase()}`;
+  const key = `${isBgm ? "bgm" : karaoke ? 1 : 0}:${pitch}:${clean.toLowerCase()}`;
   if (live && key === lastSearchKey && lastSearchState.results.length > 0) {
     void syncSearchMirror({
       query: lastSearchState.query || query,
@@ -3018,7 +3020,8 @@ function attachInlineSearch(input, kind) {
     }
     const params = new URLSearchParams({ q: query });
     if (pitch) params.set("pitch", pitch);
-    if (kind !== "bgm") params.set("karaoke", "1");
+    if (kind === "bgm") params.set("bgm", "1");
+    else params.set("karaoke", "1");
     try {
       const response = await fetch(`/api/search?${params.toString()}`, { signal: controller.signal });
       const data = await response.json().catch(() => ({}));

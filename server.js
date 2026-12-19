@@ -904,12 +904,11 @@ function extractLockupDuration(lm) {
   return 0;
 }
 
-function extractInnerTubeMedia(root, { fallbackChannel = "", maxResults = SEARCH_LIMIT } = {}) {
+function extractInnerTubeMedia(root, { fallbackChannel = "", maxResults = SEARCH_LIMIT, maxSeconds = getMaxSongSeconds() } = {}) {
   const videos = [];
   const channels = [];
   const seenVideos = new Set();
   const seenChannels = new Set();
-  const maxSeconds = getMaxSongSeconds();
   const stack = [root?.contents || root];
 
   while (stack.length > 0) {
@@ -1218,7 +1217,7 @@ function tokenizeSearch(text) {
     .filter((t) => t.length >= 2);
 }
 
-async function runSearchInnerTube(query, { maxResults = SEARCH_LIMIT + 5 } = {}) {
+async function runSearchInnerTube(query, { maxResults = SEARCH_LIMIT + 5, maxSeconds = getMaxSongSeconds() } = {}) {
   const response = await fetch(INNERTUBE_SEARCH_URL, {
     method: "POST",
     headers: INNERTUBE_HEADERS,
@@ -1233,10 +1232,10 @@ async function runSearchInnerTube(query, { maxResults = SEARCH_LIMIT + 5 } = {})
   }
 
   const data = await response.json();
-  return extractInnerTubeMedia(data, { maxResults });
+  return extractInnerTubeMedia(data, { maxResults, maxSeconds });
 }
 
-async function fetchChannelVideosInnerTube(channelId, channelTitle) {
+async function fetchChannelVideosInnerTube(channelId, channelTitle, { maxSeconds = getMaxSongSeconds() } = {}) {
   if (!channelId) return [];
   try {
     const response = await fetch(INNERTUBE_BROWSE_URL, {
@@ -1254,6 +1253,7 @@ async function fetchChannelVideosInnerTube(channelId, channelTitle) {
     const { videos } = extractInnerTubeMedia(data, {
       fallbackChannel: channelTitle,
       maxResults: 12,
+      maxSeconds,
     });
     return videos;
   } catch {
@@ -1261,7 +1261,7 @@ async function fetchChannelVideosInnerTube(channelId, channelTitle) {
   }
 }
 
-async function runSearchYtDlp(query) {
+async function runSearchYtDlp(query, { maxSeconds = getMaxSongSeconds() } = {}) {
   let stdout;
   try {
     const result = await execYtDlpP(
@@ -1282,7 +1282,6 @@ async function runSearchYtDlp(query) {
 
   const seen = new Set();
   const results = [];
-  const maxSeconds = getMaxSongSeconds();
   for (const entry of Array.isArray(info.entries) ? info.entries : []) {
     if (typeof entry.id !== "string" || !VIDEO_ID_RE.test(entry.id)) continue;
     if (seen.has(entry.id)) continue;
@@ -1310,15 +1309,15 @@ async function runSearchYtDlp(query) {
   return results;
 }
 
-async function runSearch(query) {
+async function runSearch(query, { maxSeconds = getMaxSongSeconds() } = {}) {
   try {
-    const found = await runSearchInnerTube(query);
+    const found = await runSearchInnerTube(query, { maxSeconds });
     if (found.videos.length > 0 || found.channels.length > 0) return found;
     console.warn("[search] InnerTube returned 0 valid items, fallback ke yt-dlp.");
   } catch (error) {
     console.warn(`[search] InnerTube gagal, fallback ke yt-dlp: ${cleanError(error)}`);
   }
-  const videos = await runSearchYtDlp(query);
+  const videos = await runSearchYtDlp(query, { maxSeconds });
   return { videos, channels: [] };
 }
 
@@ -2030,14 +2029,14 @@ function findBestMatchingChannel(channels, tokens) {
   return best;
 }
 
-async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
+async function searchYouTube(rawQuery, rawPitch, { karaoke = false, maxSeconds = getMaxSongSeconds() } = {}) {
   const baseQuery = String(rawQuery || "").trim().replace(/\s+/g, " ").slice(0, 100);
   if (baseQuery.length < 2) throw new Error("Kata kunci minimal 2 karakter.");
 
   const pitch = normalizePitch(rawPitch);
   const karaokeQuery = karaoke ? applyKaraoke(baseQuery) : baseQuery;
   const primaryQuery = applyPitch(karaokeQuery, pitch);
-  const key = `${karaoke ? "k1" : "k0"}:${pitch}:${getMaxSongSeconds()}:${baseQuery.toLowerCase()}`;
+  const key = `${karaoke ? "k1" : "k0"}:${pitch}:${maxSeconds}:${baseQuery.toLowerCase()}`;
   const cached = searchCache.get(key);
   if (cached && Date.now() - cached.at < SEARCH_TTL_MS) {
     return { query: baseQuery, pitch, karaoke, results: cached.results };
@@ -2056,20 +2055,20 @@ async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
 
     if (karaoke) {
       try {
-        primaryData = await runSearch(primaryQuery);
+        primaryData = await runSearch(primaryQuery, { maxSeconds });
       } catch (err) {
         primaryErr = err;
       }
       if (!sameQuery && (!primaryData || (primaryData.videos || []).length < 5)) {
         try {
-          exactData = await runSearch(baseQuery);
+          exactData = await runSearch(baseQuery, { maxSeconds });
         } catch (err) {
           exactErr = err;
         }
       }
     } else {
-      const tasks = [runSearch(primaryQuery)];
-      if (!sameQuery) tasks.push(runSearch(baseQuery));
+      const tasks = [runSearch(primaryQuery, { maxSeconds })];
+      if (!sameQuery) tasks.push(runSearch(baseQuery, { maxSeconds }));
       const settled = await Promise.allSettled(tasks);
       primaryData = settled[0].status === "fulfilled" ? settled[0].value : null;
       if (settled[0].status === "rejected") primaryErr = settled[0].reason;
@@ -2114,6 +2113,7 @@ async function searchYouTube(rawQuery, rawPitch, { karaoke = false } = {}) {
         const channelVideos = await fetchChannelVideosInnerTube(
           matchedChannel.channelId,
           matchedChannel.title,
+          { maxSeconds },
         );
         const filteredChannelVideos = karaoke
           ? channelVideos.filter((v) => KARAOKE_STRONG_RE.test(`${v.title || ""} ${v.channel || ""}`))
@@ -3421,6 +3421,7 @@ function displayPrefsView() {
   return settingsView();
 }
 
+const BGM_MAX_SECONDS = 6 * 3600;
 let lastSavedBgmPos = 0;
 
 function ensureBgm() {
@@ -4711,8 +4712,13 @@ async function handleRequest(request, response) {
       return sendJson(response, 400, { error: "Kata kunci minimal 2 karakter." });
     }
     const karaoke = ["1", "true"].includes(url.searchParams.get("karaoke"));
+    const isBgm = ["1", "true"].includes(url.searchParams.get("bgm"));
+    const maxSeconds = isBgm ? BGM_MAX_SECONDS : getMaxSongSeconds();
     try {
-      const result = await searchYouTube(query, url.searchParams.get("pitch"), { karaoke });
+      const result = await searchYouTube(query, url.searchParams.get("pitch"), {
+        karaoke: isBgm ? false : karaoke,
+        maxSeconds,
+      });
       return sendJson(response, 200, result);
     } catch (error) {
       return sendJson(response, 502, { error: cleanError(error) });
