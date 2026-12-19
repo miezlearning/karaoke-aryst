@@ -3165,7 +3165,7 @@ body.display {
   object-fit: cover;
   object-position: center;
   transform: scale(1.14);
-  filter: blur(28px) brightness(0.72) saturate(1.12);
+  filter: blur(16px) brightness(0.72) saturate(1.12);
   opacity: 0;
   transition: opacity 700ms cubic-bezier(0.22, 1, 0.36, 1);
 }

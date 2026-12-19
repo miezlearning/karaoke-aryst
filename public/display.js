@@ -1203,7 +1203,11 @@ function setIdleBgmVisual(track) {
     bgmArtLoadSeq += 1;
     idle.classList.remove("has-bgm", "has-bgm-art", "is-bgm-spinning");
     if (idleBgmShowcase) idleBgmShowcase.hidden = true;
-    if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
+    if (idleBgmCover) {
+      idleBgmCover.classList.remove("is-loaded");
+      idleBgmCover.removeAttribute("src");
+    }
+    if (idleBgmBackdrop) idleBgmBackdrop.removeAttribute("src");
     return;
   }
 
