@@ -171,6 +171,7 @@ const EVENT_LABEL = {
   "ticket.void": "Tiket dibatalkan",
   "ticket.moved": "Urutan antrian diubah",
   "slot.ready": "Lagu siap",
+  "slot.retry": "Mencoba ulang lagu",
   "slot.failed": "Lagu gagal disiapkan",
   "slot.started": "Lagu mulai",
   "slot.played": "Lagu selesai",
@@ -178,6 +179,7 @@ const EVENT_LABEL = {
   "slot.failed_playback": "Video gagal diputar",
   "slot.replace_requested": "Permintaan ganti lagu",
   "slot.replaced": "Lagu diganti",
+  "slot.replace_retry": "Mencoba ulang ganti lagu",
   "slot.replace_failed": "Ganti lagu gagal",
   "slot.removed": "Lagu dihapus dari antrian",
   "queue.wait_timeout": "Menunggu lagu terlalu lama",
@@ -1282,6 +1284,7 @@ function slotStatusText(ticket, slot) {
     const tail = slot.status === "playing" ? ", lagu sekarang tetap diputar" : "";
     return `Mengganti${title}${tail}`;
   }
+  if (slot.status === "preparing" && slot.deferred) return "Menunggu giliran";
   if (slot.status === "preparing") return "Menyiapkan lagu";
   if (slot.status === "ready" && slot.streaming) return "Siap (stream)";
   return SLOT_STATUS[slot.status] || slot.status;
@@ -1301,8 +1304,12 @@ function canRemoveSlot(ticket, slot) {
 }
 
 function renderSlot(ticket, slot) {
-  const isBusy = slot.status === "preparing" || slot.pending;
-  const dotClass = slot.pending ? "replacing" : slot.status;
+  const isBusy = (slot.status === "preparing" && !slot.deferred) || Boolean(slot.pending);
+  const dotClass = slot.pending
+    ? "replacing"
+    : slot.status === "preparing" && slot.deferred
+      ? "deferred"
+      : slot.status;
   const title = slot.title || slot.videoId || "Tanpa judul";
   const songNumber = slot.songNumber || slot.slotNo;
   const status = slotStatusText(ticket, slot);

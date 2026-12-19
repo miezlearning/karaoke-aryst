@@ -719,6 +719,7 @@ els.createSubmit.addEventListener("click", async () => {
 
 function slotStatusText(slot) {
   if (slot.pending) return "Sedang diganti";
+  if (slot.status === "preparing" && slot.deferred) return "Dalam antrian";
   return SLOT_STATUS[slot.status] || slot.status || "";
 }
 
