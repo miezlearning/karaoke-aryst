@@ -107,6 +107,7 @@ let playAfterSeek = false;
 let appliedSeekId = 0;
 let endedKey = null;
 let errorKey = null;
+let decodeRetryKey = null;
 let events = null;
 let wakeLock = null;
 let idleTimer = null;
@@ -1890,6 +1891,7 @@ function loadCurrent(current) {
   endingChimedKey = null;
   endedKey = null;
   errorKey = null;
+  decodeRetryKey = null;
   const playback = state?.playback;
   resumeAt = playback?.active ? Math.max(0, Number(playback.position) || 0) : 0;
   appliedSeekId = Number(playback?.seekId) || 0;
@@ -1963,6 +1965,7 @@ function releaseVideo() {
   currentKey = null;
   endedKey = null;
   errorKey = null;
+  decodeRetryKey = null;
   progressBar.style.width = "0%";
   loadingMetaKey = "";
   if (stageLoading) stageLoading.hidden = true;
@@ -2246,8 +2249,43 @@ for (const deck of videoDecks) {
     }
     if (activeHls || Date.now() < mediaFallbackGuardUntil) return;
     if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
+    const errMsg = String(video.error?.message || "");
+    const isDecodeErr = video.error?.code === 3 || /DECODE|PIPELINE_ERROR/i.test(errMsg);
+    if (isDecodeErr && decodeRetryKey !== currentKey) {
+      decodeRetryKey = currentKey;
+      const retryKey = currentKey;
+      const retryMediaUrl = state.current.mediaUrl;
+      const retryPos =
+        Number.isFinite(video.currentTime) && video.currentTime > 0.5
+          ? video.currentTime
+          : Math.max(0, Number(state?.playback?.position) || 0);
+      clearVideoMedia(getStandbyDeck());
+      clearVideoMedia(video);
+      mediaFallbackGuardUntil = Date.now() + 1800;
+      setTimeout(() => {
+        if (
+          currentKey !== retryKey ||
+          !state?.current ||
+          getCurrentKeyFor(state.current) !== retryKey
+        ) {
+          return;
+        }
+        resumeAt = retryPos;
+        const sep = String(retryMediaUrl || "").includes("?") ? "&" : "?";
+        const retryUrl = `${retryMediaUrl}${sep}decode_retry=1&t=${Date.now()}`;
+        getDeckRuntime(video).mediaUrl = retryMediaUrl;
+        video.src = retryUrl;
+        video.load();
+        syncStageLoading();
+        if (!state.playback?.paused) {
+          if (video.readyState < 1) playAfterSeek = true;
+          void playCurrent({ resumeFade: true }).catch(() => {});
+        }
+      }, 450);
+      return;
+    }
     errorKey = currentKey;
-    const message = video.error?.message || "Video gagal diputar.";
+    const message = errMsg || "Video gagal diputar.";
     void post("/api/play/error", { message }).catch(() => {
       errorKey = null;
     });
