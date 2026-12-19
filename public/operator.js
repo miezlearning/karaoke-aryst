@@ -40,6 +40,10 @@ const els = {
   clearCacheBtn: document.querySelector("#clear-cache-btn"),
   bgmNavBtn: document.querySelector("#bgm-nav-btn"),
   bgmNavLabel: document.querySelector("#bgm-nav-label"),
+  tvActivateBtn: document.querySelector("#tv-activate-btn"),
+  tvActivateLabel: document.querySelector("#tv-activate-label"),
+  bgmTvAlert: document.querySelector("#bgm-tv-alert"),
+  bgmTvAlertText: document.querySelector("#bgm-tv-alert-text"),
   bgmDialog: document.querySelector("#bgm-dialog"),
   bgmClose: document.querySelector("#bgm-close"),
   bgmPlayerThumb: document.querySelector("#bgm-player-thumb"),
@@ -617,6 +621,7 @@ function connect() {
       if (latest) {
         latest.playback = playback;
         updatePlayerUI(playback);
+        updateDisplayActivateUI(latest);
       }
     } catch {
       // Frame rusak; laporan playback berikutnya akan menyusul.
@@ -628,6 +633,7 @@ function connect() {
       if (latest) {
         latest.bgm = bgm;
         renderBgmSettings(latest);
+        updateDisplayActivateUI(latest);
         if (!latest.current) renderNow(latest);
       }
     } catch {
@@ -693,19 +699,62 @@ function playerStatusText(playback) {
   if (!playback?.displayConnected) {
     return {
       warning: true,
-      text: "Layar TV belum terhubung. Buka /display di TV",
+      text: "Layar TV belum aktif. Tekan Aktifkan Layar",
     };
   }
   if (playback.paused) {
     return { warning: false, paused: true, text: "Lagu dijeda. Tekan Lanjutkan untuk memutar lagi" };
   }
   if (playback.displayBlocked) {
-    return { warning: true, text: "Klik Aktifkan Layar di TV sekali agar video bisa diputar" };
+    return { warning: true, text: "Suara layar TV belum aktif. Tekan Aktifkan Layar" };
   }
   if (!playback.displayPlaying) {
     return { warning: false, text: "Menyiapkan video di layar TV" };
   }
   return { warning: false, text: "Video sedang diputar di layar TV" };
+}
+
+function getDisplayHealth(state) {
+  const connected = Boolean(state?.playback?.displayConnected ?? state?.bgm?.displayConnected);
+  const blocked = Boolean(state?.playback?.displayBlocked ?? state?.bgm?.displayBlocked);
+  return {
+    connected,
+    blocked,
+    needsAttention: !connected || blocked,
+  };
+}
+
+function updateDisplayActivateUI(state) {
+  const { connected, blocked, needsAttention } = getDisplayHealth(state);
+  if (els.tvActivateBtn) {
+    els.tvActivateBtn.classList.toggle("is-active", connected && !blocked);
+    els.tvActivateBtn.classList.toggle("is-alert", needsAttention);
+    els.tvActivateBtn.classList.toggle("primary", needsAttention);
+    els.tvActivateBtn.classList.toggle("surface", !needsAttention);
+    els.tvActivateBtn.setAttribute(
+      "title",
+      !connected
+        ? "Buka dan aktifkan Layar TV di PC"
+        : blocked
+          ? "Kirim sinyal aktifkan suara ke Layar TV"
+          : "Layar TV sudah terhubung dan aktif",
+    );
+  }
+  if (els.tvActivateLabel) {
+    els.tvActivateLabel.textContent = needsAttention ? "Aktifkan Layar" : "Layar Aktif";
+  }
+  if (els.bgmTvAlert) {
+    els.bgmTvAlert.hidden = !needsAttention;
+  }
+  if (els.bgmTvAlertText) {
+    els.bgmTvAlertText.textContent = !connected
+      ? "Layar TV belum terhubung"
+      : "Suara layar TV perlu diaktifkan";
+  }
+  const deckBtn = els.nowCard?.querySelector(".deck-activate-btn");
+  if (deckBtn) {
+    deckBtn.hidden = !needsAttention;
+  }
 }
 
 function setSliderFill(input) {
@@ -1104,6 +1153,7 @@ function render(state) {
   syncDynamicTables(state);
   renderDisplayPrefs(state);
   renderSettings(state);
+  updateDisplayActivateUI(state);
   renderNow(state);
   renderQueue(state);
   renderHistory(state);
@@ -1267,6 +1317,16 @@ function renderNow(state) {
       `;
     }
 
+    const { connected: tvConnected, blocked: tvBlocked } = getDisplayHealth(state);
+    const tvAlertHtml = !tvConnected || tvBlocked
+      ? `
+        <div class="now-tv-alert">
+          <span>${!tvConnected ? "Layar TV belum terhubung" : "Suara layar TV perlu diaktifkan"}</span>
+          <button class="btn small primary" type="button" data-activate-display>Aktifkan Layar</button>
+        </div>
+      `
+      : "";
+
     els.nowCard.innerHTML = `
       <div class="now-empty-stack">
         <div class="now-empty">
@@ -1276,6 +1336,7 @@ function renderNow(state) {
             <span>Buat tiket di panel kiri. Lagu diputar otomatis setelah siap</span>
           </div>
         </div>
+        ${tvAlertHtml}
         ${bgmHtml}
       </div>
     `;
@@ -1357,7 +1418,10 @@ function renderNow(state) {
             </div>
           </div>
           <div class="deck-foot">
-            <p class="player-status" data-player-status role="status">Menghubungi layar TV</p>
+            <div class="deck-status-row">
+              <p class="player-status" data-player-status role="status">Menghubungi layar TV</p>
+              <button class="btn small primary deck-activate-btn" type="button" data-activate-display hidden>Aktifkan Layar</button>
+            </div>
             <p class="player-next" data-player-next>${nextUpText(state)}</p>
           </div>
         </div>
@@ -1380,6 +1444,7 @@ function renderNow(state) {
   }
 
   updatePlayerUI(state.playback);
+  updateDisplayActivateUI(state);
 }
 
 function slotStatusText(ticket, slot) {
@@ -2499,6 +2564,43 @@ function openBgmModal() {
     els.bgmUrlInput?.focus();
   }
 }
+
+let displayActivateBusy = false;
+
+async function activateDisplayFromOperator(btn, { launch = false } = {}) {
+  if (displayActivateBusy) return;
+  displayActivateBusy = true;
+  const labelEl = btn === els.tvActivateBtn ? els.tvActivateLabel : btn;
+  const prevText = labelEl ? labelEl.textContent : "";
+  if (btn) btn.disabled = true;
+  if (labelEl) labelEl.textContent = "Mengaktifkan...";
+  try {
+    const res = await post("/api/display/activate", { launch });
+    toast(res?.message || "Layar TV diaktifkan.", {
+      error: res?.mode === "manual",
+    });
+  } catch (error) {
+    toast(error.message || "Gagal mengaktifkan layar TV.", { error: true });
+  } finally {
+    displayActivateBusy = false;
+    if (btn) btn.disabled = false;
+    if (labelEl) labelEl.textContent = prevText;
+    if (latest) updateDisplayActivateUI(latest);
+  }
+}
+
+if (els.tvActivateBtn) {
+  els.tvActivateBtn.addEventListener("click", () => {
+    void activateDisplayFromOperator(els.tvActivateBtn, { launch: false });
+  });
+}
+
+document.addEventListener("click", (event) => {
+  const actBtn = event.target.closest("[data-activate-display]");
+  if (!actBtn) return;
+  const launch = actBtn.dataset.activateDisplay === "launch";
+  void activateDisplayFromOperator(actBtn, { launch });
+});
 
 if (els.bgmNavBtn) {
   els.bgmNavBtn.addEventListener("click", openBgmModal);

@@ -175,6 +175,14 @@
             <span id="live-text">Menghubungkan</span>
           </div>
           <span class="clock" id="clock">--:--</span>
+          <button class="btn surface small nav-tv-btn" type="button" id="tv-activate-btn">
+            <span class="nav-tv-dot" id="tv-activate-dot" aria-hidden="true"></span>
+            <svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.8" width="12" height="8.4" rx="1.4"/>
+              <path d="M5.5 13.4h5M8 11.2v2.2"/>
+            </svg>
+            <span id="tv-activate-label">Aktifkan Layar</span>
+          </button>
           <button class="btn surface small nav-bgm-btn" type="button" id="bgm-nav-btn" aria-haspopup="dialog">
             <span class="nav-bgm-dot" id="bgm-nav-dot" aria-hidden="true"></span>
             <svg class="ico" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -516,6 +524,7 @@
                     <p class="muted settings-desc">Dipindah ke sini agar tidak kepencet di tablet saat memutar lagu</p>
                   </div>
                   <div class="sec-code-actions">
+                    <button class="btn primary small" type="button" data-activate-display="launch">Aktifkan Layar TV di PC</button>
                     <a class="btn surface small" href="/pilih" target="_blank" rel="noreferrer">Buka Pilih Lagu</a>
                     <a class="btn surface small" href="/display" target="_blank" rel="noreferrer">Buka Layar TV</a>
                   </div>
@@ -702,6 +711,10 @@
         <p class="muted" id="bgm-mode-desc">
           Diputar otomatis di TV saat panggung kosong, berhenti otomatis saat ada antrian karaoke
         </p>
+        <div id="bgm-tv-alert" class="now-tv-alert" hidden>
+          <span id="bgm-tv-alert-text">Layar TV belum aktif</span>
+          <button class="btn primary small" type="button" data-activate-display>Aktifkan Layar</button>
+        </div>
 
         <div class="bgm-player-card">
           <div class="bgm-player-head">
