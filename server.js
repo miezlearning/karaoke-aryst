@@ -637,8 +637,13 @@ function recoverAfterRestart() {
       if (slot.status === "preparing") {
         if (isUsableFile(slot.file)) {
           slot.status = "ready";
+          slot.streamDeferred = false;
+        } else if (slot.streamDeferred && slot.videoId && VIDEO_ID_RE.test(slot.videoId)) {
+          slot.prepareToken = null;
+          slot.streamDeferred = true;
         } else {
           slot.status = "failed";
+          slot.streamDeferred = false;
           slot.error = "Server restart saat menyiapkan lagu. Ganti lagu untuk mencoba lagi.";
         }
         changed = true;
@@ -1411,6 +1416,7 @@ const hlsPlaylistRefreshJobs = new Map();
 const hlsSegmentCaches = new Map();
 const hlsSessions = new Map();
 let prewarmedNextSlotKey = "";
+let prewarmedNextManifestKey = "";
 
 function hlsStreamSelector(maxHeight) {
   const limit = Math.max(360, Math.min(HLS_STREAM_MAX_HEIGHT, Number(maxHeight) || HLS_STREAM_MAX_HEIGHT));
@@ -1472,16 +1478,22 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {})
 // HLS dari web_embedded memberi resolusi 720p/1080p dengan audio menyatu,
 // sedangkan progressive di klien itu terkunci di 360p. Bila HLS tidak
 // tersedia, pemanggil turun ke aliran progresif 360p.
+const STREAM_START_RESOLVE_GRACE_MS = 6000;
+let streamResolveQuietUntil = 0;
 let activeStreamResolveCount = 0;
 const streamResolveWaiters = [];
 
-async function withStreamResolveSlot(fn) {
-  const getLimit = () => (playbackMediaSource() ? 1 : 2);
+async function withStreamResolveSlot(fn, { urgent = false } = {}) {
+  const getLimit = () => 1;
   if (activeStreamResolveCount >= getLimit()) {
     await new Promise((resolve) => streamResolveWaiters.push(resolve));
   }
   activeStreamResolveCount += 1;
   try {
+    if (!urgent && playbackMediaSource() === "stream") {
+      const waitMs = Math.min(STREAM_START_RESOLVE_GRACE_MS, streamResolveQuietUntil - Date.now());
+      if (waitMs > 0) await sleepMs(waitMs);
+    }
     if (playbackMediaSource()) await sleepMs(120);
     return await fn();
   } finally {
@@ -1493,7 +1505,7 @@ async function withStreamResolveSlot(fn) {
   }
 }
 
-async function resolvePlayableStream(videoId) {
+async function resolvePlayableStream(videoId, { urgent = false } = {}) {
   return withStreamResolveSlot(async () => {
     try {
       await resolveRemoteHlsStreamUrl(videoId);
@@ -1503,7 +1515,7 @@ async function resolvePlayableStream(videoId) {
     }
     await resolveRemoteStreamUrl(videoId, { allowAudioOnly: false });
     return "progressive";
-  });
+  }, { urgent });
 }
 
 function waitWithAbort(ms, signal) {
@@ -1860,8 +1872,22 @@ async function prewarmHlsVideo(videoId) {
   }
 }
 
+function maybePrewarmUpcomingManifest() {
+  const next = peekNextSlot();
+  if (!next?.ready || !next.slot || isUsableFile(next.slot.file)) return;
+  if (next.slot.streamProtocol === "progressive") return;
+  if (!next.slot.videoId || !VIDEO_ID_RE.test(next.slot.videoId)) return;
+  const key = `${next.ticket.id}:${next.slot.slotNo}:${next.slot.videoId}`;
+  if (prewarmedNextManifestKey === key) return;
+  prewarmedNextManifestKey = key;
+  void loadHlsPlaylistData(next.slot.videoId).catch(() => {
+    if (prewarmedNextManifestKey === key) prewarmedNextManifestKey = "";
+  });
+}
+
 function maybePrewarmUpcomingHls(positionSec, durationSec) {
   if (!state.current || state.current.paused) return;
+  if (positionSec >= 1.5) maybePrewarmUpcomingManifest();
   if (!(durationSec > 0) || durationSec - positionSec > 15) return;
   const next = peekNextSlot();
   if (!next?.ready || !next.slot || isUsableFile(next.slot.file)) return;
@@ -2514,7 +2540,9 @@ function hasPreparingQueueWork() {
   return state.tickets.some(
     (ticket) =>
       ["waiting", "playing"].includes(ticket.status) &&
-      ticket.slots?.some((slot) => slot.status === "preparing" || Boolean(slot.pending)),
+      ticket.slots?.some(
+        (slot) => (slot.status === "preparing" && !slot.streamDeferred) || Boolean(slot.pending),
+      ),
   );
 }
 
@@ -2735,10 +2763,77 @@ function scheduleSlotCacheDownload(ticketId, slotNo, videoId) {
 }
 
 function triggerPostPrepScheduling() {
+  pumpDeferredSlotPreparations();
+  if (state.current && !state.current.paused) {
+    maybePrewarmUpcomingManifest();
+  }
   if (!state.current) {
     scheduleAdvance(0);
   } else if (!hasPreparingQueueWork() && backgroundCacheAllowed()) {
     pumpBackgroundCacheDownloads();
+  }
+}
+
+const STREAM_RESOLVE_LOOKAHEAD_ACTIVE_STREAM = 1;
+const STREAM_RESOLVE_LOOKAHEAD_DEFAULT = 2;
+
+function getStreamResolveLookahead() {
+  const source = playbackMediaSource();
+  if (source === "stream" && state.current && !state.current.paused) {
+    return STREAM_RESOLVE_LOOKAHEAD_ACTIVE_STREAM;
+  }
+  return STREAM_RESOLVE_LOOKAHEAD_DEFAULT;
+}
+
+function getUpcomingQueueSlots(limit = Infinity) {
+  const result = [];
+  const active = activeTicketsInQueueOrder();
+  const pushTicketSlots = (ticket, skipCurrentSlot) => {
+    const slots = [...(ticket.slots || [])].sort((a, b) => a.slotNo - b.slotNo);
+    for (const slot of slots) {
+      if (skipCurrentSlot && state.current && slot.slotNo === state.current.slotNo) continue;
+      if (["ready", "preparing"].includes(slot.status) || Boolean(slot.pending)) {
+        result.push({ ticket, slot });
+        if (result.length >= limit) return true;
+      }
+    }
+    return false;
+  };
+
+  if (state.current) {
+    const currentTicket = active.find((ticket) => ticket.id === state.current.ticketId);
+    if (currentTicket && pushTicketSlots(currentTicket, true)) return result;
+  }
+
+  for (const ticket of active) {
+    if (state.current && ticket.id === state.current.ticketId) continue;
+    if (pushTicketSlots(ticket, false)) return result;
+  }
+  return result;
+}
+
+function isSlotWithinPrepareWindow(ticketId, slotNo) {
+  if (state.intro?.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo)) {
+    return true;
+  }
+  return getUpcomingQueueSlots(getStreamResolveLookahead()).some(
+    ({ ticket, slot }) => ticket.id === ticketId && Number(slot.slotNo) === Number(slotNo),
+  );
+}
+
+function pumpDeferredSlotPreparations() {
+  const upcoming = getUpcomingQueueSlots(getStreamResolveLookahead());
+  for (const { ticket, slot } of upcoming) {
+    if (
+      slot.status === "preparing" &&
+      slot.streamDeferred &&
+      !slot.pending &&
+      !slot.prepareToken &&
+      slot.videoId
+    ) {
+      slot.streamDeferred = false;
+      void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId, { forceStream: true });
+    }
   }
 }
 
@@ -2754,7 +2849,12 @@ function isTransientPrepareError(error) {
   return TRANSIENT_PREPARE_ERROR_RE.test(text);
 }
 
-async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCount = 0 } = {}) {
+async function prepareNewSlot(
+  ticketId,
+  slotNo,
+  videoId,
+  { token = null, retryCount = 0, forceStream = false } = {},
+) {
   const ticket = findTicket(ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === slotNo);
   if (!slot) return;
@@ -2762,16 +2862,33 @@ async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCo
   const activeToken = token || crypto.randomUUID();
   if (token && !prepareStillActive(ticketId, slotNo, activeToken)) return;
   slot.prepareToken = activeToken;
+  slot.streamDeferred = false;
 
   try {
     let file = findUsableCacheFile(videoId);
     let streamMode = false;
     let streamProtocol = null;
-    const metaPromise = resolveMetadata(videoId);
-    const streamPromise = !file ? resolvePlayableStream(videoId).catch(() => null) : null;
+    const hasExistingMeta =
+      slot.videoId === videoId &&
+      Boolean(slot.title) &&
+      slot.title !== "Menyiapkan..." &&
+      Number(slot.duration) > 0;
+    const shouldResolveNow = forceStream || isSlotWithinPrepareWindow(ticketId, slotNo);
+    const metaPromise = hasExistingMeta
+      ? Promise.resolve({
+          videoId: slot.videoId,
+          title: slot.title,
+          duration: Number(slot.duration),
+          thumbnail: slot.thumbnail || "",
+        })
+      : resolveMetadata(videoId);
+    const isUrgent = !state.current && !state.intro;
+    const streamPromise =
+      !file && shouldResolveNow ? resolvePlayableStream(videoId, { urgent: isUrgent }).catch(() => null) : null;
 
     const meta = await metaPromise;
     if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
+    slot.videoId = meta.videoId;
     slot.title = meta.title;
     slot.duration = meta.duration;
     slot.thumbnail = meta.thumbnail;
@@ -2779,14 +2896,26 @@ async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCo
     broadcast();
 
     file = findUsableCacheFile(meta.videoId) || file;
+    if (!file) {
+      const inWindowNow = forceStream || shouldResolveNow || isSlotWithinPrepareWindow(ticketId, slotNo);
+      if (!inWindowNow) {
+        slot.streamDeferred = true;
+        slot.prepareToken = null;
+        slot.error = null;
+        saveState();
+        broadcast();
+        triggerPostPrepScheduling();
+        return;
+      }
+    }
     if (!file && streamPromise) {
       streamProtocol = await streamPromise;
       streamMode = Boolean(streamProtocol);
       if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     }
-    if (!file && !streamMode && meta.videoId && meta.videoId !== videoId) {
+    if (!file && !streamMode && meta.videoId && (!streamPromise || meta.videoId !== videoId)) {
       try {
-        streamProtocol = await resolvePlayableStream(meta.videoId);
+        streamProtocol = await resolvePlayableStream(meta.videoId, { urgent: !state.current && !state.intro });
         streamMode = true;
       } catch {
         streamMode = false;
@@ -2806,6 +2935,7 @@ async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCo
       thumbnail: meta.thumbnail,
       file: file || null,
       streamProtocol: file ? null : streamProtocol,
+      streamDeferred: false,
       status: "ready",
       error: null,
       prepareToken: null,
@@ -2835,9 +2965,11 @@ async function prepareNewSlot(ticketId, slotNo, videoId, { token = null, retryCo
       return prepareNewSlot(ticketId, slotNo, videoId, {
         token: activeToken,
         retryCount: retryCount + 1,
+        forceStream,
       });
     }
     slot.status = "failed";
+    slot.streamDeferred = false;
     slot.error = cleanError(error);
     slot.prepareToken = null;
     logEvent("slot.failed", {
@@ -2904,6 +3036,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       thumbnail: meta.thumbnail,
       file: file || null,
       streamProtocol: file ? null : streamProtocol,
+      streamDeferred: false,
       status: isCurrent ? "playing" : "ready",
       error: null,
       lastError: null,
@@ -2957,6 +3090,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       state.current.slotNo === slotNo;
     if (!isCurrent && !["ready", "playing"].includes(slot.status) && !isUsableFile(slot.file)) {
       slot.status = "failed";
+      slot.streamDeferred = false;
       slot.error = slot.lastError;
       slot.prepareToken = null;
     }
@@ -2982,6 +3116,7 @@ function slotView(slot, songNumber = slot.slotNo) {
     thumbnail: slot.thumbnail,
     status: slot.status,
     streaming: slot.status === "ready" && !slot.file,
+    deferred: Boolean(slot.status === "preparing" && slot.streamDeferred),
     streamProtocol: slot.streamProtocol || null,
     error: slot.error,
     lastError: slot.lastError || null,
@@ -3443,6 +3578,8 @@ function clearIntro() {
 function startIntro(ticket, slot, totalSec) {
   clearIntro();
   prewarmedNextSlotKey = "";
+  prewarmedNextManifestKey = "";
+  streamResolveQuietUntil = 0;
   const sameTicket = Boolean(lastStageTicketId && lastStageTicketId === ticket.id);
   const source = isUsableFile(slot.file) ? "file" : "stream";
   ticket.status = "playing";
@@ -3467,6 +3604,7 @@ function startIntro(ticket, slot, totalSec) {
   removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   broadcast();
   applyBackgroundCachePolicy();
+  pumpDeferredSlotPreparations();
 
   introTimer = setTimeout(() => {
     introTimer = null;
@@ -3493,6 +3631,7 @@ function scheduleAdvance(delay = 0) {
 
 function advance({ immediate = false } = {}) {
   if (state.current || state.intro) return;
+  pumpDeferredSlotPreparations();
   const next = findNext();
   if (!next) {
     notePlaybackStopped();
@@ -3501,6 +3640,7 @@ function advance({ immediate = false } = {}) {
     return;
   }
   if (next.wait) {
+    pumpDeferredSlotPreparations();
     if (!advanceDeadline) {
       advanceDeadline = Date.now() + 120_000;
       saveState();
@@ -3555,7 +3695,12 @@ function startSlot(ticket, slot, { source } = {}) {
   ticket.startedAt = ticket.startedAt || state.current.startedAt;
   slot.status = "playing";
   slot.startedAt = state.current.startedAt;
-  if (mediaSource === "stream") cancelDownload(slot.videoId);
+  if (mediaSource === "stream") {
+    cancelDownload(slot.videoId);
+    streamResolveQuietUntil = Date.now() + STREAM_START_RESOLVE_GRACE_MS;
+  } else {
+    streamResolveQuietUntil = 0;
+  }
   standbyHlsQuietUntil = 0;
   removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   touchCacheFile(slot.file);
@@ -3569,6 +3714,7 @@ function startSlot(ticket, slot, { source } = {}) {
   saveState();
   broadcast();
   applyBackgroundCachePolicy();
+  pumpDeferredSlotPreparations();
 }
 
 function finishCurrent(nextStatus, message = "", { log = true } = {}) {
@@ -3578,6 +3724,8 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   const slot = ticket?.slots.find((item) => item.slotNo === current.slotNo);
   state.current = null;
   prewarmedNextSlotKey = "";
+  prewarmedNextManifestKey = "";
+  streamResolveQuietUntil = 0;
   pauseCacheAllowedAt = 0;
   standbyHlsQuietUntil = 0;
   notePlaybackStopped();
@@ -3609,6 +3757,7 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   pruneCache();
   saveState();
   broadcast();
+  pumpDeferredSlotPreparations();
   return ticket;
 }
 
@@ -3620,6 +3769,8 @@ function endTicketAs(status, reason) {
     : null;
   state.current = null;
   prewarmedNextSlotKey = "";
+  prewarmedNextManifestKey = "";
+  streamResolveQuietUntil = 0;
   pauseCacheAllowedAt = 0;
   standbyHlsQuietUntil = 0;
   notePlaybackStopped();
@@ -3631,6 +3782,7 @@ function endTicketAs(status, reason) {
 
   for (const slot of ticket.slots) {
     slot.prepareToken = null;
+    slot.streamDeferred = false;
     if (["ready", "playing", "preparing", "failed"].includes(slot.status)) {
       slot.status = "skipped";
     }
@@ -3647,6 +3799,7 @@ function endTicketAs(status, reason) {
   pruneCache();
   saveState();
   broadcast();
+  pumpDeferredSlotPreparations();
   return ticket;
 }
 
@@ -4477,6 +4630,7 @@ async function handleRequest(request, response) {
         thumbnail: "",
         file: null,
         status: "preparing",
+        streamDeferred: false,
         error: null,
         pending: null,
       })),
@@ -4531,7 +4685,10 @@ async function handleRequest(request, response) {
     }
 
     // Batalkan persiapan lagu awal yang masih berjalan; pengganti mengambil alih slot.
-    if (slot.status === "preparing") slot.prepareToken = null;
+    if (slot.status === "preparing") {
+      slot.prepareToken = null;
+      slot.streamDeferred = false;
+    }
     removeQueuedSlotCacheDownload(ticket.id, slotNo);
     if (slot.videoId && slot.videoId !== videoId) {
       const previousVideoId = slot.videoId;
@@ -4838,6 +4995,7 @@ async function handleRequest(request, response) {
     pauseCacheAllowedAt = Date.now() + PAUSE_CACHE_DELAY_MS;
     broadcastPlayback();
     // Lagu berhenti mengalir; jadwalkan pengisian cache setelah jeda singkat aman.
+    pumpDeferredSlotPreparations();
     pumpBackgroundCacheDownloads();
     return sendJson(response, 200, { ok: true, playback: playbackView() });
   }
@@ -4944,6 +5102,7 @@ async function handleRequest(request, response) {
     }
 
     slot.status = "removed";
+    slot.streamDeferred = false;
     slot.pending = null;
     slot.prepareToken = null;
     slot.file = null;
@@ -4986,6 +5145,7 @@ async function handleRequest(request, response) {
     pruneCache();
     saveState();
     broadcast();
+    pumpDeferredSlotPreparations();
     if (wasCurrent || wasIntro) {
       scheduleAdvance(400);
     } else if (!state.current) {
@@ -5043,6 +5203,10 @@ async function handleRequest(request, response) {
     });
     saveState();
     broadcast();
+    pumpDeferredSlotPreparations();
+    if (state.current && !state.current.paused) {
+      maybePrewarmUpcomingManifest();
+    }
     return sendJson(response, 200, { ok: true, moved: true });
   }
 
@@ -5066,6 +5230,7 @@ async function handleRequest(request, response) {
       logEvent("slot.skipped", { ticketId: ticket.id, number: ticket.number, slotNo: introSlotNo, title: slot?.title });
       saveState();
       broadcast();
+      pumpDeferredSlotPreparations();
       scheduleAdvance(400);
       return sendJson(response, 200, { ok: true });
     }
@@ -5091,6 +5256,7 @@ async function handleRequest(request, response) {
     } else {
       for (const slot of ticket.slots) {
         slot.prepareToken = null;
+        slot.streamDeferred = false;
         if (["ready", "preparing", "failed"].includes(slot.status)) slot.status = "skipped";
         slot.pending = null;
       }
@@ -5099,6 +5265,7 @@ async function handleRequest(request, response) {
       logEvent("ticket.no_show", { ticketId: ticket.id, number: ticket.number });
       saveState();
       broadcast();
+      pumpDeferredSlotPreparations();
       scheduleAdvance(400);
     }
     return sendJson(response, 200, { ok: true });
@@ -5118,6 +5285,7 @@ async function handleRequest(request, response) {
     } else {
       for (const slot of ticket.slots) {
         slot.prepareToken = null;
+        slot.streamDeferred = false;
         if (["ready", "preparing", "failed"].includes(slot.status)) slot.status = "skipped";
         slot.pending = null;
       }
@@ -5126,6 +5294,7 @@ async function handleRequest(request, response) {
       logEvent("ticket.void", { ticketId: ticket.id, number: ticket.number });
       saveState();
       broadcast();
+      pumpDeferredSlotPreparations();
       scheduleAdvance(400);
     }
     return sendJson(response, 200, { ok: true });
@@ -5323,6 +5492,8 @@ async function handleRequest(request, response) {
     }
     clearIntro();
     prewarmedNextSlotKey = "";
+    prewarmedNextManifestKey = "";
+    streamResolveQuietUntil = 0;
     pauseCacheAllowedAt = 0;
     standbyHlsQuietUntil = 0;
     clearHlsSegmentVideoCache();
@@ -5404,6 +5575,7 @@ async function handleRequest(request, response) {
 
 recoverAfterRestart();
 pruneCache();
+pumpDeferredSlotPreparations();
 
 if (
   state.tickets.some(
