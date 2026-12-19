@@ -696,7 +696,7 @@ function recoverAfterRestart() {
   }
   for (const track of state.bgm.tracks || []) {
     if (track.status === "preparing") {
-      if (isUsableFile(track.file)) {
+      if (isUsableBgmFile(track.file)) {
         track.status = "ready";
       } else {
         track.status = "failed";
@@ -783,10 +783,24 @@ function isUsableFile(file) {
   }
 }
 
+function isUsableBgmFile(file) {
+  if (!file) return false;
+  try {
+    return fs.statSync(file).size > 32_000;
+  } catch {
+    return false;
+  }
+}
+
 const MEDIA_TYPES = {
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
   ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".opus": "audio/ogg",
+  ".ogg": "audio/ogg",
 };
 
 function mediaType(file) {
@@ -2150,6 +2164,7 @@ function touchCacheFile(filePath) {
 function getProtectedCache() {
   const paths = new Set();
   const ids = new Set(downloads.keys());
+  for (const videoId of bgmDownloads.keys()) ids.add(videoId);
   for (const ticket of state.tickets) {
     if (!["waiting", "playing"].includes(ticket.status)) continue;
     for (const slot of ticket.slots || []) {
@@ -2167,6 +2182,9 @@ function getProtectedCache() {
   return { paths, ids };
 }
 
+const CACHE_VIDEO_EXTS = [".mp4", ".webm", ".mkv", ".m4v", ".m4a", ".opus", ".ogg", ".mp3"];
+const BGM_AUDIO_EXTS = [".m4a", ".webm", ".opus", ".ogg", ".mp3", ".mp4"];
+
 function listCacheVideoFiles() {
   const files = [];
   let names = [];
@@ -2177,7 +2195,7 @@ function listCacheVideoFiles() {
   }
   for (const name of names) {
     const ext = path.extname(name).toLowerCase();
-    if (![".mp4", ".m4v", ".webm"].includes(ext)) continue;
+    if (!CACHE_VIDEO_EXTS.includes(ext)) continue;
     const file = path.join(CACHE_DIR, name);
     try {
       const stat = fs.statSync(file);
@@ -2185,7 +2203,7 @@ function listCacheVideoFiles() {
       files.push({
         file,
         name,
-        videoId: path.basename(name, ext),
+        videoId: path.basename(name, ext).replace(/\.bgm$/, ""),
         size: stat.size,
         mtimeMs: stat.mtimeMs,
       });
@@ -2242,6 +2260,7 @@ function pruneCache({ forceClear = false } = {}) {
 }
 
 const downloads = new Map();
+const bgmDownloads = new Map();
 
 // Satu kegagalan unduhan (mis. URL format terpilih ditolak 403 oleh
 // YouTube) tidak boleh menggagalkan lagu: yt-dlp tidak pindah format
@@ -2301,30 +2320,76 @@ function cleanStalePartials(videoId) {
 }
 
 function findUsableCacheFile(videoId) {
-  const target = path.join(CACHE_DIR, `${videoId}.mp4`);
-  if (isUsableFile(target)) return target;
-  let names = [];
-  try {
-    names = fs.readdirSync(CACHE_DIR);
-  } catch {
-    return "";
+  if (!videoId || !VIDEO_ID_RE.test(videoId)) return "";
+  for (const ext of CACHE_VIDEO_EXTS) {
+    const target = path.join(CACHE_DIR, `${videoId}${ext}`);
+    if (isUsableFile(target)) return target;
   }
-  const match = names.find(
-    (name) =>
-      name.startsWith(`${videoId}.`) &&
-      !name.endsWith(".part") &&
-      !name.endsWith(".ytdl") &&
-      !/\.f\d+\./.test(name) &&
-      isUsableFile(path.join(CACHE_DIR, name)),
-  );
-  return match ? path.join(CACHE_DIR, match) : "";
+  return "";
 }
 
 function hasUsableDownload(videoId) {
   return Boolean(findUsableCacheFile(videoId));
 }
 
+function cleanStaleBgmPartials(videoId) {
+  let names = [];
+  try {
+    names = fs.readdirSync(CACHE_DIR);
+  } catch {
+    return;
+  }
+  const prefix = `${videoId}.bgm.`;
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue;
+    const ext = path.extname(name).toLowerCase();
+    let stale = /\.(part|ytdl)$/i.test(name) || /\.f\d+\./.test(name);
+    if (!stale && BGM_AUDIO_EXTS.includes(ext)) {
+      stale = !isUsableBgmFile(path.join(CACHE_DIR, name));
+    }
+    if (!stale) continue;
+    try {
+      fs.unlinkSync(path.join(CACHE_DIR, name));
+    } catch {
+      // Abaikan file yang sedang dikunci proses lain.
+    }
+  }
+}
+
+function findUsableBgmCacheFile(videoId) {
+  if (!videoId || !VIDEO_ID_RE.test(videoId)) return "";
+  for (const ext of BGM_AUDIO_EXTS) {
+    const target = path.join(CACHE_DIR, `${videoId}.bgm${ext}`);
+    if (isUsableBgmFile(target)) return target;
+  }
+  return findUsableCacheFile(videoId);
+}
+
 const activeDownloadStates = new Map();
+const activeBgmDownloadStates = new Map();
+
+function bgmDownloadAttempts() {
+  return [
+    { format: "ba[ext=m4a]/ba[ext=webm]/ba", extra: [] },
+    { format: "ba[ext=m4a]/ba[ext=webm]/ba", extra: ["--extractor-args", "youtube:player_client=visionos"] },
+    { format: "ba/b[height<=360]/b", extra: [] },
+  ];
+}
+
+function cancelBgmDownload(videoId) {
+  if (!videoId) return;
+  const active = activeBgmDownloadStates.get(videoId);
+  if (!active) return;
+  active.cancelled = true;
+  rejectCancelledDownloadWaiters();
+  for (const child of active.children) {
+    try {
+      child.kill();
+    } catch {
+      // Abaikan proses yang sudah selesai.
+    }
+  }
+}
 
 function createCancelledDownloadError() {
   const error = new Error("Unduhan dihentikan.");
@@ -2514,6 +2579,86 @@ function ensureDownload(videoId, { background = false } = {}) {
     if (activeDownloadStates.get(videoId) === state) activeDownloadStates.delete(videoId);
   });
   downloads.set(videoId, promise);
+  return promise;
+}
+
+function ensureBgmDownload(videoId, { throttled = false } = {}) {
+  if (bgmDownloads.has(videoId)) {
+    return bgmDownloads.get(videoId);
+  }
+  const dlState = { cancelled: false, children: new Set(), background: Boolean(throttled) };
+  activeBgmDownloadStates.set(videoId, dlState);
+  const promise = (async () => {
+    const existing = findUsableBgmCacheFile(videoId);
+    if (existing) {
+      touchCacheFile(existing);
+      return existing;
+    }
+
+    await acquireDownloadSlot(dlState);
+    try {
+      const template = path.join(CACHE_DIR, `${videoId}.bgm.%(ext)s`);
+      const attempts = bgmDownloadAttempts();
+      let lastError = null;
+
+      for (let attempt = 0; attempt < attempts.length; attempt += 1) {
+        if (dlState.cancelled) break;
+        if (attempt > 0) cleanStaleBgmPartials(videoId);
+        try {
+          await runTrackedYtDlp(
+            dlState,
+            [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--retries",
+              "4",
+              "--fragment-retries",
+              "4",
+              "--concurrent-fragments",
+              "4",
+              "-f",
+              attempts[attempt].format,
+              ...(throttled && BG_CACHE_LIMIT_RATE ? ["--limit-rate", BG_CACHE_LIMIT_RATE] : []),
+              ...attempts[attempt].extra,
+              "-o",
+              template,
+              `https://www.youtube.com/watch?v=${videoId}`,
+            ],
+            { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
+          );
+          if (dlState.cancelled) break;
+          if (!findUsableBgmCacheFile(videoId)) {
+            throw new Error("Hasil unduhan audio tidak ditemukan atau tidak utuh.");
+          }
+          lastError = null;
+          break;
+        } catch (error) {
+          if (dlState.cancelled || error?.cancelled) break;
+          lastError = error;
+          if (attempt < attempts.length - 1) await sleepMs(1500);
+        }
+      }
+      if (dlState.cancelled) {
+        throw createCancelledDownloadError();
+      }
+      if (lastError) {
+        cleanStaleBgmPartials(videoId);
+        throw new Error(friendlyYtError(lastError));
+      }
+
+      const finalPath = findUsableBgmCacheFile(videoId);
+      if (!finalPath) throw new Error("Hasil unduhan audio tidak ditemukan atau tidak utuh.");
+      touchCacheFile(finalPath);
+      pruneCache();
+      return finalPath;
+    } finally {
+      releaseDownloadSlot();
+    }
+  })().finally(() => {
+    bgmDownloads.delete(videoId);
+    if (activeBgmDownloadStates.get(videoId) === dlState) activeBgmDownloadStates.delete(videoId);
+  });
+  bgmDownloads.set(videoId, promise);
   return promise;
 }
 
@@ -3287,7 +3432,7 @@ function findBgmTrack(trackId) {
 }
 
 function getReadyBgmTracks() {
-  return ensureBgm().tracks.filter((item) => item.status === "ready" && isUsableFile(item.file));
+  return ensureBgm().tracks.filter((item) => item.status === "ready" && isUsableBgmFile(item.file));
 }
 
 function getActiveBgmTrack() {
@@ -3357,8 +3502,8 @@ async function prepareBgmTrack(trackId, videoId) {
     saveState();
     broadcast();
 
-    const file = await ensureDownload(meta.videoId, {
-      background: Boolean(state.current || state.intro),
+    const file = await ensureBgmDownload(meta.videoId, {
+      throttled: Boolean(state.current || state.intro),
     });
     if (!findBgmTrack(trackId)) return;
     Object.assign(track, {
@@ -3374,7 +3519,7 @@ async function prepareBgmTrack(trackId, videoId) {
     broadcast();
   } catch (error) {
     const still = findBgmTrack(trackId);
-    if (!still) return;
+    if (!still || error?.cancelled) return;
     still.status = "failed";
     still.error = cleanError(error);
     saveState();
@@ -5383,7 +5528,14 @@ async function handleRequest(request, response) {
     const idx = bgm.tracks.findIndex((item) => item.id === id);
     if (idx < 0) return sendJson(response, 404, { error: "Lagu musik latar tidak ditemukan." });
     const wasActive = getActiveBgmTrack()?.id === id;
+    const removedTrack = bgm.tracks[idx];
     bgm.tracks.splice(idx, 1);
+    if (
+      removedTrack?.videoId &&
+      !bgm.tracks.some((item) => item.videoId === removedTrack.videoId)
+    ) {
+      cancelBgmDownload(removedTrack.videoId);
+    }
     if (!getReadyBgmTracks().length) {
       bgm.enabled = false;
       bgm.activeIndex = 0;
