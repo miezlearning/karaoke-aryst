@@ -425,6 +425,12 @@ function activateTab(tabName) {
       item.panel.hidden = !selected;
     }
   }
+  if (activeName === "history" && historyDirty && latest) {
+    renderHistory(latest);
+  }
+  if (activeName === "events" && eventsDirty && latest) {
+    renderEvents(latest);
+  }
 }
 
 function paintTableSelection(table) {
@@ -1613,17 +1619,19 @@ function formatClockTime(iso) {
 }
 
 function renderHistory(state) {
-  if (!state.history.length) {
-    els.historyList.innerHTML = '<p class="muted">Belum ada tiket selesai pada sesi ini</p>';
+  if (els.workspace?.dataset.tab && els.workspace.dataset.tab !== "history") {
+    historyDirty = true;
     return;
   }
-
-  els.historyList.innerHTML = state.history
-    .slice(0, 16)
-    .map((ticket) => {
-      const songs = (ticket.slots || []).map((s) => s.title).filter(Boolean).join(" / ");
-      const time = formatClockTime(ticket.finishedAt || ticket.createdAt);
-      return `
+  historyDirty = false;
+  const html = !state.history.length
+    ? '<p class="muted">Belum ada tiket selesai pada sesi ini</p>'
+    : state.history
+        .slice(0, 16)
+        .map((ticket) => {
+          const songs = (ticket.slots || []).map((s) => s.title).filter(Boolean).join(" / ");
+          const time = formatClockTime(ticket.finishedAt || ticket.createdAt);
+          return `
         <div class="log-row">
           <span class="log-num">${padNumber(ticket.number)}</span>
           <div class="log-main">
@@ -1634,25 +1642,30 @@ function renderHistory(state) {
           <span class="log-time">${escapeHtml(time)}</span>
         </div>
       `;
-    })
-    .join("");
+        })
+        .join("");
+  if (html === lastHistoryHtml) return;
+  lastHistoryHtml = html;
+  els.historyList.innerHTML = html;
 }
 
 function renderEvents(state) {
-  if (!state.events.length) {
-    els.eventList.innerHTML = '<p class="muted">Belum ada aktivitas tercatat</p>';
+  if (els.workspace?.dataset.tab && els.workspace.dataset.tab !== "events") {
+    eventsDirty = true;
     return;
   }
-
-  els.eventList.innerHTML = state.events
-    .slice(-16)
-    .reverse()
-    .map((event) => {
-      const label = EVENT_LABEL[event.type] || event.type;
-      const num = event.number ? padNumber(event.number) : "Sistem";
-      const detail = event.title || event.error || event.message || event.label || "";
-      const time = formatClockTime(event.at);
-      return `
+  eventsDirty = false;
+  const html = !state.events.length
+    ? '<p class="muted">Belum ada aktivitas tercatat</p>'
+    : state.events
+        .slice(-16)
+        .reverse()
+        .map((event) => {
+          const label = EVENT_LABEL[event.type] || event.type;
+          const num = event.number ? padNumber(event.number) : "Sistem";
+          const detail = event.title || event.error || event.message || event.label || "";
+          const time = formatClockTime(event.at);
+          return `
         <div class="log-row">
           <span class="log-num">${escapeHtml(num)}</span>
           <div class="log-main">
@@ -1662,8 +1675,11 @@ function renderEvents(state) {
           <span class="log-time">${escapeHtml(time)}</span>
         </div>
       `;
-    })
-    .join("");
+        })
+        .join("");
+  if (html === lastEventsHtml) return;
+  lastEventsHtml = html;
+  els.eventList.innerHTML = html;
 }
 
 function openReplace(ticketId, slotNo) {
