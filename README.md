@@ -1,207 +1,258 @@
-# Karaoke Queue
+<div align="center">
+  <img src="public/karist-logo.svg" alt="Logo Karist" width="64" height="64" />
+  <h1>Karist</h1>
+  <p>Aplikasi antrian karaoke lokal, layar TV panggung, dan panel operator LAN tanpa dependensi npm (<code>node:http</code> murni).</p>
+  <p>
+    <a href="#arsitektur-sistem">Arsitektur</a> ·
+    <a href="#spesifikasi-perangkat">Spesifikasi</a> ·
+    <a href="#apa-saja-yang-sudah-dibangun">Fitur</a> ·
+    <a href="#catatan-lapangan--masalah-yang-pernah-ditemui">Catatan Lapangan</a> ·
+    <a href="#instalasi--menjalankan">Instalasi</a> ·
+    <a href="#referensi-teknis">Referensi Teknis</a>
+  </p>
+</div>
 
-Aplikasi antrian karaoke lokal dengan playback langsung dari YouTube memakai `yt-dlp`, tanpa iklan dan tanpa dependensi npm (`node:http` native). Dirancang mengikuti panduan visual di [DESIGN.md](DESIGN.md) dengan mode tema gelap dan terang di konsol operator.
+> [!WARNING]
+> Mengambil stream YouTube langsung melanggar Terms of Service YouTube, dan perilaku player atau signature di sisi YouTube bisa berubah sewaktu-waktu. Untuk pemakaian komersial, Karist bukan lisensi pertunjukan publik: pastikan konten atau lisensi karaoke venue Anda sudah sesuai ketentuan hukum yang berlaku.
 
-## Peringatan penting
+## Arsitektur Sistem
 
-- Mengambil stream YouTube langsung melanggar Terms of Service YouTube.
-- YouTube bisa mengubah player, PO token, atau signature kapan saja. Prototype ini bisa rusak sewaktu-waktu.
-- Untuk venue komersial, ini bukan lisensi pertunjukan publik. Gunakan konten yang kamu punya haknya, atau lisensi karaoke yang sesuai.
-- Jangan jadikan jalur ini fondasi produk yang dijual ke banyak venue tanpa keputusan hukum dan operasional yang jelas.
+Karist berjalan penuh di satu komputer lokal sebagai server HTTP dan pemroses media. Tablet operator dan ponsel tamu terhubung lewat Wi-Fi LAN yang sama, sementara layar TV menampilkan output video terpisah lewat jendela browser ringan.
 
-## Yang sudah jalan
+```mermaid
+flowchart LR
+  subgraph LAN["Perangkat di Wi-Fi LAN"]
+    OP["Tablet Operator ('/', PWA, sesi 30 hari)"]
+    GUEST["Tamu Pilih Lagu ('/pilih')"]
+  end
 
-- Satu kertas = satu tiket = satu nomor antrian.
-- Satu tiket berisi 1 atau 2 lagu.
-- Lagu diunduh lewat `yt-dlp`, digabung dengan `ffmpeg`, lalu diputar di browser.
-- Ganti lagu ke-2 saat lagu ke-1 sedang diputar, tanpa mengubah nomor antrian.
-- Ganti lagu saat masih menunggu, termasuk saat unduhan awal belum selesai.
-- Skip lagu, no-show, batalkan tiket, reset sesi.
-- Kontrol player dari operator: jeda/lanjutkan, seek lewat slider atau tombol −5/+5 detik, ulang dari awal, volume dan mute TV, progres lagu (berjalan/sisa), status koneksi layar, dan info lagu berikutnya. Pintasan keyboard saat tidak sedang mengetik: `Space` jeda/lanjut, `←`/`→` mundur/maju 5 detik, `R` ulang dari awal.
-- Pilihan meja berupa tombol, bukan input teks. Ada opsi nama meja lain untuk meja khusus.
-- Pencarian YouTube di operator: tombol **Cari** di lagu 1, lagu 2, dan dialog ganti lagu. Hasil tampil sebagai daftar dengan thumbnail, judul, dan durasi. Ada filter nada **Semua / Pria / Wanita**.
-- Layar TV terpisah. Kartu now playing hanya muncul sebentar di awal lagu; kartu lagu berikutnya muncul di 20 detik terakhir dan menampilkan nomor, meja, serta judul lagu berikutnya.
-- State disimpan di `data/state.json`, jadi tahan restart — termasuk posisi lagu, status jeda, volume, dan mute. Layar TV melapor tiap detik, jadi refresh atau buka ulang `/display` (bahkan dari browser/perangkat lain) melanjutkan dari posisi terakhir, bukan dari awal.
-- Media disajikan dengan dukungan HTTP range, jadi bisa di-seek.
-- Update realtime lewat SSE.
+  subgraph PC["Komputer Server / AIO Windows"]
+    SRV["server.js (node:http, batas heap 384 MB)"]
+    YTDLP["yt-dlp.exe + ffmpeg"]
+    STATE["data/state.json & cache/"]
+    TVWIN["Ungoogled Chromium / Edge ('/display', mode app)"]
+  end
 
-## Bedanya dengan Stream Tube
+  subgraph OUT["Output Panggung"]
+    TV["Layar TV (HDMI)"]
+    AUD["Speaker / Mixer (kabel AUX atau USB)"]
+  end
 
-Stream Tube memakai Rust + GPUI + libmpv dan memutar stream adaptif langsung. Prototype ini memakai `yt-dlp` untuk mengunduh file MP4 lokal lebih dulu, lalu browser memutar file itu.
+  OP -->|"REST + SSE realtime"| SRV
+  GUEST -->|"Cari & kirim lagu"| SRV
+  SRV --> YTDLP
+  SRV --> STATE
+  SRV -->|"HLS adaptif + SSE"| TVWIN
+  TVWIN --> TV
+  TVWIN --> AUD
+```
 
-Kenapa begitu:
+## Spesifikasi Perangkat
 
-- Browser tidak perlu menangani DASH/HLS dan sinkronisasi video/audio terpisah.
-- Lebih stabil untuk demo dan antrian.
-- Bisa di-seek, di-pause, dan overlay UI lebih mudah.
-- Tetap tanpa iklan karena yang diambil adalah file stream, bukan halaman YouTube.
+Rangkuman di bawah disusun dari hasil uji coba langsung di komputer Lenovo All-in-One RAM 4 GB serta simulasi beban antrian penuh.
 
-Kalau nanti butuh true streaming, player bisa diganti ke adapter `mpv` tanpa mengubah model antrian.
+| Komponen | Minimum (teruji) | Rekomendasi |
+| :--- | :--- | :--- |
+| Perangkat server & TV | PC / All-in-One Windows 10/11 64-bit | PC khusus server dengan output HDMI ke TV |
+| RAM | 4 GB (mode `LOW_MEM_HOST` aktif otomatis untuk RAM <= 6 GB)[^1] | 8 GB atau lebih |
+| Penyimpanan | HDD/SSD dengan minimal 5 GB ruang kosong | SSD dengan 20 GB ruang kosong |
+| Browser layar TV | Ungoogled Chromium portabel (`tools/browser/chrome.exe`) atau Edge dengan `--renderer-process-limit=2` | Ungoogled Chromium portabel terpasang dari `1-setup.bat` |
+| Perangkat operator | Browser modern di tablet atau HP lewat LAN (mode `[1] Server saja` di PC) | Tablet khusus di meja kasir/operator dengan pintasan layar utama (PWA) |
+| Jalur audio & mic | Speaker/mixer terhubung langsung via kabel | Kabel AUX 3.5 mm atau USB audio (hindari Bluetooth jika memakai mic eksternal/wireless) |
+| Jaringan | Wi-Fi stabil 10 Mbps+ di satu LAN | Kabel LAN untuk PC server + Wi-Fi 5 GHz untuk tablet operator & tamu |
+| Resolusi video | 720p H.264 (`avc1`), cache latar nonaktif[^2] | 720p atau 1080p H.264 sesuai koneksi venue |
 
-## Kebutuhan
+> [!TIP]
+> Jika Anda memakai mic fisik atau mic wireless yang tersambung ke speaker/mixer, gunakan **kabel AUX 3.5 mm atau USB audio** dari PC ke sound system. Koneksi Bluetooth di PC All-in-One berbagi pita frekuensi dan penjadwalan audio dengan perangkat nirkabel sehingga nada mic mudah terdengar naik-turun saat sistem sibuk.
 
-- Node.js 20 atau lebih baru.
-- `ffmpeg` di `PATH`.
-- `yt-dlp.exe` di folder `tools/`, atau set `YTDLP_PATH`.
-- Koneksi internet saat menyiapkan lagu.
+### Hasil Uji Beban Simulasi RAM 4 GB
 
-## Instalasi di komputer baru (rekomendasi)
+Pengujian dijalankan terhadap salinan terisolasi `server.js` (`LOW_MEM_HOST = true`, batas heap Node.js `384 MB`), `navigator.deviceMemory = 4`, CPU throttle `2x`, `--renderer-process-limit=2`, 30 tiket riwayat awal, dan pemutaran video karaoke 720p H.264 aktif.
 
-Untuk komputer venue yang masih polos (belum ada Node.js/ffmpeg/Git/winget sama sekali), cukup:
+| Tahap uji | Memori Node.js | Memori Browser (proses) | JS Heap Display | JS Heap Operator |
+| :--- | ---: | ---: | ---: | ---: |
+| Baseline (siaga) | 47.9 MB | 584.8 MB (9 proses) | 1.7 MB | 0.9 MB |
+| Puncak (13 tiket aktif, 18 slot `deferred`, video aktif) | 59.4 MB | 715.5 MB (10 proses) | 2.6 MB | 1.3 MB |
+| Setelah skip lagu, skip meja, dan buka/filter Rekap Meja | 61.5 MB | 738.5 MB (9 proses) | 2.2 MB | 1.2 MB |
 
-1. Unduh repo ini (bisa lewat tombol **Code → Download ZIP** di GitHub tanpa perlu Git), lalu ekstrak di folder pilihan, misalnya `C:\karaoke`.
-2. Klik dua kali **`1-setup.bat`** — sekali saja. Script ini bekerja **tanpa `winget` dan tanpa `git`**: bila `winget` tidak ada, otomatis mengunduh Node.js LTS resmi (atau versi portabel ke `tools\node\` bila tanpa izin admin), mengunduh ffmpeg resmi (atau memakai salinan lokal yang sudah ada), mengunduh `yt-dlp.exe`, dan membuat shortcut **Operator Karaoke** + **Layar TV Karaoke** di Desktop. Karena server kini berjalan dengan Node.js murni (zero-dependency), tidak perlu `npm install`.
-3. Klik dua kali **`2-mulai.bat`** setiap acara. Server berjalan di jendela itu (jangan ditutup selama acara) dan browser operator terbuka otomatis.
-4. Untuk memperbarui aplikasi di kemudian hari tanpa perlu Git, klik dua kali **`3-update.bat`** (file di `data/`, `cache/`, `tools/`, dan `node_modules/` tetap aman).
+Catatan hasil yang terukur pada pengujian tersebut (`chrome.exe`, `task-2504`):
 
-Catatan: aplikasi ini tidak bisa dipindah ke GitHub Pages atau Vercel. Keduanya adalah hosting statis/serverless, sedangkan aplikasi butuh server lokal yang berjalan terus-menerus, menjalankan `yt-dlp`/`ffmpeg`, mengunduh lagu di background (bisa bermenit-menit), menyimpan antrean, dan melayani file video. Hosting statis/serverless hanya cocok sebagai halaman unduhan menuju repo/release ini.
+- Pemutaran di bawah serbuan 12 tiket baru (22 lagu) tetap berjalan `3.75` ke `7.77` detik (`4.02` detik dalam `4` detik).
+- Seek ke detik `45` langsung berlanjut di `48.54` detik (`paused: false`), jeda dan lanjut merespons normal, dan bel panggilan tampil tanpa gaya merah error.
+- Skip lagu ke slot berikutnya (`1.23` detik) dan skip meja ke tiket berikutnya (`1.19` detik) masing-masing tetap menjaga `activeDecoders: 1` dengan `readyState: 4`.
+- Tab `Rekap Meja` merender `10` kartu meja, filter `Meja 1` menyaring menjadi `1` kartu, dan tab Antrian memuat `12` kartu tiket dengan overflow horizontal `0 px`.
+- Jumlah `decodeErrors: 0`, `maxDecoders: 1`, `helpers: 0`, serta nol exception atau console error di Display maupun Operator.
 
-Tips hemat unduhan: kalau internet di lokasi pelan, salin folder `bin` dari ffmpeg yang sudah terpasang di komputer lain ke `tools\ffmpeg\bin\` atau `C:\ffmpeg\bin\` (seluruh isi folder, termasuk file `.dll` — jangan hanya `ffmpeg.exe`), lalu jalankan `1-setup.bat`. Baik `1-setup.bat` maupun `2-mulai.bat` otomatis mendeteksi salinan tersebut (atau `ffmpeg` yang sudah ada di `PATH`) dan melewati unduhan ffmpeg. Hal yang sama berlaku untuk `yt-dlp.exe`: letakkan di `tools/` dan setup akan memakainya langsung.
+## Apa Saja yang Sudah Dibangun
 
-## Menjalankan manual (komputer dev)
+| Area | Kemampuan utama |
+| :--- | :--- |
+| Antrian & panggung | Satu tiket per meja berisi 1 sampai 2 lagu, ganti lagu 1 atau 2 kapan saja tanpa mengubah nomor, naik/turun urutan, skip lagu, skip meja, no-show, batalkan tiket, bel panggilan ke TV, state tahan restart di `data/state.json`, serta pembaruan realtime lewat SSE. |
+| Pemutaran & mesin HLS | Streaming adaptif lewat `Hls.js` dengan prioritas codec H.264 (`avc1`) 720p di host RAM rendah, lookahead adaptif dengan penandaan slot `deferred`, manifest prewarm, prioritas proses `yt-dlp` rendah dan throttle cache latar, pemulihan otomatis 1x saat terjadi `PIPELINE_ERROR_DECODE`, mode 1 decoder aktif (`LOW_MEM_DISPLAY`) yang melepas deck lama sebelum memasang stream baru, serta stall watchdog. |
+| Layar TV (jarak 10 sampai 20 m) | Tema gelap grafit dengan aksen lime dan tipografi besar agar terbaca dari jauh, showcase piringan vinyl berputar untuk musik latar, hitung mundur transisi meja dan lagu yang bisa diatur dari Pengaturan, dock ticker pintar, pencerminan pencarian lagu operator ke TV, dan tombol `Aktifkan Layar` jarak jauh dari panel operator. |
+| Musik latar (BGM) | Mode streaming audio-only (profil `visionos` dengan fallback proxy), mendukung video panjang hingga 6 jam (`H:MM:SS`), retry otomatis dari posisi terakhir jika putus di tengah, serta transisi halus saat panggung kosong atau mulai ada antrian. |
+| Operator & tablet ramah lansia | Mode teks besar, tombol stepper besar, pencegahan keluar tidak sengaja pada tombol Back browser, manifest PWA mandiri (`manifest-operator.webmanifest` dan `manifest-pilih.webmanifest`), sesi login 30 hari, halaman tamu `/pilih`, dan tab **Rekap Meja** terpadu dengan urutan natural (`Meja 1` sampai `Meja 10`), filter per meja, serta salin teks rekap per meja atau seluruh sesi. |
+| Setup & launcher | `1-setup.bat` mengecek dulu komponen yang sudah ada (`[ADA]` / `[BELUM ADA]`) untuk Node.js portabel, `ffmpeg`, `yt-dlp.exe`, dan Ungoogled Chromium portabel (`tools/browser/`). `Mulai-Karist.bat` memberi pilihan 3 mode mulai tanpa memaksa unduh browser saat acara, menjalankan server dengan `--max-old-space-size=384`, dilengkapi `3-update.bat` dan `Lihat-Kode-Akses.bat`. |
 
-Prasyarat: Node.js 20+, `ffmpeg` di PATH, `yt-dlp.exe` di `tools/`.
+## Catatan Lapangan & Masalah yang Pernah Ditemui
+
+| Gejala di lapangan | Akar masalah | Solusi di Karist atau operasional |
+| :--- | :--- | :--- |
+| Nada mic fisik naik-turun atau tidak stabil | Speaker tersambung ke PC AIO lewat Bluetooth saat mic dipakai bersamaan | Pindahkan jalur audio speaker/mixer ke kabel AUX 3.5 mm atau USB audio. |
+| `PIPELINE_ERROR_DECODE` dan pesan memori habis (`Out of Memory`) | Host RAM 4 GB menjalankan browser berat, dua decoder video sekaligus, dan codec berat | Mode `LOW_MEM_HOST` aktif otomatis, prioritas H.264 `avc1` 720p, Ungoogled Chromium portabel dengan `--renderer-process-limit=2`, batas heap Node `384 MB`, pelepasan deck lama sebelum memasang stream baru, serta retry otomatis 1x saat decode error. |
+| Video tersendat saat menambah antrian baru, seek, atau transisi | Proses `yt-dlp` dan unduhan latar berebut CPU dan bandwidth dengan stream aktif | Prioritas proses `yt-dlp` diturunkan, unduhan latar diberi batas laju (`BG_CACHE_LIMIT_RATE`), dan persiapan lagu di luar jendela lookahead ditunda sebagai slot `deferred`. |
+| Musik latar lama disiapkan dan boros penyimpanan | Kompilasi musik latar atau audio panjang hingga beberapa jam diunduh penuh sebelum diputar | BGM diubah menjadi streaming-first khusus audio-only hingga batas durasi 6 jam, dengan retry dari posisi terakhir bila koneksi putus. |
+| Layar TV diam di `readyState: 0` saat tab `/display` tertutup tab lain | Chromium menunda `sourceopen` MediaSource pada tab tersembunyi (`visibilityState: "hidden"`)[^3] | Buka `/display` di jendela terpisah yang selalu terlihat di layar TV (bukan di tab belakang). |
+| Operator lansia bingung saat tidak sengaja menekan tombol Back atau sesi keluar | Navigasi browser tablet biasa dan masa sesi login terlalu singkat | Tambahkan penjaga tombol Back, manifest PWA terpisah agar tampil seperti aplikasi, mode teks besar, dan sesi perangkat 30 hari. |
+| Rekap lagu per meja terpecah di daftar riwayat | Riwayat ditampilkan per tiket, bukan dikelompokkan berdasarkan meja | Satukan ke tab **Rekap Meja** dengan penggabungan otomatis per meja, hitungan lagu diputar/aktif/dilewati, filter meja, dan tombol salin teks. |
+| Layar TV menampilkan blok putih 1/3 sisi kanan dan garis vertikal tipis | Gangguan perangkat keras panel TV (T-Con, kabel LVDS/COF, atau panel), bukan RAM PC atau Karist | Periksa kabel HDMI, coba TV/monitor lain, atau jadwalkan servis panel TV. |
+
+> [!IMPORTANT]
+> Di PC dengan RAM 4 GB, patuhi dua aturan operasional ini: selalu buka **hanya satu** jendela `/display` yang aktif, dan biarkan jendela tersebut **tetap terlihat** (bukan tertutup di tab belakang). Saat memakai tablet untuk operator, pilih mode `[1] Server saja` di `Mulai-Karist.bat`.
+
+## Instalasi & Menjalankan
+
+1. Unduh repository ini (lewat **Code -> Download ZIP** di GitHub atau `git clone`), lalu ekstrak ke folder tanpa path yang rumit, misalnya `C:\Karist`.
+2. Jalankan **`1-setup.bat`** sekali saja. Skrip memeriksa komponen yang sudah ada terlebih dahulu (`[ADA]` / `[BELUM ADA]`), lalu hanya mengunduh yang belum tersedia: Node.js portabel (jika belum ada di sistem), `ffmpeg`, `yt-dlp.exe`, dan Ungoogled Chromium portabel ke `tools\browser\`.
+3. Setiap kali acara mulai, jalankan **`Mulai-Karist.bat`** dan pilih salah satu mode:
+   - `[1] Server saja (Hemat RAM - Operator di Tablet)`: paling ringan untuk PC RAM 4 GB.
+   - `[2] Server + Buka Panel Operator di PC ini`: menjalankan server sekaligus membuka konsol operator.
+   - `[3] Server + Buka Layar TV saja di PC ini`: menjalankan server sekaligus membuka `/display` dalam mode jendela aplikasi.
+4. Untuk melihat kode akses operator atau perangkat baru, jalankan **`Lihat-Kode-Akses.bat`**.
+5. Untuk memperbarui aplikasi di kemudian hari tanpa menghapus `data/`, `cache/`, atau `tools/`, jalankan **`3-update.bat`**.
+
+<details>
+<summary>Menjalankan manual (pengembang) & tips hemat kuota</summary>
+
+Prasyarat manual: Node.js 20+, `ffmpeg` di `PATH` atau `tools\ffmpeg\bin\`, dan `yt-dlp.exe` di `tools\`.
 
 ```powershell
 cd "C:\Users\Miez\Documents\Programming\Karaoke System"
-node server.js
+node --max-old-space-size=384 server.js
 ```
 
-Buka:
+Alamat default:
 
-- Operator: http://localhost:3000
-- Layar TV: http://localhost:3000/display
+- Operator: `http://localhost:3000`
+- Layar TV: `http://localhost:3000/display`
+- Pilih lagu tamu (LAN): `http://<IP-LAN-PC>:3000/pilih`
 
-Di layar TV, klik **Aktifkan layar** sekali. Ini diperlukan browser untuk mengizinkan autoplay.
+Kalau internet venue lambat, salin folder `bin` milik `ffmpeg` (beserta seluruh file `.dll`, bukan hanya `ffmpeg.exe`) ke `tools\ffmpeg\bin\` atau `C:\ffmpeg\bin\`, dan salin `yt-dlp.exe` ke `tools\`. Skrip `1-setup.bat` dan `Mulai-Karist.bat` akan langsung mendeteksinya dan melewati unduhan.
 
-Kalau `yt-dlp` belum ada:
+Aplikasi ini tidak bisa dipindah ke GitHub Pages atau Vercel karena membutuhkan server lokal yang terus menyala untuk menjalankan `yt-dlp`/`ffmpeg`, menyimpan state antrian, melayani SSE realtime, dan menyalurkan segmen video HLS.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-ytdlp.ps1
-```
+</details>
 
-Atau letakkan manual `yt-dlp.exe` di `tools/`.
+## Referensi Teknis
 
-## Alur pakai
+<details>
+<summary>Pintasan keyboard operator</summary>
 
-1. Di operator, klik tombol meja. Kalau meja tidak ada di daftar, pakai **Nama meja lain...**.
-2. Untuk setiap lagu, tempel URL YouTube atau tekan **Cari**. Di dialog pencarian, pilih nada **Semua / Pria / Wanita**, lalu pilih versi karaoke yang tepat.
-3. Tekan **Terbitkan dan antrikan**.
-3. Tunggu status lagu menjadi **Siap**. File sedang diunduh di background.
-4. Kalau belum ada lagu yang diputar, server otomatis memutar tiket pertama yang siap. Kalau tidak, tekan **Putar berikutnya**.
-5. Saat lagu ke-1 sedang diputar, tombol **Ganti** pada lagu ke-2 masih muncul. Itu untuk kasus pelanggan berubah pikiran.
-6. Setelah lagu ke-2 selesai, tiket selesai dan antrian lanjut.
+Berlaku saat fokus tidak berada di dalam kolom teks:
 
-## Konfigurasi
+| Tombol | Fungsi |
+| :--- | :--- |
+| <kbd>Space</kbd> | Jeda atau lanjutkan lagu yang sedang diputar |
+| <kbd>←</kbd> / <kbd>→</kbd> | Mundur atau maju `5` detik |
+| <kbd>R</kbd> | Ulang lagu dari awal |
 
-Environment variable:
+</details>
 
-| Variable | Default | Arti |
-|---|---|---|
-| `PORT` | `3000` | Port server |
-| `MAX_HEIGHT` | `1080` | Batas tinggi video |
-| `MAX_SONG_SECONDS` | `600` | Batas durasi lagu |
-| `YTDLP_PATH` | `tools/yt-dlp.exe` | Lokasi binary yt-dlp |
-| `TABLES` | `1-12` | Daftar tombol meja. Bisa rentang (`1-12`) atau label dipisah koma (`Meja 1,VIP 1,Outdoor`) |
+<details>
+<summary>Konfigurasi environment variable</summary>
 
-Contoh:
+| Variable | Default | Fungsi |
+| :--- | :--- | :--- |
+| `PORT` | `3000` | Port server HTTP |
+| `MAX_HEIGHT` | `1080` (`720` di `LOW_MEM_HOST`) | Batas tinggi resolusi video |
+| `MAX_SONG_SECONDS` | `600` | Batas durasi lagu karaoke (detik) |
+| `YTDLP_PATH` | `tools/yt-dlp.exe` | Lokasi binary `yt-dlp` |
+| `TABLES` | `1-12` | Daftar tombol meja, bisa rentang (`1-12`) atau dipisah koma (`Meja 1,VIP 1,Outdoor`) |
+| `BG_CACHE_LIMIT_RATE` | `2M` | Batas kecepatan unduhan cache latar |
+| `DISPLAY_BROWSER_PATH` | Otomatis (`tools/browser/chrome.exe` -> Edge -> Chromium) | Override lokasi browser untuk peluncur layar TV |
 
-```powershell
-$env:MAX_HEIGHT = "480"
-npm start
-```
-
-Contoh daftar meja khusus:
+Contoh menjalankan dengan batas resolusi dan daftar meja khusus:
 
 ```powershell
+$env:MAX_HEIGHT = "720"
 $env:TABLES = "1-8,VIP 1,VIP 2,Outdoor"
-npm start
+node --max-old-space-size=384 server.js
 ```
 
-## Struktur
+</details>
 
-```
-server.js           Server Express, state antrian, API, SSE, media range
-public/index.html   Operator console
-public/display.html Layar TV
-public/operator.js  Logika operator
-public/display.js   Logika player dan overlay
-public/style.css    Tampilan operator dan layar
-data/state.json     State runtime, dibuat otomatis
-cache/              File MP4 hasil unduhan
-tools/yt-dlp.exe    Binary yt-dlp
+<details>
+<summary>Struktur folder proyek</summary>
+
+```text
+server.js                           Server Node.js native, API, SSE, HLS proxy, state antrian
+1-setup.bat                         Cek komponen awal dan setup otomatis tanpa git/winget
+Mulai-Karist.bat                    Launcher utama dengan menu 3 mode dan batas heap 384 MB
+2-mulai.bat                         Launcher alternatif lama
+3-update.bat                        Pembaruan aplikasi tanpa menimpa data/, cache/, dan tools/
+Lihat-Kode-Akses.bat                Menampilkan kode akses lokal dari data/kode-akses.txt
+scripts/setup.ps1                   Instalasi Node.js, ffmpeg, yt-dlp, dan Ungoogled Chromium portabel
+scripts/setup-ytdlp.ps1             Unduh/perbarui yt-dlp.exe saja
+scripts/update.ps1                  Logika pembaruan repository ZIP
+public/index.html                   Konsol operator
+public/operator.js                  Logika operator, kontrol player, BGM, dan Rekap Meja
+public/display.html                 Layar TV
+public/display.js                   Player HLS, single-decoder guard, BGM vinyl, dan overlay TV
+public/pilih.html                   Halaman pilih lagu untuk tamu di LAN
+public/pilih.js                     Logika pencarian dan antrian tamu
+public/style.css                    Gaya operator, layar TV, tema gelap/terang, dan skala teks besar
+public/pilih.css                    Gaya halaman pilih lagu tamu
+public/manifest-operator.webmanifest PWA manifest konsol operator
+public/manifest-pilih.webmanifest    PWA manifest halaman pilih lagu
+public/vendor/hls.light.min.js      Hls.js lokal tanpa CDN
+data/                               State runtime (state.json), sesi auth, lisensi, dan kode akses
+cache/                              Cache media lokal (dibersihkan berkala otomatis)
+tools/                              Binary portabel (node, ffmpeg, yt-dlp.exe, browser/)
 ```
 
-## API singkat
+</details>
+
+<details>
+<summary>Ringkasan endpoint API</summary>
 
 | Method | Path | Fungsi |
-|---|---|---|
-| `GET` | `/api/config` | Daftar meja untuk operator |
-| `GET` | `/api/state` | State saat ini |
-| `GET` | `/api/search?q=...&pitch=male\|female` | Cari lagu di YouTube, maksimal 10 hasil |
-| `GET` | `/api/events` | SSE realtime |
-| `POST` | `/api/tickets` | Buat tiket, body `{label, songs: [url, url]}` |
-| `POST` | `/api/tickets/:id/slots/:slot/replace` | Ganti lagu, body `{url}` |
-| `POST` | `/api/tickets/:id/skip` | Skip lagu yang sedang diputar |
-| `POST` | `/api/tickets/:id/no-show` | Tandai no-show |
-| `POST` | `/api/tickets/:id/void` | Batalkan tiket |
-| `POST` | `/api/play/next` | Putar tiket berikutnya |
-| `POST` | `/api/play/ended` | Dipanggil player saat lagu selesai |
-| `POST` | `/api/play/error` | Dipanggil player saat video gagal |
-| `POST` | `/api/play/progress` | Laporan posisi dari layar TV, body `{ticketId, slotNo, position, seekId, playing, blocked}` |
-| `POST` | `/api/play/pause` / `/resume` | Jeda / lanjutkan lagu |
-| `POST` | `/api/play/seek` | Lompat ke posisi, body `{position}` (detik) |
-| `POST` | `/api/play/restart` | Ulang dari awal dan putar |
-| `POST` | `/api/play/volume` | Atur volume/mute TV, body `{volume, muted}` |
-| `POST` | `/api/session/reset` | Reset sesi |
+| :--- | :--- | :--- |
+| `GET` | `/api/config` | Daftar meja dan konfigurasi operator |
+| `GET` | `/api/state` | State lengkap termasuk antrian, playback, BGM, dan `tableRecap` |
+| `GET` | `/api/search` / `/api/suggest` | Pencarian lagu YouTube dan saran ketikan |
+| `GET` | `/api/events` | Stream SSE realtime (`operator`, `display`, `customer`) |
+| `GET` | `/api/auth/status` | Status autentikasi sesi perangkat |
+| `POST` | `/api/auth/login` / `/logout` / `/rotate` / `/revoke-all` | Manajemen sesi dan kode akses |
+| `POST` | `/api/license/activate` | Aktivasi lisensi perangkat |
+| `POST` | `/api/tickets` | Buat tiket baru (`{ label, songs }`) |
+| `POST` | `/api/tickets/:id/slots/:slot/replace` | Ganti lagu di slot tiket |
+| `DELETE` | `/api/tickets/:id/slots/:slot` | Hapus satu slot lagu |
+| `POST` | `/api/tickets/:id/move` | Ubah urutan antrian tiket |
+| `POST` | `/api/tickets/:id/skip` / `/no-show` / `/void` | Skip lagu, tandai no-show, atau batalkan tiket |
+| `POST` | `/api/play/next` / `/start-now` / `/ended` / `/error` | Transisi pemutaran dan laporan akhir/gagal lagu |
+| `POST` | `/api/play/pause` / `/resume` / `/restart` / `/seek` / `/volume` | Kontrol player TV |
+| `POST` | `/api/play/progress` | Laporan posisi berkala dari `/display` |
+| `POST` | `/api/display/activate` / `/bell` / `/search` / `/status` | Aktivasi layar TV jarak jauh, bel panggilan, cermin pencarian, dan status |
+| `POST` | `/api/display/prefs` / `/api/settings` | Simpan pengaturan layar, durasi intro, dan cache |
+| `POST` | `/api/bgm/tracks` / `/toggle` / `/select` / `/next` / `/prev` / `/seek` / `/volume` / `/progress` | Kontrol dan daftar musik latar streaming |
+| `DELETE` | `/api/bgm/tracks/:id` | Hapus lagu dari daftar musik latar |
+| `POST` | `/api/cache/clear` / `/api/session/reset` | Bersihkan cache atau reset sesi acara |
 
-## Kalau video tidak mau diputar
+</details>
 
-1. Pastikan layar TV sudah diklik **Aktifkan layar** sekali. Kalau kartu operator menunjukkan “Layar TV tidak melapor”, buka kembali `/display` di TV — pause/seek tidak akan sampai selama layar tertutup atau mati.
-2. Kalau lagu dijeda operator tapi TV tetap berbunyi, cek ada berapa tab `/display` yang terbuka: hanya satu yang boleh aktif, dan tab/baris lain yang terbuka bisa saling menimpa laporan posisi.
-3. Cek `tools\yt-dlp.exe --version` dan `ffmpeg -version`.
-4. Kalau unduhan lama gagal, hapus file `cache\<videoId>.mp4` lalu ganti lagu lagi.
-5. Kalau YouTube mengubah sesuatu, perbarui `yt-dlp` dengan menjalankan ulang `scripts\setup-ytdlp.ps1`.
-6. Untuk akses dari TV lain di LAN, izinkan port 3000 di Windows Firewall.
+<details>
+<summary>Troubleshooting cepat</summary>
 
-## Batasan prototype
+- **Layar TV tidak berbunyi atau Operator menampilkan layar belum aktif**: tekan tombol **Aktifkan Layar** di panel operator, atau klik tombol aktivasi langsung di jendela `/display`.
+- **Pause atau seek tidak berefek**: pastikan hanya ada satu jendela `/display` yang terbuka agar tidak saling menimpa laporan posisi.
+- **Lagu gagal diputar terus-menerus**: cek `tools\yt-dlp.exe --version` dan `ffmpeg -version`, lalu perbarui `yt-dlp` lewat `scripts\setup-ytdlp.ps1` bila YouTube mengubah format player.
+- **Perangkat LAN tidak bisa membuka alamat server**: izinkan port `3000` (inbound TCP) di Windows Firewall untuk jaringan Private.
+- **Cache ingin dikosongkan tanpa mengulang setup**: gunakan tombol bersihkan cache di Pengaturan operator atau endpoint `POST /api/cache/clear`.
 
-- Tidak ada login. Jangan buka ke internet publik.
-- Antrian bergantung pada halaman `/display` yang tetap terbuka. Kalau TV atau browser mati, lagu tidak mengirim sinyal selesai; operator harus menekan **Skip lagu**.
-- Hanya buka satu `/display`. Dua layar akan memutar audio yang sama bersamaan.
-- Posisi playback dilaporkan layar TV ke server tiap detik. Akurasinya tergantung laporan terakhir: kalau TV mati mendadak, posisi bisa tertinggal sampai ±1 detik. Kontrol pause/seek hanya bisa diterapkan selama satu `/display` terbuka dan terhubung; kalau layar tidak melapor >5 detik, operator melihat peringatan dan kontrol transien dinonaktifkan (volume/mute tetap tersimpan di server dan diterapkan saat layar kembali).
-- Slot lagu 2 opsional. Kalau aturan venue mewajibkan 2 lagu, isi keduanya; validasi wajib 2 lagu belum diterapkan.
-- Pencarian memakai `yt-dlp ytsearch`, bukan YouTube Data API. Hasil bisa berubah dan tidak ada preview audio.
-- Belum ada printer kertas atau QR.
-- Belum ada self-order dari meja atau pembayaran QRIS.
-- Belum ada batas maksimal tiket aktif per orang.
-- Belum ada timer panggilan dan no-show otomatis.
-- Belum ada multi-room atau multi-venue.
-- Belum ada ubah key atau tempo.
-- Setiap lagu diunduh penuh, jadi butuh disk dan waktu tunggu.
-- File cache tidak pernah dibersihkan otomatis.
-- Satu lagu yang gagal bisa membuat tiket menunggu sampai operator mengganti atau membatalkan.
+</details>
 
-## Konsep self-order QRIS (belum dibuat)
+---
 
-Alurnya bisa seperti ini:
-
-1. Setiap meja punya QR permanen yang membuka halaman pesanan, misalnya `/order?table=7`.
-2. Tamu mencari lagu dengan pencarian yang sama, memilih versi karaoke, lalu memilih 1–2 lagu.
-3. Tamu membayar lewat QRIS. Setelah pembayaran terkonfirmasi, tiket otomatis masuk antrian dengan nomor baru.
-4. Operator tetap bisa mengganti versi lagu, menolak pesanan, atau refund kalau lagu tidak tersedia.
-
-Yang dibutuhkan untuk QRIS sungguhan: merchant QRIS dan payment gateway (Midtrans, Xendit, DOKU, dan sejenisnya), endpoint webhook publik dengan verifikasi signature, idempotensi, expiry, rekonsiliasi, serta kebijakan refund. QRIS statis dari bank tidak memberi konfirmasi otomatis.
-
-Catatan penting: pembayaran membuat penggunaan konten YouTube makin jelas komersial. Jangan aktifkan QRIS untuk publik sebelum lisensi konten dan kepatuhan hukumnya beres. Tahap yang lebih aman: self-order tanpa bayar dulu, pesanan masuk sebagai **pending** dan disetujui operator, baru kemudian tambah QRIS di sandbox.
-
-## Langkah berikutnya yang masuk akal
-
-1. Self-order dari meja tanpa pembayaran, dengan persetujuan operator.
-2. Cetak kertas dengan nomor besar dan QR meja.
-3. SQLite dan event log untuk audit.
-4. Timer panggilan, no-show otomatis, dan kebijakan lock.
-5. Peran operator, host, dan manager.
-6. QRIS sandbox dan rekonsiliasi pembayaran.
-7. Adapter `mpv` untuk true streaming.
-8. Multi-room dan deployment satu perangkat per venue.
+[^1]: Di `server.js`, `LOW_MEM_HOST` aktif otomatis saat total RAM sistem `<= 6 GiB`. Mode ini menurunkan default `maxHeight` ke `720`, menonaktifkan `backgroundCacheEnabled`, memperketat batas cache di memori, dan menambahkan `--renderer-process-limit=2` saat meluncurkan browser layar TV.
+[^2]: Fungsi `hlsStreamSelector()` memprioritaskan `vcodec^=avc1` (H.264, format YouTube `95` pada 720p) agar proses dekode tetap ringan di perangkat grafis terintegrasi dibandingkan VP9 atau AV1.
+[^3]: Pada pengujian headless Chromium, tab `/display` dengan `document.visibilityState === "hidden"` tidak memicu event `sourceopen` MediaSource (sehingga `Hls.Events.MEDIA_ATTACHED` tidak berjalan sampai tab terlihat).
