@@ -3750,17 +3750,29 @@ function consumeDisplayBootToken(token) {
 }
 
 function findLocalChromiumBinary() {
+  const custom = String(process.env.DISPLAY_BROWSER_PATH || "").trim();
+  if (custom) {
+    try {
+      if (fs.existsSync(custom)) return { exe: custom, name: path.basename(custom, path.extname(custom)) };
+    } catch {
+      // Abaikan path kustom yang tidak bisa dibaca.
+    }
+  }
   if (process.platform !== "win32") return null;
   const pf = process.env.PROGRAMFILES || "C:\\Program Files";
   const pf86 = process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
   const local = process.env.LOCALAPPDATA || "";
   const candidates = [
-    { exe: path.join(pf, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
-    { exe: path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
-    local ? { exe: path.join(local, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" } : null,
+    local ? { exe: path.join(local, "Thorium", "Application", "thorium.exe"), name: "Thorium" } : null,
+    { exe: path.join(pf, "Thorium", "Application", "thorium.exe"), name: "Thorium" },
+    local ? { exe: path.join(local, "Chromium", "Application", "chrome.exe"), name: "Chromium" } : null,
+    { exe: path.join(pf, "Chromium", "Application", "chrome.exe"), name: "Chromium" },
     { exe: path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" },
     { exe: path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" },
     local ? { exe: path.join(local, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" } : null,
+    { exe: path.join(pf, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
+    { exe: path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
+    local ? { exe: path.join(local, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" } : null,
   ].filter(Boolean);
   for (const item of candidates) {
     try {
@@ -3785,6 +3797,13 @@ function launchLocalDisplayWindow(targetUrl) {
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-session-crashed-bubble",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--disable-component-update",
+        "--disable-features=msEdgeSidebarV2,msHubApps,Translate",
+        "--metrics-recording-only",
         "--start-maximized",
         `--app=${targetUrl}`,
       ],
