@@ -34,6 +34,10 @@ const LICENSE_PUBLIC_KEY_PEM = [
 const PORT = Number(process.env.PORT || 3000);
 const MAX_SONG_SECONDS = Number(process.env.MAX_SONG_SECONDS || 600);
 const MAX_HEIGHT = Number(process.env.MAX_HEIGHT || 1080);
+const TOTAL_MEM_BYTES = os.totalmem();
+const LOW_MEM_HOST = TOTAL_MEM_BYTES <= 6 * 1024 * 1024 * 1024;
+const LOW_FREE_MEM_BYTES = 450 * 1024 * 1024;
+const MAX_FINISHED_TICKETS = 40;
 const YTDLP =
   process.env.YTDLP_PATH ||
   path.join(TOOLS_DIR, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
@@ -842,9 +846,9 @@ const INNERTUBE_HEADERS = {
 };
 const SUGGEST_URL = "https://suggestqueries.google.com/complete/search";
 const METADATA_TTL_MS = 60 * 60_000;
-const METADATA_CACHE_MAX = 200;
+const METADATA_CACHE_MAX = LOW_MEM_HOST ? 100 : 200;
 const SUGGEST_TTL_MS = 10 * 60_000;
-const SUGGEST_CACHE_MAX = 80;
+const SUGGEST_CACHE_MAX = LOW_MEM_HOST ? 40 : 80;
 const SUGGEST_LIMIT = 6;
 
 const metadataCache = new Map();
@@ -1189,7 +1193,7 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
 
 const SEARCH_LIMIT = 15;
 const SEARCH_TTL_MS = 10 * 60_000;
-const SEARCH_CACHE_MAX = 40;
+const SEARCH_CACHE_MAX = LOW_MEM_HOST ? 20 : 40;
 const PITCH_TERMS = {
   male: "nada pria",
   female: "nada wanita",
@@ -1391,7 +1395,7 @@ async function fetchSuggestions(rawQuery) {
 }
 
 const STREAM_URL_TTL_MS = 45 * 60_000;
-const STREAM_URL_CACHE_MAX = 80;
+const STREAM_URL_CACHE_MAX = LOW_MEM_HOST ? 40 : 80;
 const streamUrlCache = new Map();
 const streamJobs = new Map();
 const PREVIEW_STREAM_FORMAT = "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba";
@@ -1499,11 +1503,12 @@ async function resolveRemoteStreamUrl(
 
 const HLS_STREAM_MAX_HEIGHT = 1080;
 const HLS_SESSION_TTL_MS = 30 * 60_000;
-const HLS_SESSION_MAX = 96;
+const HLS_SESSION_MAX = LOW_MEM_HOST ? 24 : 96;
 const HLS_PLAYLIST_TTL_MS = 10 * 60_000;
+const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 12 : 24;
 const HLS_SEG_PREFETCH_AHEAD = 2;
-const HLS_SEG_CACHE_PER_VIDEO = 6;
-const HLS_SEG_CACHE_MAX_VIDEOS = 3;
+const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 3 : 6;
+const HLS_SEG_CACHE_MAX_VIDEOS = LOW_MEM_HOST ? 2 : 3;
 const HLS_SEG_TTL_MS = 10 * 60_000;
 const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
 const HLS_SEG_TOTAL_TIMEOUT_MS = 16_000;
@@ -1809,7 +1814,7 @@ async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = nul
     const data = { lines, segments, manifestUrl: activeUrl };
     hlsPlaylistCache.delete(cacheKey);
     hlsPlaylistCache.set(cacheKey, { at: Date.now(), data });
-    while (hlsPlaylistCache.size > 24) {
+    while (hlsPlaylistCache.size > HLS_PLAYLIST_CACHE_MAX) {
       const oldest = hlsPlaylistCache.keys().next().value;
       hlsPlaylistCache.delete(oldest);
     }
@@ -2779,6 +2784,7 @@ function hasPreparingQueueWork() {
 
 function backgroundCacheAllowed() {
   if (!getBackgroundCacheEnabled()) return false;
+  if (os.freemem() < LOW_FREE_MEM_BYTES) return false;
   const source = playbackMediaSource();
   // Lagu stream yang dijeda tidak memakai bandwidth, namun tunggu sebentar
   // agar jeda singkat/seek tidak langsung memicu dan membunuh unduhan.
