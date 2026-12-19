@@ -199,7 +199,7 @@ function freshState() {
       settingsVersion: 2,
       tables: [...TABLES],
       maxSongSeconds: MAX_SONG_SECONDS,
-      maxHeight: MAX_HEIGHT,
+      maxHeight: LOW_MEM_HOST ? 720 : MAX_HEIGHT,
       volume: 100,
       muted: false,
       tickerMode: "smart",
@@ -210,7 +210,7 @@ function freshState() {
       introTableSec: 8,
       introSongSec: 4,
       cacheLimitMb: DEFAULT_CACHE_LIMIT_MB,
-      backgroundCacheEnabled: true,
+      backgroundCacheEnabled: !LOW_MEM_HOST,
     },
   };
 }
@@ -1583,7 +1583,11 @@ let prewarmedNextManifestKey = "";
 
 function hlsStreamSelector(maxHeight) {
   const limit = Math.max(360, Math.min(HLS_STREAM_MAX_HEIGHT, Number(maxHeight) || HLS_STREAM_MAX_HEIGHT));
-  return `b[height<=${limit}][protocol^=m3u8][vcodec!=none][acodec!=none]/b[height<=${limit}][protocol^=m3u8]`;
+  return (
+    `b[height<=${limit}][protocol^=m3u8][vcodec^=avc1][acodec!=none]/` +
+    `b[height<=${limit}][protocol^=m3u8][vcodec!=none][acodec!=none]/` +
+    `b[height<=${limit}][protocol^=m3u8]`
+  );
 }
 
 function hlsStreamCacheKey(videoId) {
