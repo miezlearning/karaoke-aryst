@@ -14,6 +14,7 @@ const els = {
   historyList: document.querySelector("#history-list"),
   eventList: document.querySelector("#event-list"),
   recapSummary: document.querySelector("#recap-summary"),
+  recapMetrics: document.querySelector("#recap-metrics"),
   recapHeadActions: document.querySelector("#recap-head-actions"),
   recapExportPng: document.querySelector("#recap-export-png"),
   recapExportCsv: document.querySelector("#recap-export-csv"),
@@ -658,6 +659,7 @@ function connect() {
 let nowCardKey = null;
 let lastQueueHtml = "";
 let lastHistoryHtml = "";
+let lastRecapMetricsHtml = "";
 let lastRecapFilterHtml = "";
 let selectedRecapTable = "";
 let selectedRecapScope = "all";
@@ -2212,8 +2214,18 @@ async function copyTextToClipboard(text) {
   return ok;
 }
 
-function renderRecapCardHtml(group) {
+function formatRecapInlineStats(group) {
+  const parts = [];
+  parts.push(`<span class="recap-stat-done">${group.playedCount} selesai</span>`);
+  if (group.activeCount > 0) parts.push(`<span>${group.activeCount} aktif</span>`);
+  if (group.skippedCount > 0) parts.push(`<span>${group.skippedCount} batal/lewat</span>`);
+  parts.push(`<span>${group.ticketCount} tiket</span>`);
   const lastTime = formatClockTime(group.lastAt);
+  if (lastTime) parts.push(`<span>terakhir ${escapeHtml(lastTime)}</span>`);
+  return parts.join('<span class="recap-stat-sep" aria-hidden="true">·</span>');
+}
+
+function renderRecapCardHtml(group) {
   const guestTag = formatRecapGuestTag(group);
   const hasActive = group.activeCount > 0;
   const songsHtml = group.songs.length
@@ -2222,26 +2234,25 @@ function renderRecapCardHtml(group) {
           const st = RECAP_SONG_STATUS[song.status] || { text: song.status, cls: "is-muted" };
           const time = formatClockTime(song.at);
           const dur = song.duration ? formatDuration(song.duration) : "";
-          const meta = [
-            `Tiket ${padNumber(song.ticketNumber)}`,
-            time || null,
-            dur || null,
-          ]
+          const meta = [`#${padNumber(song.ticketNumber)}`, time || null, dur || null]
             .filter(Boolean)
             .join(" · ");
           return `
             <li class="recap-song-row">
-              <span class="recap-song-num">${idx + 1}</span>
+              <span class="recap-song-num">${String(idx + 1).padStart(2, "0")}</span>
               <div class="recap-song-main">
                 <span class="recap-song-title">${escapeHtml(song.title)}</span>
                 <span class="recap-song-meta">${escapeHtml(meta)}</span>
               </div>
-              <span class="recap-status ${st.cls}">${escapeHtml(st.text)}</span>
+              <span class="recap-status ${st.cls}">
+                <span class="recap-status-dot" aria-hidden="true"></span>
+                <span>${escapeHtml(st.text)}</span>
+              </span>
             </li>
           `;
         })
         .join("")
-    : '<li class="recap-song-empty">Belum ada lagu pada meja ini</li>';
+    : '<li class="recap-song-empty">Belum ada lagu pada sesi meja ini</li>';
 
   const closeBtnHtml = group.closed
     ? ""
@@ -2258,22 +2269,19 @@ function renderRecapCardHtml(group) {
         <div class="recap-card-ident">
           <div class="recap-table-row-head">
             <h3 class="recap-table-name">${escapeHtml(group.label)}</h3>
-            ${guestTag ? `<span class="recap-guest-badge${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
+            ${guestTag ? `<span class="recap-guest-tag${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
           </div>
-          <span class="recap-table-meta">${group.ticketCount} Tiket${lastTime ? ` · Terakhir ${escapeHtml(lastTime)}` : ""}</span>
+          <div class="recap-table-stats">${formatRecapInlineStats(group)}</div>
         </div>
-        <div class="recap-card-right">
-          <span class="recap-count-pill is-done">${group.playedCount} Selesai</span>
-          ${group.activeCount > 0 ? `<span class="recap-count-pill is-active">${group.activeCount} Aktif</span>` : ""}
-          ${group.skippedCount > 0 ? `<span class="recap-count-pill is-muted">${group.skippedCount} Batal/Lewat</span>` : ""}
+        <div class="recap-card-actions">
           <button
-            class="btn small ghost recap-copy-btn"
+            class="recap-link-btn"
             type="button"
             data-copy-recap-id="${escapeHtml(group.id)}"
             title="Salin rekap teks ${escapeHtml(group.label)}"
           >Salin</button>
           <button
-            class="btn small ghost recap-copy-btn"
+            class="recap-link-btn"
             type="button"
             data-png-recap-id="${escapeHtml(group.id)}"
             title="Unduh kartu PNG ${escapeHtml(group.label)}"
@@ -2293,8 +2301,8 @@ function renderRecapTableHtml(visible) {
       const lastTime = formatClockTime(group.lastAt) || "-";
       const hasActive = group.activeCount > 0;
       const otherCounts = [
-        group.activeCount > 0 ? `${group.activeCount} Aktif` : null,
-        group.skippedCount > 0 ? `${group.skippedCount} Batal/Lewat` : null,
+        group.activeCount > 0 ? `${group.activeCount} aktif` : null,
+        group.skippedCount > 0 ? `${group.skippedCount} batal/lewat` : null,
       ]
         .filter(Boolean)
         .join(" · ") || "-";
@@ -2308,20 +2316,21 @@ function renderRecapTableHtml(visible) {
           >Tutup Meja</button>`;
       return `
         <tr class="${group.closed ? "is-closed" : ""}">
-          <td>
+          <td class="recap-td-table">
             <div class="recap-table-cell-name">
               <strong>${escapeHtml(group.label)}</strong>
-              ${guestTag ? `<span class="recap-guest-badge${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
+              ${guestTag ? `<span class="recap-guest-tag${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
             </div>
+            <div class="recap-mobile-stats">${formatRecapInlineStats(group)}</div>
           </td>
-          <td class="recap-num">${group.ticketCount}</td>
-          <td class="recap-num"><span class="recap-count-pill is-done">${group.playedCount}</span></td>
-          <td class="recap-num recap-muted-cell">${escapeHtml(otherCounts)}</td>
-          <td class="recap-num recap-muted-cell">${escapeHtml(lastTime)}</td>
-          <td>
+          <td class="recap-num recap-td-detail">${group.ticketCount}</td>
+          <td class="recap-num recap-td-detail recap-stat-done">${group.playedCount}</td>
+          <td class="recap-num recap-td-detail recap-muted-cell">${escapeHtml(otherCounts)}</td>
+          <td class="recap-num recap-td-detail recap-muted-cell">${escapeHtml(lastTime)}</td>
+          <td class="recap-td-actions">
             <div class="recap-table-actions">
-              <button class="btn small ghost recap-copy-btn" type="button" data-inspect-recap-table="${escapeHtml(group.label)}" data-inspect-recap-scope="${group.closed ? "closed" : "open"}">Detail</button>
-              <button class="btn small ghost recap-copy-btn" type="button" data-png-recap-id="${escapeHtml(group.id)}">PNG</button>
+              <button class="recap-link-btn" type="button" data-inspect-recap-table="${escapeHtml(group.label)}" data-inspect-recap-scope="${group.closed ? "closed" : "open"}">Detail</button>
+              <button class="recap-link-btn" type="button" data-png-recap-id="${escapeHtml(group.id)}">PNG</button>
               ${closeBtn}
             </div>
           </td>
@@ -2338,9 +2347,9 @@ function renderRecapTableHtml(visible) {
             <th>Meja</th>
             <th class="recap-num">Tiket</th>
             <th class="recap-num">Selesai</th>
-            <th class="recap-num">Aktif / Batal</th>
+            <th class="recap-num">Status lain</th>
             <th class="recap-num">Terakhir</th>
-            <th>Aksi</th>
+            <th class="recap-col-actions">Aksi</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -2363,13 +2372,40 @@ function renderHistory(state) {
 
   if (els.recapSummary) {
     if (!groups.length) {
-      els.recapSummary.textContent = "Belum Ada Data";
-    } else if (closedCount > 0) {
-      els.recapSummary.textContent = `${openCount} Meja Aktif · ${closedCount} Ditutup · ${totalPlayed} Lagu Selesai${totalActive ? ` · ${totalActive} Antrian` : ""}`;
+      els.recapSummary.textContent = "Belum ada lagu tercatat pada sesi ini";
     } else {
-      els.recapSummary.textContent = `${groups.length} Meja · ${totalPlayed} Lagu Selesai${totalActive ? ` · ${totalActive} Aktif` : ""}`;
+      const dateText = state.session?.date ? `Sesi ${state.session.date}` : "Sesi saat ini";
+      els.recapSummary.textContent = `${dateText} · ${groups.length} catatan meja`;
     }
   }
+
+  if (els.recapMetrics) {
+    if (!groups.length) {
+      els.recapMetrics.hidden = true;
+      if (lastRecapMetricsHtml !== "") {
+        lastRecapMetricsHtml = "";
+        els.recapMetrics.innerHTML = "";
+      }
+    } else {
+      els.recapMetrics.hidden = false;
+      const cells = [
+        `<div class="recap-metric"><strong class="recap-metric-val is-accent">${totalPlayed}</strong><span class="recap-metric-label">Lagu selesai</span></div>`,
+        `<div class="recap-metric"><strong class="recap-metric-val">${openCount}</strong><span class="recap-metric-label">Meja aktif</span></div>`,
+      ];
+      if (totalActive > 0) {
+        cells.push(`<div class="recap-metric"><strong class="recap-metric-val">${totalActive}</strong><span class="recap-metric-label">Sedang antre</span></div>`);
+      }
+      if (closedCount > 0) {
+        cells.push(`<div class="recap-metric"><strong class="recap-metric-val">${closedCount}</strong><span class="recap-metric-label">Sesi ditutup</span></div>`);
+      }
+      const metricsHtml = cells.join("");
+      if (metricsHtml !== lastRecapMetricsHtml) {
+        lastRecapMetricsHtml = metricsHtml;
+        els.recapMetrics.innerHTML = metricsHtml;
+      }
+    }
+  }
+
   if (els.recapHeadActions) {
     els.recapHeadActions.hidden = groups.length === 0;
   }
@@ -2411,31 +2447,30 @@ function renderHistory(state) {
     } else {
       els.recapFilterBar.hidden = false;
       const scopeHtml = showScope
-        ? [
-            ["all", `Semua (${groups.length})`],
-            ["open", `Aktif (${openCount})`],
-            ["closed", `Ditutup (${closedCount})`],
+        ? `<div class="recap-scope-tabs" role="group" aria-label="Status sesi meja">${[
+            ["all", "Semua", groups.length],
+            ["open", "Aktif", openCount],
+            ["closed", "Ditutup", closedCount],
           ]
-            .map(([scope, text]) => {
+            .map(([scope, label, num]) => {
               const active = selectedRecapScope === scope;
-              return `<button class="recap-filter-pill ${active ? "is-active" : ""}" type="button" data-recap-scope="${scope}" aria-pressed="${active}">${escapeHtml(text)}</button>`;
+              return `<button class="recap-scope-tab ${active ? "is-active" : ""}" type="button" data-recap-scope="${scope}" aria-pressed="${active}"><span>${escapeHtml(label)}</span><span class="recap-tab-num">${num}</span></button>`;
             })
-            .join("")
+            .join("")}</div>`
         : "";
-      const sepHtml = showScope && showTables ? '<span class="recap-filter-sep" aria-hidden="true"></span>' : "";
       const tableHtml = showTables
-        ? [
-            `<button class="recap-filter-pill ${selectedRecapTable === "" ? "is-active" : ""}" type="button" data-recap-table="" aria-pressed="${selectedRecapTable === ""}">Semua Meja</button>`,
+        ? `<div class="recap-table-chips" role="group" aria-label="Pilih meja">${[
+            `<button class="recap-table-chip ${selectedRecapTable === "" ? "is-active" : ""}" type="button" data-recap-table="" aria-pressed="${selectedRecapTable === ""}">Semua meja</button>`,
             ...uniqueTables.map((label) => {
               const active = selectedRecapTable === label;
-              return `<button class="recap-filter-pill ${active ? "is-active" : ""}" type="button" data-recap-table="${escapeHtml(label)}" aria-pressed="${active}">${escapeHtml(label)} (${tableCounts.get(label)})</button>`;
+              return `<button class="recap-table-chip ${active ? "is-active" : ""}" type="button" data-recap-table="${escapeHtml(label)}" aria-pressed="${active}"><span>${escapeHtml(label)}</span><span class="recap-chip-num">${tableCounts.get(label)}</span></button>`;
             }),
-          ].join("")
+          ].join("")}</div>`
         : "";
-      const pills = `${scopeHtml}${sepHtml}${tableHtml}`;
-      if (pills !== lastRecapFilterHtml) {
-        lastRecapFilterHtml = pills;
-        els.recapFilterBar.innerHTML = pills;
+      const filterHtml = `${scopeHtml}${tableHtml}`;
+      if (filterHtml !== lastRecapFilterHtml) {
+        lastRecapFilterHtml = filterHtml;
+        els.recapFilterBar.innerHTML = filterHtml;
       }
     }
   }
@@ -2443,11 +2478,18 @@ function renderHistory(state) {
   const visible = getFilteredRecapGroups(state);
 
   let html = "";
-  if (!visible.length) {
+  if (!groups.length) {
     html = `
       <div class="empty-card">
-        <strong>Belum Ada Lagu Tercatat</strong>
-        Semua lagu yang diputar per meja akan otomatis tergabung di sini
+        <strong>Belum ada lagu tercatat</strong>
+        Lagu yang masuk antrian akan otomatis muncul per meja di sini
+      </div>
+    `;
+  } else if (!visible.length) {
+    html = `
+      <div class="empty-card">
+        <strong>Tidak ada catatan pada filter ini</strong>
+        Pilih Semua meja untuk melihat seluruh sesi
       </div>
     `;
   } else if (recapViewMode === "table") {
@@ -2459,7 +2501,7 @@ function renderHistory(state) {
     const closedHtml = closedGroups.map(renderRecapCardHtml).join("");
     const dividerHtml =
       openGroups.length > 0 && closedGroups.length > 0
-        ? '<div class="recap-section-divider"><span>Sesi Tamu Sudah Ditutup</span></div>'
+        ? '<div class="recap-section-divider"><span>Sesi tamu sudah ditutup</span></div>'
         : "";
     html = `${openHtml}${dividerHtml}${closedHtml}`;
   }
