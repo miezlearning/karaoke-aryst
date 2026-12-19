@@ -16,6 +16,8 @@ const els = {
   recapSummary: document.querySelector("#recap-summary"),
   recapMetrics: document.querySelector("#recap-metrics"),
   recapHeadActions: document.querySelector("#recap-head-actions"),
+  recapExportTrigger: document.querySelector("#recap-export-trigger"),
+  recapExportMenu: document.querySelector("#recap-export-menu"),
   recapExportPng: document.querySelector("#recap-export-png"),
   recapExportCsv: document.querySelector("#recap-export-csv"),
   recapExportPrint: document.querySelector("#recap-export-print"),
@@ -2214,6 +2216,16 @@ async function copyTextToClipboard(text) {
   return ok;
 }
 
+function setRecapExportMenuOpen(open, { restoreFocus = false } = {}) {
+  if (!els.recapExportMenu || !els.recapExportTrigger) return;
+  const next = Boolean(open);
+  els.recapExportMenu.hidden = !next;
+  els.recapExportTrigger.setAttribute("aria-expanded", String(next));
+  if (!next && restoreFocus) {
+    els.recapExportTrigger.focus();
+  }
+}
+
 function formatRecapInlineStats(group) {
   const parts = [];
   parts.push(`<span class="recap-stat-done">${group.playedCount} selesai</span>`);
@@ -2409,6 +2421,9 @@ function renderHistory(state) {
   if (els.recapHeadActions) {
     els.recapHeadActions.hidden = groups.length === 0;
   }
+  if (!groups.length) {
+    setRecapExportMenuOpen(false);
+  }
   for (const btn of document.querySelectorAll("[data-recap-view]")) {
     const isActive = btn.dataset.recapView === recapViewMode;
     btn.classList.toggle("is-active", isActive);
@@ -2511,6 +2526,25 @@ function renderHistory(state) {
   els.historyList.innerHTML = html;
 }
 
+if (els.recapExportTrigger && els.recapExportMenu) {
+  els.recapExportTrigger.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const isOpen = !els.recapExportMenu.hidden;
+    setRecapExportMenuOpen(!isOpen);
+  });
+  document.addEventListener("click", (event) => {
+    if (els.recapExportMenu.hidden) return;
+    if (!event.target.closest(".recap-export-wrap")) {
+      setRecapExportMenuOpen(false);
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !els.recapExportMenu.hidden) {
+      setRecapExportMenuOpen(false, { restoreFocus: true });
+    }
+  });
+}
+
 for (const btn of document.querySelectorAll("[data-recap-view]")) {
   btn.addEventListener("click", () => {
     const mode = btn.dataset.recapView;
@@ -2541,6 +2575,7 @@ if (els.recapFilterBar) {
 
 if (els.recapExportCsv) {
   els.recapExportCsv.addEventListener("click", () => {
+    setRecapExportMenuOpen(false);
     if (!latest) return;
     const target = getFilteredRecapGroups(latest);
     if (!target.length) return;
@@ -2554,6 +2589,7 @@ if (els.recapExportCsv) {
 
 if (els.recapExportPrint) {
   els.recapExportPrint.addEventListener("click", () => {
+    setRecapExportMenuOpen(false);
     if (!latest) return;
     const target = getFilteredRecapGroups(latest);
     if (!target.length) return;
@@ -2564,11 +2600,12 @@ if (els.recapExportPrint) {
 
 if (els.recapExportPng) {
   els.recapExportPng.addEventListener("click", async () => {
+    setRecapExportMenuOpen(false);
     if (!latest) return;
     const target = getFilteredRecapGroups(latest);
     if (!target.length) return;
     const dateLabel = latest.session?.date || "";
-    els.recapExportPng.disabled = true;
+    els.recapExportTrigger && (els.recapExportTrigger.disabled = true);
     try {
       const blob = await renderRecapPngBlob(target, dateLabel);
       triggerBlobDownload(blob, `${recapFileSlug(dateLabel, selectedRecapTable)}.png`);
@@ -2576,13 +2613,14 @@ if (els.recapExportPng) {
     } catch (error) {
       toast(error?.message || "Gagal membuat kartu PNG.", { error: true });
     } finally {
-      els.recapExportPng.disabled = false;
+      els.recapExportTrigger && (els.recapExportTrigger.disabled = false);
     }
   });
 }
 
 if (els.recapCopyAll) {
   els.recapCopyAll.addEventListener("click", async () => {
+    setRecapExportMenuOpen(false);
     if (!latest) return;
     const target = getFilteredRecapGroups(latest);
     if (!target.length) return;
