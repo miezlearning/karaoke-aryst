@@ -84,6 +84,16 @@ const BGM_CROSSFADE_SWITCH_MS = 1400;
 const BGM_FADE_IN_IDLE_MS = 1800;
 const BGM_FADE_OUT_KARAOKE_MS = 1500;
 const BGM_TOGGLE_FADE_MS = 650;
+const LOW_MEM_DISPLAY =
+  typeof navigator !== "undefined" &&
+  Number(navigator.deviceMemory || 0) > 0 &&
+  Number(navigator.deviceMemory) <= 4;
+const HLS_ACTIVE_MAX_BUF = LOW_MEM_DISPLAY ? 16 : 24;
+const HLS_ACTIVE_MAX_MAX_BUF = LOW_MEM_DISPLAY ? 24 : 36;
+const HLS_STANDBY_MAX_BUF = LOW_MEM_DISPLAY ? 5 : 8;
+const HLS_STANDBY_MAX_MAX_BUF = LOW_MEM_DISPLAY ? 8 : 14;
+const HLS_BACK_BUFFER = LOW_MEM_DISPLAY ? 10 : 15;
+const HLS_MAX_BUFFER_SIZE = LOW_MEM_DISPLAY ? 28 * 1024 * 1024 : 48 * 1024 * 1024;
 const displayId = typeof crypto !== "undefined" && crypto.randomUUID
   ? crypto.randomUUID()
   : `disp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1528,6 +1538,11 @@ function destroyDeckHls(el) {
   }
   if (!hls) return;
   try {
+    hls.detachMedia();
+  } catch {
+    // Abaikan pelepasan media lama.
+  }
+  try {
     hls.destroy();
   } catch {
     // Abaikan pembersihan instance lama.
@@ -1621,8 +1636,9 @@ function swapToStandbyDeck() {
   activeHls = runtime.hls || null;
   activeHlsFallbackMediaUrl = runtime.mediaUrl || "";
   if (activeHls) {
-    activeHls.config.maxBufferLength = 30;
-    activeHls.config.maxMaxBufferLength = 45;
+    activeHls.config.maxBufferLength = HLS_ACTIVE_MAX_BUF;
+    activeHls.config.maxMaxBufferLength = HLS_ACTIVE_MAX_MAX_BUF;
+    activeHls.config.maxBufferSize = HLS_MAX_BUFFER_SIZE;
     if (activeHls.started === false && state?.playback && !state.playback.paused) {
       try {
         activeHls.startLoad();
@@ -1669,9 +1685,10 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
   const isStandby = el !== video;
   const hls = new Hls({
     enableWorker: true,
-    backBufferLength: 60,
-    maxBufferLength: isStandby ? 8 : 30,
-    maxMaxBufferLength: isStandby ? 14 : 45,
+    backBufferLength: HLS_BACK_BUFFER,
+    maxBufferLength: isStandby ? HLS_STANDBY_MAX_BUF : HLS_ACTIVE_MAX_BUF,
+    maxMaxBufferLength: isStandby ? HLS_STANDBY_MAX_MAX_BUF : HLS_ACTIVE_MAX_MAX_BUF,
+    maxBufferSize: isStandby ? 12 * 1024 * 1024 : HLS_MAX_BUFFER_SIZE,
     startFragPrefetch: true,
     maxFragLookUpTolerance: 0.05,
     nudgeMaxRetry: 8,
