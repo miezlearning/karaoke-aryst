@@ -108,6 +108,8 @@ let appliedSeekId = 0;
 let endedKey = null;
 let errorKey = null;
 let decodeRetryKey = null;
+let currentLoadStartedAt = 0;
+let currentStartupFallbackDone = false;
 let events = null;
 let wakeLock = null;
 let idleTimer = null;
@@ -597,6 +599,34 @@ function checkPlaybackStall() {
     void playCurrent();
     return;
   }
+  if (
+    document.visibilityState !== "hidden" &&
+    video.readyState < 2 &&
+    currentLoadStartedAt > 0
+  ) {
+    const stalledMs = Date.now() - currentLoadStartedAt;
+    if (activeHls && !currentStartupFallbackDone && stalledMs >= 14000) {
+      currentStartupFallbackDone = true;
+      currentLoadStartedAt = Date.now();
+      fallbackToProgressiveMedia(activeHls, state.current.mediaUrl);
+      return;
+    }
+    if (!activeHls && stalledMs >= 24000) {
+      if (errorKey !== currentKey) {
+        errorKey = currentKey;
+        currentLoadStartedAt = 0;
+        void post("/api/play/error", {
+          message: "Waktu muat video habis (stalled).",
+          ticketId: state.current.ticketId,
+          slotNo: state.current.slotNo,
+          startedAt: state.current.startedAt,
+        }).catch(() => {
+          errorKey = null;
+        });
+      }
+      return;
+    }
+  }
   if (video.paused) return;
   const pos = Number(video.currentTime) || 0;
   const now = Date.now();
@@ -630,6 +660,12 @@ function checkPlaybackStall() {
 }
 
 setInterval(checkPlaybackStall, 1500);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" && state?.current && video.readyState < 2) {
+    currentLoadStartedAt = Date.now();
+  }
+});
 
 async function playCurrent({ resumeFade = false } = {}) {
   if (!state?.current || videoTransitioning) return;
@@ -1006,12 +1042,15 @@ function connect() {
     void checkDisplayAuth();
   };
   events.onmessage = (event) => {
+    let nextState;
     try {
-      state = JSON.parse(event.data);
-      render(state);
+      nextState = JSON.parse(event.data);
     } catch {
       // Abaikan frame rusak; EventSource akan mengirim state berikutnya.
+      return;
     }
+    state = nextState;
+    render(state);
   };
   events.addEventListener("playback", (event) => {
     try {
@@ -1109,6 +1148,8 @@ let appliedBgmTransitionSeq = -1;
 let bgmEndedKey = null;
 let bgmNaturalNextPending = false;
 let bgmFadeOutPending = false;
+let bgmConsecutiveErrors = 0;
+let bgmErrorCooldownTimer = null;
 let lastBgmProgressAt = 0;
 
 function getActiveBgmDeck() {
@@ -1268,7 +1309,16 @@ function setIdleBgmVisual(track) {
   tryCandidate(0);
 }
 
+function clearBgmErrorCooldown() {
+  if (bgmErrorCooldownTimer) {
+    clearTimeout(bgmErrorCooldownTimer);
+    bgmErrorCooldownTimer = null;
+  }
+}
+
 function stopBgm(nextBgm = state?.bgm) {
+  clearBgmErrorCooldown();
+  if (!nextBgm?.enabled || state?.current) bgmConsecutiveErrors = 0;
   if (idleBgm) idleBgm.hidden = true;
   setIdleBgmVisual(null);
   if (!bgmDecks.length) return;
@@ -1619,6 +1669,12 @@ function hasBufferedAhead(el, minSec = 1.0) {
 function preloadIntoStandby(mediaUrl, hlsUrl) {
   const standby = getStandbyDeck();
   if (!standby || !mediaUrl) return;
+  if (LOW_MEM_DISPLAY) {
+    if (videoTransitioning) return;
+    if (getDeckRuntime(video).mediaUrl || video.hasAttribute("src") || video.readyState > 0) {
+      clearVideoMedia(video);
+    }
+  }
   const runtime = getDeckRuntime(standby);
   if (runtime.mediaUrl === mediaUrl) return;
   standby.pause();
@@ -1660,10 +1716,11 @@ function fallbackToProgressiveMedia(hls, mediaUrl) {
   const fallbackUrl = mediaUrl || activeHlsFallbackMediaUrl;
   const resumeTo =
     Number.isFinite(video.currentTime) && video.currentTime > 0.5 ? video.currentTime : 0;
-  mediaFallbackGuardUntil = Date.now() + 1500;
+  mediaFallbackGuardUntil = Date.now() + 800;
   destroyActiveHls();
   if (!fallbackUrl) return;
   if (resumeTo > 0.5) resumeAt = Math.max(resumeAt, resumeTo);
+  mediaFallbackGuardUntil = 0;
   getDeckRuntime(video).mediaUrl = fallbackUrl;
   video.src = fallbackUrl;
   video.load();
@@ -1892,6 +1949,8 @@ function loadCurrent(current) {
   endedKey = null;
   errorKey = null;
   decodeRetryKey = null;
+  currentLoadStartedAt = Date.now();
+  currentStartupFallbackDone = false;
   const playback = state?.playback;
   resumeAt = playback?.active ? Math.max(0, Number(playback.position) || 0) : 0;
   appliedSeekId = Number(playback?.seekId) || 0;
@@ -1966,6 +2025,8 @@ function releaseVideo() {
   endedKey = null;
   errorKey = null;
   decodeRetryKey = null;
+  currentLoadStartedAt = 0;
+  currentStartupFallbackDone = false;
   progressBar.style.width = "0%";
   loadingMetaKey = "";
   if (stageLoading) stageLoading.hidden = true;
@@ -2111,6 +2172,7 @@ function updateProgress() {
 for (const deck of videoDecks) {
   deck.addEventListener("playing", () => {
     if (deck !== video) return;
+    currentLoadStartedAt = 0;
     hideUnlock();
     syncStageLoading();
     if (!state?.current || !currentKey) return;
@@ -2237,7 +2299,11 @@ for (const deck of videoDecks) {
     if (deck !== video) return;
     if (!state?.current || videoTransitioning || endedKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
     endedKey = currentKey;
-    void post("/api/play/ended").catch(() => {
+    void post("/api/play/ended", {
+      ticketId: state.current.ticketId,
+      slotNo: state.current.slotNo,
+      startedAt: state.current.startedAt,
+    }).catch(() => {
       endedKey = null;
     });
   });
@@ -2247,10 +2313,11 @@ for (const deck of videoDecks) {
       if (getDeckRuntime(deck).mediaUrl) clearVideoMedia(deck);
       return;
     }
-    if (activeHls || Date.now() < mediaFallbackGuardUntil) return;
+    if (Date.now() < mediaFallbackGuardUntil) return;
     if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
     const errMsg = String(video.error?.message || "");
     const isDecodeErr = video.error?.code === 3 || /DECODE|PIPELINE_ERROR/i.test(errMsg);
+    if (activeHls && !isDecodeErr) return;
     if (isDecodeErr && decodeRetryKey !== currentKey) {
       decodeRetryKey = currentKey;
       const retryKey = currentKey;
@@ -2261,7 +2328,7 @@ for (const deck of videoDecks) {
           : Math.max(0, Number(state?.playback?.position) || 0);
       clearVideoMedia(getStandbyDeck());
       clearVideoMedia(video);
-      mediaFallbackGuardUntil = Date.now() + 1800;
+      mediaFallbackGuardUntil = Date.now() + 800;
       setTimeout(() => {
         if (
           currentKey !== retryKey ||
@@ -2273,6 +2340,7 @@ for (const deck of videoDecks) {
         resumeAt = retryPos;
         const sep = String(retryMediaUrl || "").includes("?") ? "&" : "?";
         const retryUrl = `${retryMediaUrl}${sep}decode_retry=1&t=${Date.now()}`;
+        mediaFallbackGuardUntil = 0;
         getDeckRuntime(video).mediaUrl = retryMediaUrl;
         video.src = retryUrl;
         video.load();
@@ -2286,7 +2354,12 @@ for (const deck of videoDecks) {
     }
     errorKey = currentKey;
     const message = errMsg || "Video gagal diputar.";
-    void post("/api/play/error", { message }).catch(() => {
+    void post("/api/play/error", {
+      message,
+      ticketId: state.current.ticketId,
+      slotNo: state.current.slotNo,
+      startedAt: state.current.startedAt,
+    }).catch(() => {
       errorKey = null;
     });
   });
@@ -2296,6 +2369,8 @@ for (const deck of bgmDecks) {
   deck.addEventListener("playing", () => {
     const meta = getDeckMeta(deck);
     if (meta) meta.retryCount = 0;
+    bgmConsecutiveErrors = 0;
+    clearBgmErrorCooldown();
   });
 
   deck.addEventListener("loadedmetadata", () => {
@@ -2425,6 +2500,25 @@ for (const deck of bgmDecks) {
     }
     const trigKey = track ? `${track.id}:${appliedBgmSeekId}` : "";
     if (!track || state?.current || bgmEndedKey === trigKey) return;
+    bgmConsecutiveErrors += 1;
+    const readyCount = (state?.bgm?.tracks || []).filter((t) => t.status === "ready").length;
+    if (bgmConsecutiveErrors >= Math.max(3, readyCount * 2)) {
+      if (!bgmErrorCooldownTimer) {
+        bgmEndedKey = trigKey;
+        bgmErrorCooldownTimer = setTimeout(() => {
+          bgmErrorCooldownTimer = null;
+          bgmConsecutiveErrors = 0;
+          bgmEndedKey = null;
+          if (!state?.current && state?.bgm?.enabled && state?.bgm?.playingTrack) {
+            void post("/api/bgm/next", {
+              fromTrackId: state.bgm.playingTrack.id,
+              fromSeekId: appliedBgmSeekId,
+            }).catch(() => {});
+          }
+        }, 30_000);
+      }
+      return;
+    }
     bgmEndedKey = trigKey;
     bgmNaturalNextPending = false;
     void post("/api/bgm/next", {
