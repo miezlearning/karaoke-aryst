@@ -198,6 +198,8 @@ function freshState() {
       chimeEnabled: true,
       crossfadeEnabled: true,
       introMode: "smart",
+      introTableSec: 8,
+      introSongSec: 4,
       cacheLimitMb: DEFAULT_CACHE_LIMIT_MB,
       backgroundCacheEnabled: true,
     },
@@ -238,10 +240,31 @@ function getTickerMode() {
   return "smart";
 }
 
+const INTRO_TABLE_MIN = 3;
+const INTRO_TABLE_MAX = 60;
+const INTRO_SONG_MIN = 0;
+const INTRO_SONG_MAX = 30;
+
 function getIntroMode() {
   const mode = state?.settings?.introMode;
-  if (mode === "smart" || mode === "short" || mode === "off") return mode;
+  if (mode === "smart" || mode === "short" || mode === "custom" || mode === "off") return mode;
   return "smart";
+}
+
+function getIntroTableSec() {
+  const val = Number(state?.settings?.introTableSec);
+  if (Number.isFinite(val)) {
+    return Math.max(INTRO_TABLE_MIN, Math.min(INTRO_TABLE_MAX, Math.round(val)));
+  }
+  return 8;
+}
+
+function getIntroSongSec() {
+  const val = Number(state?.settings?.introSongSec);
+  if (Number.isFinite(val)) {
+    return Math.max(INTRO_SONG_MIN, Math.min(INTRO_SONG_MAX, Math.round(val)));
+  }
+  return 4;
 }
 
 function getCacheLimitMb() {
@@ -3235,6 +3258,8 @@ function settingsView() {
     chimeEnabled: state.settings.chimeEnabled !== false,
     crossfadeEnabled: state.settings.crossfadeEnabled !== false,
     introMode: getIntroMode(),
+    introTableSec: getIntroTableSec(),
+    introSongSec: getIntroSongSec(),
     maxHeight: getMaxHeight(),
     maxSongSeconds: getMaxSongSeconds(),
     cacheLimitMb: getCacheLimitMb(),
@@ -3564,6 +3589,9 @@ function getIntroSeconds(ticketId) {
   if (mode === "off") return 0;
   if (mode === "short") return 5;
   const sameTicket = Boolean(lastStageTicketId && lastStageTicketId === ticketId);
+  if (mode === "custom") {
+    return sameTicket ? getIntroSongSec() : getIntroTableSec();
+  }
   return sameTicket ? 4 : 8;
 }
 
@@ -4911,8 +4939,25 @@ async function handleRequest(request, response) {
     if (typeof body?.crossfadeEnabled === "boolean") {
       state.settings.crossfadeEnabled = body.crossfadeEnabled;
     }
-    if (body?.introMode === "smart" || body?.introMode === "short" || body?.introMode === "off") {
+    if (
+      body?.introMode === "smart" ||
+      body?.introMode === "short" ||
+      body?.introMode === "custom" ||
+      body?.introMode === "off"
+    ) {
       state.settings.introMode = body.introMode;
+    }
+    if (body?.introTableSec !== undefined) {
+      const ts = Number(body.introTableSec);
+      if (Number.isFinite(ts)) {
+        state.settings.introTableSec = Math.max(INTRO_TABLE_MIN, Math.min(INTRO_TABLE_MAX, Math.round(ts)));
+      }
+    }
+    if (body?.introSongSec !== undefined) {
+      const ss = Number(body.introSongSec);
+      if (Number.isFinite(ss)) {
+        state.settings.introSongSec = Math.max(INTRO_SONG_MIN, Math.min(INTRO_SONG_MAX, Math.round(ss)));
+      }
     }
     if (body?.maxHeight !== undefined) {
       const mh = Number(body.maxHeight);

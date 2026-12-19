@@ -32,6 +32,9 @@ const els = {
   settingsBgCacheToggle: document.querySelector("#settings-bg-cache-toggle"),
   tickerModeDesc: document.querySelector("#ticker-mode-desc"),
   introModeDesc: document.querySelector("#intro-mode-desc"),
+  introCustomBox: document.querySelector("#intro-custom-box"),
+  introTableSec: document.querySelector("#intro-table-sec"),
+  introSongSec: document.querySelector("#intro-song-sec"),
   cacheModeDesc: document.querySelector("#cache-mode-desc"),
   cacheUsageText: document.querySelector("#cache-usage-text"),
   clearCacheBtn: document.querySelector("#clear-cache-btn"),
@@ -294,6 +297,52 @@ const INTRO_MODE_DESC = {
   short: "5 detik untuk setiap pergantian lagu maupun meja",
   off: "Langsung putar tanpa hitungan mundur",
 };
+
+function clampIntroTableSec(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 8;
+  return Math.max(3, Math.min(60, Math.round(num)));
+}
+
+function clampIntroSongSec(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 4;
+  return Math.max(0, Math.min(30, Math.round(num)));
+}
+
+function formatIntroDesc(mode, tableSec, songSec) {
+  if (mode === "custom") {
+    return songSec === 0
+      ? `Kustom: ${tableSec} detik saat ganti meja, lagu kedua langsung diputar`
+      : `Kustom: ${tableSec} detik saat ganti meja, ${songSec} detik sebelum lagu kedua dimulai`;
+  }
+  return INTRO_MODE_DESC[mode] || INTRO_MODE_DESC.smart;
+}
+
+function saveCustomIntro(nextTable, nextSong) {
+  const introTableSec = clampIntroTableSec(nextTable);
+  const introSongSec = clampIntroSongSec(nextSong);
+  if (els.introTableSec) els.introTableSec.value = String(introTableSec);
+  if (els.introSongSec) els.introSongSec.value = String(introSongSec);
+  const tail = introSongSec === 0 ? "lagu ke-2 langsung putar" : `${introSongSec} dtk lagu ke-2`;
+  void updateSettings(
+    { introMode: "custom", introTableSec, introSongSec },
+    `Jeda kustom: ${introTableSec} dtk ganti meja, ${tail}`,
+  );
+}
+
+for (const input of [els.introTableSec, els.introSongSec]) {
+  if (!input) continue;
+  input.addEventListener("change", () => {
+    saveCustomIntro(els.introTableSec?.value, els.introSongSec?.value);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      input.blur();
+    }
+  });
+}
 const CACHE_MODE_DESC = {
   0: "Video otomatis dihapus setelah selesai diputar dan tidak sedang antri",
   1024: "Menyimpan hingga 1 GB video populer; file terlama dihapus otomatis jika penuh",
@@ -806,13 +855,33 @@ function renderSettings(state) {
   }
 
   const introMode = settings.introMode || "smart";
+  const introTableSec = clampIntroTableSec(settings.introTableSec);
+  const introSongSec = clampIntroSongSec(settings.introSongSec);
   for (const btn of document.querySelectorAll("[data-intro-mode]")) {
     const active = btn.dataset.introMode === introMode;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-pressed", String(active));
   }
   if (els.introModeDesc) {
-    els.introModeDesc.textContent = INTRO_MODE_DESC[introMode] || INTRO_MODE_DESC.smart;
+    els.introModeDesc.textContent = formatIntroDesc(introMode, introTableSec, introSongSec);
+  }
+  if (els.introCustomBox) {
+    els.introCustomBox.hidden = introMode !== "custom";
+  }
+  if (els.introTableSec && document.activeElement !== els.introTableSec) {
+    els.introTableSec.value = String(introTableSec);
+  }
+  if (els.introSongSec && document.activeElement !== els.introSongSec) {
+    els.introSongSec.value = String(introSongSec);
+  }
+  for (const stepBtn of document.querySelectorAll("[data-intro-step]")) {
+    const [kind, rawDelta] = String(stepBtn.dataset.introStep || "").split(":");
+    const delta = Number(rawDelta) || 0;
+    if (kind === "table") {
+      stepBtn.disabled = (delta < 0 && introTableSec <= 3) || (delta > 0 && introTableSec >= 60);
+    } else if (kind === "song") {
+      stepBtn.disabled = (delta < 0 && introSongSec <= 0) || (delta > 0 && introSongSec >= 30);
+    }
   }
 
   const chimeEnabled = settings.chimeEnabled !== false;
@@ -2238,12 +2307,29 @@ document.addEventListener("click", (event) => {
   const introBtn = event.target.closest("[data-intro-mode]");
   if (introBtn) {
     const mode = introBtn.dataset.introMode;
+    if (mode === "custom") {
+      const tableSec = clampIntroTableSec(els.introTableSec?.value ?? latest?.settings?.introTableSec);
+      const songSec = clampIntroSongSec(els.introSongSec?.value ?? latest?.settings?.introSongSec);
+      saveCustomIntro(tableSec, songSec);
+      return;
+    }
     const labelMap = {
       smart: "Jeda diatur ke Normal (8 dtk ganti meja, 4 dtk lagu ke-2)",
       short: "Jeda diatur ke 5 detik setiap pergantian lagu",
       off: "Jeda hitungan mundur dimatikan",
     };
     void updateSettings({ introMode: mode }, labelMap[mode] || "Pengaturan jeda diperbarui");
+    return;
+  }
+
+  const introStepBtn = event.target.closest("[data-intro-step]");
+  if (introStepBtn) {
+    const [kind, rawDelta] = String(introStepBtn.dataset.introStep || "").split(":");
+    const delta = Number(rawDelta) || 0;
+    const curTable = clampIntroTableSec(els.introTableSec?.value ?? latest?.settings?.introTableSec);
+    const curSong = clampIntroSongSec(els.introSongSec?.value ?? latest?.settings?.introSongSec);
+    if (kind === "table") saveCustomIntro(curTable + delta, curSong);
+    else if (kind === "song") saveCustomIntro(curTable, curSong + delta);
     return;
   }
 

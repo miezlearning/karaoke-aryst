@@ -381,7 +381,34 @@
                   <div class="seg-group" role="group" aria-label="Jeda Hitungan Mundur">
                     <button class="seg-btn" type="button" data-intro-mode="smart">Normal (8/4 dtk)</button>
                     <button class="seg-btn" type="button" data-intro-mode="short">5 Detik</button>
+                    <button class="seg-btn" type="button" data-intro-mode="custom">Kustom</button>
                     <button class="seg-btn" type="button" data-intro-mode="off">Matikan</button>
+                  </div>
+                  <div id="intro-custom-box" class="intro-custom-box" hidden>
+                    <div class="intro-custom-row">
+                      <label class="intro-custom-label" for="intro-table-sec">
+                        <span>Ganti meja / antrian baru</span>
+                        <small class="muted">3 sampai 60 detik</small>
+                      </label>
+                      <div class="intro-stepper">
+                        <button class="btn small surface intro-step-btn" type="button" data-intro-step="table:-1" aria-label="Kurangi jeda ganti meja 1 detik">&minus;</button>
+                        <input class="input intro-sec-input" id="intro-table-sec" type="number" inputmode="numeric" min="3" max="60" value="8" />
+                        <button class="btn small surface intro-step-btn" type="button" data-intro-step="table:1" aria-label="Tambah jeda ganti meja 1 detik">+</button>
+                        <span class="intro-sec-unit">dtk</span>
+                      </div>
+                    </div>
+                    <div class="intro-custom-row">
+                      <label class="intro-custom-label" for="intro-song-sec">
+                        <span>Lagu ke-2 di meja sama</span>
+                        <small class="muted">0 sampai 30 detik (0 = langsung putar)</small>
+                      </label>
+                      <div class="intro-stepper">
+                        <button class="btn small surface intro-step-btn" type="button" data-intro-step="song:-1" aria-label="Kurangi jeda lagu kedua 1 detik">&minus;</button>
+                        <input class="input intro-sec-input" id="intro-song-sec" type="number" inputmode="numeric" min="0" max="30" value="4" />
+                        <button class="btn small surface intro-step-btn" type="button" data-intro-step="song:1" aria-label="Tambah jeda lagu kedua 1 detik">+</button>
+                        <span class="intro-sec-unit">dtk</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div class="settings-row settings-row-inline">

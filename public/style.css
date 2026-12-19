@@ -1726,6 +1726,75 @@ input[type="range"]:not(:disabled) {
   line-height: 1.5;
 }
 
+.intro-custom-box {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.intro-custom-box[hidden] {
+  display: none;
+}
+
+.intro-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.intro-custom-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.intro-custom-label small {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.intro-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.intro-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.intro-sec-input {
+  width: 72px;
+  min-height: 44px;
+  padding: 8px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.intro-sec-unit {
+  min-width: 24px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .seg-group {
   display: flex;
   flex-wrap: wrap;
