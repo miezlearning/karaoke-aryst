@@ -1449,6 +1449,8 @@ input[type="range"]:not(:disabled) {
   border-radius: 14px;
   background: var(--surface-1);
   box-shadow: var(--shadow-card);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 156px;
 }
 
 .ticket-card.is-current {
@@ -1675,6 +1677,8 @@ input[type="range"]:not(:disabled) {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-2);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .log-num {
