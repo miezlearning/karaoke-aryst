@@ -1559,7 +1559,7 @@ function destroyActiveHls() {
 
 function clearVideoMedia(el = video) {
   const runtime = getDeckRuntime(el);
-  const hadMedia = Boolean(runtime.mediaUrl || runtime.hls || el.hasAttribute("src") || el.currentSrc);
+  const hadMedia = Boolean(runtime.mediaUrl || runtime.hls || el.hasAttribute("src") || el.readyState > 0);
   runtime.mediaUrl = "";
   destroyDeckHls(el);
   if (!hadMedia) return;
@@ -1849,7 +1849,7 @@ function render(nextState) {
     }
     const incoming = current || intro;
     const incomingIsLocal = String(incoming?.mediaUrl || "").includes("src=file");
-    if (incoming?.mediaUrl && (incomingIsLocal || outgoingNetworkQuiet)) {
+    if (!LOW_MEM_DISPLAY && incoming?.mediaUrl && (incomingIsLocal || outgoingNetworkQuiet)) {
       preloadIntoStandby(incoming.mediaUrl, incoming.hlsUrl);
     }
     fadeMediaVolume(video, 0, VIDEO_SKIP_FADE_MS, {
@@ -1913,6 +1913,7 @@ function loadCurrent(current) {
       !standby.error &&
       getDeckRuntime(standby).mediaUrl === current.mediaUrl;
     if (!standbyReady) {
+      if (LOW_MEM_DISPLAY) clearVideoMedia(video);
       setVideoMedia(current.mediaUrl, current.hlsUrl, standby || video);
     }
     swapToStandbyDeck();
@@ -2058,6 +2059,7 @@ function maybePreloadNext(nextState) {
   }
   const current = nextState.current;
   if (!current) return;
+  if (LOW_MEM_DISPLAY) return;
   const duration =
     Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
   const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
