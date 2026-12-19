@@ -1381,15 +1381,20 @@ const STREAM_URL_CACHE_MAX = 80;
 const streamUrlCache = new Map();
 const streamJobs = new Map();
 const PREVIEW_STREAM_FORMAT = "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba";
+const BGM_STREAM_FORMAT = "ba[ext=m4a]/ba[ext=webm]/ba";
 const MAIN_STREAM_FORMAT =
   "18/b[height<=360][ext=mp4][vcodec!=none][acodec!=none]/b[height<=360][vcodec!=none][acodec!=none]";
 
-function streamCacheKey(videoId, allowAudioOnly) {
-  return `${allowAudioOnly ? "preview" : "main"}:${videoId}`;
+function streamCacheKey(videoId, mode) {
+  return `${mode}:${videoId}`;
 }
 
-async function resolveRemoteStreamUrl(videoId, { forceRefresh = false, allowAudioOnly = false } = {}) {
-  const key = streamCacheKey(videoId, allowAudioOnly);
+async function resolveRemoteStreamUrl(
+  videoId,
+  { forceRefresh = false, allowAudioOnly = false, profile = "" } = {},
+) {
+  const mode = profile || (allowAudioOnly ? "preview" : "main");
+  const key = streamCacheKey(videoId, mode);
   if (forceRefresh) streamUrlCache.delete(key);
   if (!forceRefresh) {
     const cached = streamUrlCache.get(key);
@@ -1399,25 +1404,65 @@ async function resolveRemoteStreamUrl(videoId, { forceRefresh = false, allowAudi
     if (streamJobs.has(key)) return streamJobs.get(key);
   }
 
+  const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const attempts =
+    mode === "bgm"
+      ? [
+          [
+            ...YTDLP_BASE_ARGS,
+            "--no-playlist",
+            "--extractor-args",
+            "youtube:player_client=visionos",
+            "-f",
+            BGM_STREAM_FORMAT,
+            "-g",
+            videoUrl,
+          ],
+          [...YTDLP_BASE_ARGS, "--no-playlist", "-f", PREVIEW_STREAM_FORMAT, "-g", videoUrl],
+        ]
+      : [
+          [
+            ...YTDLP_BASE_ARGS,
+            "--no-playlist",
+            "-f",
+            mode === "preview" ? PREVIEW_STREAM_FORMAT : MAIN_STREAM_FORMAT,
+            "-g",
+            videoUrl,
+          ],
+        ];
+
   const job = (async () => {
-    const { stdout } = await execYtDlpP(
-      [
-        ...YTDLP_BASE_ARGS,
-        "--no-playlist",
-        "-f",
-        allowAudioOnly ? PREVIEW_STREAM_FORMAT : MAIN_STREAM_FORMAT,
-        "-g",
-        `https://www.youtube.com/watch?v=${videoId}`,
-      ],
-      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true, env: ytDlpEnv() },
-    );
-    const streamUrl = String(stdout || "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => /^https?:\/\//i.test(line));
+    let streamUrl = "";
+    let lastError = null;
+    for (const args of attempts) {
+      try {
+        const { stdout } = await execYtDlpP(args, {
+          maxBuffer: 4 * 1024 * 1024,
+          timeout: 25_000,
+          windowsHide: true,
+          env: ytDlpEnv(),
+        });
+        const candidate = String(stdout || "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => /^https?:\/\//i.test(line));
+        if (candidate) {
+          streamUrl = candidate;
+          lastError = null;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
     if (!streamUrl) {
+      if (lastError && mode !== "bgm") throw lastError;
       throw new Error(
-        allowAudioOnly ? "Aliran pratinjau lagu tidak tersedia." : "Aliran lagu tidak tersedia.",
+        mode === "bgm"
+          ? "Aliran musik latar tidak tersedia."
+          : mode === "preview"
+            ? "Aliran pratinjau lagu tidak tersedia."
+            : "Aliran lagu tidak tersedia.",
       );
     }
 
@@ -4148,6 +4193,7 @@ function streamLocalFileRange(request, response, file) {
 async function proxyRemoteMediaStream(request, response, {
   videoId,
   allowAudioOnly = false,
+  profile = "",
   fallbackFile = "",
   errorMessage = "Aliran lagu tidak tersedia.",
 }) {
@@ -4209,15 +4255,24 @@ async function proxyRemoteMediaStream(request, response, {
   try {
     let upstream;
     try {
-      const streamUrl = await resolveRemoteStreamUrl(videoId, { allowAudioOnly });
+      const streamUrl = await resolveRemoteStreamUrl(videoId, { allowAudioOnly, profile });
       upstream = await fetchUpstream(streamUrl);
       if (upstream.status === 403 || upstream.status === 410) {
         await cancelBody(upstream);
         const refreshedUrl = await resolveRemoteStreamUrl(videoId, {
           forceRefresh: true,
           allowAudioOnly,
+          profile,
         });
         upstream = await fetchUpstream(refreshedUrl);
+      }
+      if (profile === "bgm" && (upstream.status === 403 || upstream.status === 410)) {
+        await cancelBody(upstream);
+        const fallbackUrl = await resolveRemoteStreamUrl(videoId, {
+          forceRefresh: true,
+          profile: "preview",
+        });
+        upstream = await fetchUpstream(fallbackUrl);
       }
     } catch (error) {
       if (error?.name === "AbortError" || controller.signal.aborted) return;
@@ -4233,7 +4288,8 @@ async function proxyRemoteMediaStream(request, response, {
 
     const resHeaders = {
       "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
-      "Content-Type": upstream.headers.get("content-type") || "video/mp4",
+      "Content-Type":
+        upstream.headers.get("content-type") || (profile === "bgm" ? "audio/mp4" : "video/mp4"),
       "Cache-Control": "no-store",
     };
     const contentLength = upstream.headers.get("content-length");
