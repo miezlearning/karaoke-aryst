@@ -678,27 +678,29 @@
           <button class="btn primary" type="submit" id="search-submit">Cari</button>
         </form>
         <div id="search-suggestions" class="search-suggestions" role="listbox" aria-label="Saran Pencarian" hidden></div>
-        <div class="pitch-row">
-          <span class="field-label">Nada</span>
-          <div class="pitch-picker" id="pitch-picker" role="radiogroup" aria-label="Nada lagu">
-            <label class="pitch-choice is-selected">
-              <input type="radio" name="pitch" value="" checked />
-              <span>Semua</span>
-            </label>
-            <label class="pitch-choice">
-              <input type="radio" name="pitch" value="male" />
-              <span>Pria</span>
-            </label>
-            <label class="pitch-choice">
-              <input type="radio" name="pitch" value="female" />
-              <span>Wanita</span>
-            </label>
+        <div class="search-filters-bar">
+          <div class="pitch-row">
+            <span class="field-label">Nada</span>
+            <div class="pitch-picker" id="pitch-picker" role="radiogroup" aria-label="Nada lagu">
+              <label class="pitch-choice is-selected">
+                <input type="radio" name="pitch" value="" checked />
+                <span>Semua</span>
+              </label>
+              <label class="pitch-choice">
+                <input type="radio" name="pitch" value="male" />
+                <span>Pria</span>
+              </label>
+              <label class="pitch-choice">
+                <input type="radio" name="pitch" value="female" />
+                <span>Wanita</span>
+              </label>
+            </div>
           </div>
+          <label class="search-toggle">
+            <input type="checkbox" id="search-karaoke" checked />
+            <span>Utamakan versi karaoke</span>
+          </label>
         </div>
-        <label class="search-toggle">
-          <input type="checkbox" id="search-karaoke" checked />
-          Utamakan versi karaoke (tetap cocokkan nama penyanyi &amp; channel)
-        </label>
         <div id="search-preview" class="search-preview" hidden>
           <div class="search-preview-media">
             <video id="search-preview-video" class="search-preview-video" controls playsinline preload="auto"></video>
