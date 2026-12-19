@@ -180,6 +180,7 @@ function freshState() {
       id: crypto.randomUUID(),
       date: new Date().toISOString().slice(0, 10),
       nextNumber: 1,
+      archivedDone: 0,
     },
     tickets: [],
     current: null,
@@ -727,9 +728,67 @@ function recoverAfterRestart() {
       changed = true;
     }
   }
+  if (pruneFinishedTickets()) changed = true;
   if (changed) {
     logEvent("server.recovered", { message: "State dipulihkan setelah restart." });
     saveState();
+  }
+}
+
+function pruneFinishedTickets() {
+  const activeStatuses = new Set(["waiting", "playing"]);
+  const finished = [];
+  for (const ticket of state.tickets) {
+    if (!activeStatuses.has(ticket.status)) finished.push(ticket);
+  }
+  if (finished.length <= MAX_FINISHED_TICKETS) return false;
+  const keepIds = new Set(
+    [...finished]
+      .sort((a, b) => (Number(b.number) || 0) - (Number(a.number) || 0))
+      .slice(0, MAX_FINISHED_TICKETS)
+      .map((t) => t.id),
+  );
+  let droppedDone = 0;
+  state.tickets = state.tickets.filter((ticket) => {
+    if (activeStatuses.has(ticket.status) || keepIds.has(ticket.id)) return true;
+    if (ticket.status === "done") droppedDone += 1;
+    return false;
+  });
+  if (droppedDone > 0) {
+    state.session.archivedDone = (Number(state.session.archivedDone) || 0) + droppedDone;
+  }
+  return true;
+}
+
+function sweepExpiredMemoryCaches() {
+  const now = Date.now();
+  for (const [k, v] of metadataCache) {
+    if (!v || now - v.at >= METADATA_TTL_MS) metadataCache.delete(k);
+  }
+  for (const [k, v] of suggestCache) {
+    if (!v || now - v.at >= SUGGEST_TTL_MS) suggestCache.delete(k);
+  }
+  for (const [k, v] of searchCache) {
+    if (!v || now - v.at >= SEARCH_TTL_MS) searchCache.delete(k);
+  }
+  for (const [k, v] of streamUrlCache) {
+    if (!v || now - v.at >= STREAM_URL_TTL_MS) streamUrlCache.delete(k);
+  }
+  for (const [k, v] of hlsStreamUrlCache) {
+    if (!v || now - v.at >= STREAM_URL_TTL_MS) hlsStreamUrlCache.delete(k);
+  }
+  for (const [k, v] of hlsPlaylistCache) {
+    if (!v || now - v.at >= HLS_PLAYLIST_TTL_MS) hlsPlaylistCache.delete(k);
+  }
+  pruneHlsSessions();
+  const segCutoff = now - HLS_SEG_TTL_MS;
+  for (const [videoId, videoCache] of hlsSegmentCaches) {
+    for (const [idx, entry] of videoCache) {
+      if (!entry.promise && entry.at < segCutoff && entry.waiters <= 0) {
+        videoCache.delete(idx);
+      }
+    }
+    if (videoCache.size === 0) hlsSegmentCaches.delete(videoId);
   }
 }
 
@@ -3646,7 +3705,9 @@ function publicState() {
     events: state.events.slice(-12),
     stats: {
       waiting: active.filter((ticket) => ticket.status === "waiting").length,
-      done: state.tickets.filter((ticket) => ticket.status === "done").length,
+      done:
+        (Number(state.session?.archivedDone) || 0) +
+        state.tickets.filter((ticket) => ticket.status === "done").length,
     },
   };
 }
@@ -4113,6 +4174,7 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
       message: message || undefined,
     });
   }
+  pruneFinishedTickets();
   pruneCache();
   saveState();
   broadcast();
@@ -4155,6 +4217,7 @@ function endTicketAs(status, reason) {
     number: ticket.number,
     reason: reason || undefined,
   });
+  pruneFinishedTickets();
   pruneCache();
   saveState();
   broadcast();
@@ -5669,6 +5732,7 @@ async function handleRequest(request, response) {
       ticket.status = "no_show";
       ticket.finishedAt = nowIso();
       logEvent("ticket.no_show", { ticketId: ticket.id, number: ticket.number });
+      pruneFinishedTickets();
       saveState();
       broadcast();
       pumpDeferredSlotPreparations();
@@ -5698,6 +5762,7 @@ async function handleRequest(request, response) {
       ticket.status = "void";
       ticket.finishedAt = nowIso();
       logEvent("ticket.void", { ticketId: ticket.id, number: ticket.number });
+      pruneFinishedTickets();
       saveState();
       broadcast();
       pumpDeferredSlotPreparations();
@@ -6073,6 +6138,7 @@ async function handleRequest(request, response) {
 recoverAfterRestart();
 pruneCache();
 pumpDeferredSlotPreparations();
+setInterval(sweepExpiredMemoryCaches, 120_000).unref();
 
 if (
   state.tickets.some(
