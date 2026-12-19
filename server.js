@@ -6451,7 +6451,8 @@ server.listen(PORT, "0.0.0.0", () => {
   );
   console.log(`Kode Akses Sekali Pakai : ${formatAccessCode(currentAccessCode)}`);
   console.log(`File Kode Lokal         : data\\kode-akses.txt`);
-  console.log("------------------------------------------------------------\n");
+  console.log("------------------------------------------------------------");
+  console.log("Tekan Ctrl+C sekali atau tutup jendela ini untuk menghentikan server.\n");
   writeLocalAccessCodeFile();
   if (!fs.existsSync(YTDLP)) {
     console.warn(`[warning] yt-dlp tidak ditemukan di ${YTDLP}`);
@@ -6462,3 +6463,49 @@ server.listen(PORT, "0.0.0.0", () => {
   });
 });
 
+let shuttingDown = false;
+function shutdownServer() {
+  if (shuttingDown) process.exit(0);
+  shuttingDown = true;
+  console.log("\nMenghentikan server Karist...");
+  try {
+    saveState();
+  } catch {
+    // Abaikan kegagalan simpan akhir saat keluar.
+  }
+  for (const map of [activeDownloadStates, activeBgmDownloadStates]) {
+    for (const active of map.values()) {
+      active.cancelled = true;
+      for (const child of active.children || []) {
+        try {
+          child.kill();
+        } catch {
+          // Abaikan proses yang sudah berhenti.
+        }
+      }
+    }
+  }
+  for (const client of clients) {
+    try {
+      client.end();
+    } catch {
+      // Abaikan koneksi yang sudah tertutup.
+    }
+  }
+  clients.clear();
+  displayClients.clear();
+  try {
+    server.closeAllConnections?.();
+  } catch {
+    // Abaikan jika runtime tidak mendukung closeAllConnections.
+  }
+  const timer = setTimeout(() => process.exit(0), 500);
+  timer.unref?.();
+  server.close(() => {
+    clearTimeout(timer);
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdownServer);
+process.on("SIGTERM", shutdownServer);
