@@ -91,13 +91,8 @@ if errorlevel 1 goto start_server
 
 :start_server
 echo.
-echo Menjalankan server Karist (batas heap 384 MB)...
-echo Biarkan jendela ini tetap menyala selama karaoke berlangsung.
-echo.
-node --max-old-space-size=384 server.js
-echo.
-echo Server Karist berhenti.
-pause
+echo Membuka jendela server Karist (batas heap 384 MB)...
+start "Karist - Server Karaoke (Tekan Ctrl+C sekali untuk berhenti)" /d "%~dp0" node --max-old-space-size=384 server.js
 exit /b 0
 
 :find_light_browser
@@ -136,12 +131,12 @@ set "TARGET_URL=%~1"
 set "OPEN_MODE=%~2"
 call :find_light_browser
 if not defined LIGHT_BROWSER (
-  start "" powershell -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; Start-Process '%TARGET_URL%'"
+  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; Start-Process '%TARGET_URL%'"
   goto :eof
 )
 if "%OPEN_MODE%"=="app" (
-  start "" powershell -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '--start-maximized', '--app=%TARGET_URL%')"
+  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '--start-maximized', '--app=%TARGET_URL%')"
 ) else (
-  start "" powershell -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '%TARGET_URL%')"
+  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '%TARGET_URL%')"
 )
 goto :eof
