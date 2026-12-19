@@ -1057,17 +1057,19 @@ function renderBgmSettings(state) {
         const isPlayingNow = playingTrack?.id === track.id;
         const isFailed = track.status === "failed";
         const isReady = track.status === "ready";
+        const streamTag = track.streaming ? "Stream · " : "";
+        const durPart = track.duration ? `${formatDuration(track.duration)} · ` : "";
         const metaText = isPlayingNow
           ? "Sedang diputar di TV"
           : isCurrent && bgm.pausedByQueue
             ? "Dijeda saat antrian aktif"
             : isCurrent && !enabled
-              ? `${track.duration ? formatDuration(track.duration) + " · " : ""}Siap diputar`
+              ? `${durPart}${streamTag}Siap diputar`
               : track.status === "preparing"
-                ? "Menyiapkan lagu"
+                ? "Menyiapkan aliran"
                 : isFailed
                   ? (track.error || "Gagal menyiapkan")
-                  : `${track.duration ? formatDuration(track.duration) + " · " : ""}Klik untuk putar`;
+                  : `${durPart}${streamTag}Klik untuk putar`;
         const thumb = track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(track.videoId)}/hqdefault.jpg` : "/karist-logo.svg");
         return `
           <div class="bgm-track ${isCurrent ? "is-active" : ""} ${isFailed ? "is-failed" : ""}">

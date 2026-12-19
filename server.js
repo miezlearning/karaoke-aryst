@@ -699,9 +699,23 @@ function recoverAfterRestart() {
     changed = true;
   }
   for (const track of state.bgm.tracks || []) {
-    if (track.status === "preparing") {
+    if (track.status === "ready" && !isUsableBgmFile(track.file) && track.videoId && VIDEO_ID_RE.test(track.videoId)) {
+      track.file = null;
+      track.streaming = true;
+      changed = true;
+    } else if (track.status === "preparing") {
       if (isUsableBgmFile(track.file)) {
         track.status = "ready";
+        track.streaming = false;
+      } else if (track.videoId && VIDEO_ID_RE.test(track.videoId)) {
+        if (track.title && track.title !== "Menyiapkan..." && Number(track.duration) > 0) {
+          track.file = null;
+          track.streaming = true;
+          track.status = "ready";
+          track.error = null;
+        } else {
+          setImmediate(() => void prepareBgmTrack(track.id, track.videoId));
+        }
       } else {
         track.status = "failed";
         track.error = "Server restart saat menyiapkan musik latar.";
@@ -3481,8 +3495,14 @@ function findBgmTrack(trackId) {
   return ensureBgm().tracks.find((item) => item.id === trackId) || null;
 }
 
+function isReadyBgmTrack(track) {
+  if (!track || track.status !== "ready") return false;
+  if (isUsableBgmFile(track.file)) return true;
+  return Boolean(track.streaming && track.videoId && VIDEO_ID_RE.test(track.videoId));
+}
+
 function getReadyBgmTracks() {
-  return ensureBgm().tracks.filter((item) => item.status === "ready" && isUsableBgmFile(item.file));
+  return ensureBgm().tracks.filter(isReadyBgmTrack);
 }
 
 function getActiveBgmTrack() {
@@ -3516,6 +3536,7 @@ function bgmView() {
           duration: track.duration,
           thumbnail: track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : ""),
           mediaUrl: `/bgm/media/${encodeURIComponent(track.id)}?v=${encodeURIComponent(track.videoId)}`,
+          streaming: Boolean(track.streaming && !isUsableBgmFile(track.file)),
         }
       : null;
 
@@ -3535,6 +3556,7 @@ function bgmView() {
       duration: track.duration,
       thumbnail: track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : ""),
       status: track.status,
+      streaming: Boolean(track.streaming && !isUsableBgmFile(track.file)),
       error: track.error || null,
     })),
   };
@@ -3544,7 +3566,7 @@ async function prepareBgmTrack(trackId, videoId) {
   const track = findBgmTrack(trackId);
   if (!track) return;
   try {
-    const meta = await resolveMetadata(videoId, { maxSeconds: 3600 });
+    const meta = await resolveMetadata(videoId, { maxSeconds: BGM_MAX_SECONDS });
     if (!findBgmTrack(trackId)) return;
     track.title = meta.title;
     track.duration = meta.duration;
@@ -3552,16 +3574,32 @@ async function prepareBgmTrack(trackId, videoId) {
     saveState();
     broadcast();
 
-    const file = await ensureBgmDownload(meta.videoId, {
-      throttled: Boolean(state.current || state.intro),
-    });
+    const localFile = findUsableBgmCacheFile(meta.videoId);
+    if (localFile) {
+      Object.assign(track, {
+        videoId: meta.videoId,
+        title: meta.title,
+        duration: meta.duration,
+        thumbnail: meta.thumbnail,
+        file: localFile,
+        streaming: false,
+        status: "ready",
+        error: null,
+      });
+      saveState();
+      broadcast();
+      return;
+    }
+
+    await resolveRemoteStreamUrl(meta.videoId, { profile: "bgm" });
     if (!findBgmTrack(trackId)) return;
     Object.assign(track, {
       videoId: meta.videoId,
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
-      file,
+      file: null,
+      streaming: true,
       status: "ready",
       error: null,
     });
@@ -4519,21 +4557,28 @@ async function serveMedia(request, response, ticketId, slotNo, sourceParam) {
   });
 }
 
-function serveBgmMedia(request, response, trackId) {
+async function serveBgmMedia(request, response, trackId) {
   const track = findBgmTrack(trackId);
-  if (!track?.file) {
+  if (!track || !track.videoId || !VIDEO_ID_RE.test(track.videoId)) {
     return sendJson(response, 404, { error: "Musik latar belum siap." });
   }
 
-  const cacheRoot = path.resolve(CACHE_DIR) + path.sep;
-  const file = path.resolve(track.file);
-  if (!file.startsWith(cacheRoot)) {
-    response.writeHead(403);
-    return response.end();
+  if (isUsableBgmFile(track.file)) {
+    const cacheRoot = path.resolve(CACHE_DIR) + path.sep;
+    const file = path.resolve(track.file);
+    if (!file.startsWith(cacheRoot)) {
+      response.writeHead(403);
+      return response.end();
+    }
+    touchCacheFile(file);
+    return streamLocalFileRange(request, response, file);
   }
 
-  touchCacheFile(file);
-  return streamLocalFileRange(request, response, file);
+  return proxyRemoteMediaStream(request, response, {
+    videoId: track.videoId,
+    profile: "bgm",
+    errorMessage: "Musik latar tidak dapat dialirkan.",
+  });
 }
 
 async function servePreview(request, response, videoId) {
@@ -5578,6 +5623,7 @@ async function handleRequest(request, response) {
       thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       status: "preparing",
       file: null,
+      streaming: false,
       error: null,
     };
     bgm.tracks.push(track);
