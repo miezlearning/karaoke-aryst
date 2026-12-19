@@ -89,7 +89,8 @@ const displayId = typeof crypto !== "undefined" && crypto.randomUUID
   : `disp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 let state = null;
-let unlocked = false;
+let unlocked = true;
+let lastReportedBlocked = null;
 let currentKey = null;
 let resumeAt = 0;
 let playAfterSeek = false;
@@ -220,14 +221,25 @@ function post(url, body = {}) {
   });
 }
 
+function reportDisplayBlocked(blocked) {
+  const next = Boolean(blocked);
+  if (next === lastReportedBlocked) return;
+  lastReportedBlocked = next;
+  void post("/api/display/status", { blocked: next, displayId }).catch(() => {
+    lastReportedBlocked = null;
+  });
+}
+
 function showUnlock() {
   unlocked = false;
   unlock.hidden = false;
+  reportDisplayBlocked(true);
 }
 
 function hideUnlock() {
   unlocked = true;
   unlock.hidden = true;
+  reportDisplayBlocked(false);
 }
 
 function scheduleAudioSuspend(delayMs = 1500) {
@@ -610,10 +622,6 @@ setInterval(checkPlaybackStall, 1500);
 
 async function playCurrent({ resumeFade = false } = {}) {
   if (!state?.current || videoTransitioning) return;
-  if (!unlocked) {
-    showUnlock();
-    return;
-  }
   if (state.playback?.paused) {
     video.pause();
     return;
@@ -979,6 +987,10 @@ function renderDock(nextState) {
 function connect() {
   if (events) events.close();
   events = new EventSource(`/api/events?role=display&id=${encodeURIComponent(displayId)}`);
+  events.onopen = () => {
+    lastReportedBlocked = null;
+    reportDisplayBlocked(!unlocked);
+  };
   events.onerror = () => {
     void checkDisplayAuth();
   };
@@ -1029,6 +1041,17 @@ function connect() {
       showBellBanner(bell);
     } catch {
       // Abaikan frame rusak.
+    }
+  });
+  events.addEventListener("display_activate", () => {
+    void keepAwake();
+    if (state?.current) {
+      void playCurrent();
+    } else if (state?.bgm?.playingTrack) {
+      const deck = getActiveBgmDeck();
+      if (deck) void playBgmDeck(deck);
+    } else {
+      hideUnlock();
     }
   });
 }
@@ -1138,10 +1161,6 @@ function resetAllBgmDecks() {
 async function playBgmDeck(deck) {
   const meta = getDeckMeta(deck);
   if (!deck || !meta || !meta.trackId) return;
-  if (!unlocked) {
-    showUnlock();
-    return;
-  }
   if (meta.pendingSeek > 0.5 && deck.readyState < 1) return;
   const targetVol = getBgmSettingVolume(state?.bgm);
   const fadeIn = Boolean(meta.needsFadeIn && isCrossfadeEnabled() && !state?.playback?.muted);
@@ -1155,11 +1174,12 @@ async function playBgmDeck(deck) {
   }
   try {
     await deck.play();
+    hideUnlock();
     if (fadeIn && !bgmFadeOutPending && deck === getActiveBgmDeck() && state?.bgm?.playingTrack) {
       fadeMediaVolume(deck, targetVol, fadeMs);
     }
-  } catch {
-    showUnlock();
+  } catch (error) {
+    if (error?.name !== "AbortError") showUnlock();
   }
 }
 
@@ -1368,12 +1388,8 @@ function syncBgm(nextState) {
   appliedBgmSeekId = nextSeekId;
   appliedBgmTransitionSeq = nextTransitionSeq;
 
-  if (unlocked) {
-    if (activeDeck.paused) {
-      void playBgmDeck(activeDeck);
-    }
-  } else {
-    showUnlock();
+  if (activeDeck.paused) {
+    void playBgmDeck(activeDeck);
   }
 }
 
@@ -1883,17 +1899,13 @@ function loadCurrent(current) {
 
   video.muted = Boolean(playback?.muted);
   syncStageLoading(video.readyState < 2);
-  if (unlocked) {
-    if (playback?.paused) {
-      screenPause.hidden = false;
-      revealDockFor(DOCK_INTRO_MS);
-    } else if (video.readyState < 1) {
-      playAfterSeek = true;
-    } else {
-      void playCurrent();
-    }
+  if (playback?.paused) {
+    screenPause.hidden = false;
+    revealDockFor(DOCK_INTRO_MS);
+  } else if (video.readyState < 1) {
+    playAfterSeek = true;
   } else {
-    showUnlock();
+    void playCurrent();
   }
 }
 
@@ -2363,7 +2375,7 @@ for (const deck of bgmDecks) {
   });
 }
 
-unlockButton.addEventListener("click", () => {
+function activateFromGesture() {
   hideUnlock();
   void keepAwake();
   if (state?.current) {
@@ -2373,7 +2385,13 @@ unlockButton.addEventListener("click", () => {
     const deck = getActiveBgmDeck();
     if (deck) void playBgmDeck(deck);
   }
-});
+}
+
+unlockButton.addEventListener("click", activateFromGesture);
+
+document.addEventListener("pointerdown", () => {
+  if (!unlocked) activateFromGesture();
+}, { passive: true });
 
 document.addEventListener("dblclick", () => {
   if (document.fullscreenElement) {
@@ -2483,6 +2501,8 @@ if (displayLoginForm) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Kode akses salah.");
       displayCodeInput.value = "";
+      hideUnlock();
+      void keepAwake();
       if (applyDisplayAuth(data.status) && !displayBooted) {
         displayBooted = true;
         connect();
