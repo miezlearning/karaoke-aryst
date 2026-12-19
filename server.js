@@ -183,6 +183,7 @@ function freshState() {
       archivedDone: 0,
     },
     tickets: [],
+    tableCycles: {},
     current: null,
     intro: null,
     events: [],
@@ -315,6 +316,10 @@ function loadState() {
       },
       settings: mergedSettings,
       tickets: Array.isArray(parsed.tickets) ? parsed.tickets : [],
+      tableCycles:
+        parsed.tableCycles && typeof parsed.tableCycles === "object" && !Array.isArray(parsed.tableCycles)
+          ? parsed.tableCycles
+          : {},
       events: Array.isArray(parsed.events) ? parsed.events : [],
     };
   } catch (error) {
@@ -3683,6 +3688,16 @@ async function prepareBgmTrack(trackId, videoId) {
   }
 }
 
+function normalizeTableKey(label) {
+  return (String(label || "Tanpa Meja").trim() || "Tanpa Meja").toLowerCase();
+}
+
+function getTableCycle(label) {
+  const key = normalizeTableKey(label);
+  const val = Math.floor(Number(state.tableCycles?.[key]) || 1);
+  return val >= 1 ? val : 1;
+}
+
 function buildTableRecap() {
   const groups = new Map();
   const sortedTickets = [...state.tickets].sort(
@@ -3690,19 +3705,35 @@ function buildTableRecap() {
   );
   for (const ticket of sortedTickets) {
     const label = String(ticket.label || "Tanpa Meja").trim() || "Tanpa Meja";
-    const key = label.toLowerCase();
-    let group = groups.get(key);
+    const key = normalizeTableKey(label);
+    const cycle = Math.max(1, Math.floor(Number(ticket.recapCycle) || 1));
+    const groupId = `${key}::${cycle}`;
+    let group = groups.get(groupId);
     if (!group) {
       group = {
+        id: groupId,
         label,
+        cycle,
+        closed: false,
+        closedAt: null,
         ticketCount: 0,
         playedCount: 0,
         activeCount: 0,
         skippedCount: 0,
+        totalDurationSec: 0,
         lastAt: null,
         songs: [],
       };
-      groups.set(key, group);
+      groups.set(groupId, group);
+    }
+    if (ticket.recapClosedAt) {
+      group.closed = true;
+      if (!group.closedAt || ticket.recapClosedAt > group.closedAt) {
+        group.closedAt = ticket.recapClosedAt;
+      }
+    }
+    if (cycle < getTableCycle(label)) {
+      group.closed = true;
     }
     group.ticketCount += 1;
     const ticketAt = ticket.finishedAt || ticket.createdAt || null;
@@ -3719,6 +3750,7 @@ function buildTableRecap() {
       if (slot.status === "played" || slot.status === "done") {
         effectiveStatus = "done";
         group.playedCount += 1;
+        group.totalDurationSec += Number(slot.duration) || 0;
       } else if (
         slot.status === "playing" ||
         (state.current?.ticketId === ticket.id && state.current?.slotNo === slot.slotNo)
@@ -3762,9 +3794,26 @@ function buildTableRecap() {
       ...group,
       totalSongs: group.songs.length,
     }))
-    .sort((a, b) =>
-      a.label.localeCompare(b.label, "id", { numeric: true, sensitivity: "base" }),
-    );
+    .sort((a, b) => {
+      if (a.closed !== b.closed) return a.closed ? 1 : -1;
+      if (!a.closed) {
+        const byLabel = a.label.localeCompare(b.label, "id", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        if (byLabel !== 0) return byLabel;
+        return b.cycle - a.cycle;
+      }
+      const aTime = a.closedAt || a.lastAt || "";
+      const bTime = b.closedAt || b.lastAt || "";
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      const byLabel = a.label.localeCompare(b.label, "id", {
+        numeric: true,
+        sensitivity: "base",
+      });
+      if (byLabel !== 0) return byLabel;
+      return b.cycle - a.cycle;
+    });
 }
 
 function publicState() {
@@ -5176,11 +5225,13 @@ async function handleRequest(request, response) {
     }
 
     const number = state.session.nextNumber++;
+    const ticketLabel = label || `Tiket ${String(number).padStart(3, "0")}`;
     const ticket = {
       id: `tk_${crypto.randomUUID().slice(0, 8)}`,
       number,
       queueOrder: nextQueueOrder(),
-      label: label || `Tiket ${String(number).padStart(3, "0")}`,
+      label: ticketLabel,
+      recapCycle: getTableCycle(ticketLabel),
       status: "waiting",
       createdAt: nowIso(),
       slots: ids.map((videoId, index) => ({
@@ -6133,6 +6184,51 @@ async function handleRequest(request, response) {
     return sendJson(response, 200, { ok: true, bgm: bgmView() });
   }
 
+  if (method === "POST" && pathname === "/api/recap/close-table") {
+    const body = await readJsonBody(request);
+    const label = String(body?.label || "").trim().replace(/\s+/g, " ").slice(0, 60);
+    if (!label) {
+      return sendJson(response, 400, { error: "Nama meja wajib diisi." });
+    }
+    const key = normalizeTableKey(label);
+    const curCycle = getTableCycle(label);
+    const matching = state.tickets.filter(
+      (ticket) =>
+        normalizeTableKey(ticket.label) === key &&
+        Math.max(1, Math.floor(Number(ticket.recapCycle) || 1)) === curCycle,
+    );
+    if (!matching.length) {
+      return sendJson(response, 409, { error: "Belum ada catatan lagu aktif untuk meja ini." });
+    }
+    if (matching.some((ticket) => ["waiting", "playing"].includes(ticket.status))) {
+      return sendJson(response, 409, {
+        error: `${label} masih punya antrian aktif. Selesaikan atau batalkan tiketnya dulu sebelum tutup meja.`,
+      });
+    }
+    const closedAt = nowIso();
+    for (const ticket of matching) {
+      ticket.recapCycle = curCycle;
+      ticket.recapClosedAt = closedAt;
+    }
+    state.tableCycles = state.tableCycles && typeof state.tableCycles === "object" ? state.tableCycles : {};
+    state.tableCycles[key] = curCycle + 1;
+    logEvent("recap.table_closed", {
+      label,
+      cycle: curCycle,
+      closedAt,
+      tickets: matching.length,
+    });
+    saveState();
+    broadcast();
+    return sendJson(response, 200, {
+      ok: true,
+      label,
+      closedCycle: curCycle,
+      nextCycle: curCycle + 1,
+      closedAt,
+    });
+  }
+
   if (method === "POST" && pathname === "/api/session/reset") {
     if (advanceTimer) {
       clearTimeout(advanceTimer);
@@ -6365,3 +6461,4 @@ server.listen(PORT, "0.0.0.0", () => {
     if (error) console.warn("[warning] ffmpeg tidak ditemukan di PATH.");
   });
 });
+
