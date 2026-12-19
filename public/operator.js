@@ -643,6 +643,13 @@ function connect() {
 }
 
 let nowCardKey = null;
+let lastQueueHtml = "";
+let lastHistoryHtml = "";
+let lastEventsHtml = "";
+let lastBgmTrackListHtml = "";
+let lastSettingsTablesHtml = "";
+let historyDirty = false;
+let eventsDirty = false;
 let scrubbing = false;
 let volumeInteracting = false;
 
@@ -1016,7 +1023,7 @@ function paintBgmTime(position, duration) {
   if (els.bgmRemaining) els.bgmRemaining.textContent = dur ? `-${formatDuration(dur - pos)}` : "-0:00";
 }
 
-function renderBgmSettings(state) {
+function renderBgmSettings(state, { forceList = false } = {}) {
   const bgm = state?.bgm || {};
   const tracks = Array.isArray(bgm.tracks) ? bgm.tracks : [];
   const readyTracks = tracks.filter((item) => item.status === "ready");
@@ -1095,57 +1102,59 @@ function renderBgmSettings(state) {
     setSliderFill(els.bgmVolumeSlider);
     if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${vol}%`;
   }
-  if (els.bgmTrackList) {
-    if (!tracks.length) {
-      els.bgmTrackList.innerHTML = '<div class="bgm-track-empty">Belum ada musik latar. Klik Cari atau tempel tautan lagu di bawah</div>';
-      return;
+  if (els.bgmTrackList && (forceList || els.bgmDialog?.open)) {
+    const listHtml = !tracks.length
+      ? '<div class="bgm-track-empty">Belum ada musik latar. Klik Cari atau tempel tautan lagu di bawah</div>'
+      : tracks
+          .map((track) => {
+            const isCurrent = activeId === track.id;
+            const isPlayingNow = playingTrack?.id === track.id;
+            const isFailed = track.status === "failed";
+            const isReady = track.status === "ready";
+            const streamTag = track.streaming ? "Stream · " : "";
+            const durPart = track.duration ? `${formatDuration(track.duration)} · ` : "";
+            const metaText = isPlayingNow
+              ? "Sedang diputar di TV"
+              : isCurrent && bgm.pausedByQueue
+                ? "Dijeda saat antrian aktif"
+                : isCurrent && !enabled
+                  ? `${durPart}${streamTag}Siap diputar`
+                  : track.status === "preparing"
+                    ? "Menyiapkan aliran"
+                    : isFailed
+                      ? (track.error || "Gagal menyiapkan")
+                      : `${durPart}${streamTag}Klik untuk putar`;
+            const thumb = track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(track.videoId)}/hqdefault.jpg` : "/karist-logo.svg");
+            return `
+              <div class="bgm-track ${isCurrent ? "is-active" : ""} ${isFailed ? "is-failed" : ""}">
+                <button
+                  class="bgm-track-select"
+                  type="button"
+                  data-select-bgm="${escapeHtml(track.id)}"
+                  ${isReady ? "" : "disabled"}
+                  title="${isReady ? `Putar ${escapeHtml(track.title)}` : escapeHtml(metaText)}"
+                >
+                  <img class="bgm-track-thumb" src="${escapeHtml(thumb)}" alt="" width="58" height="34" loading="lazy" referrerpolicy="no-referrer" />
+                  <span class="bgm-track-main">
+                    <span class="bgm-track-title" style="display:block">${escapeHtml(track.title)}</span>
+                    <span class="bgm-track-meta" style="display:block">${escapeHtml(metaText)}</span>
+                  </span>
+                </button>
+                <button
+                  class="bgm-track-remove"
+                  type="button"
+                  data-remove-bgm="${escapeHtml(track.id)}"
+                  aria-label="Hapus ${escapeHtml(track.title)}"
+                  title="Hapus dari daftar musik latar"
+                >${ICONS.x}</button>
+              </div>
+            `;
+          })
+          .join("");
+    if (listHtml !== lastBgmTrackListHtml) {
+      lastBgmTrackListHtml = listHtml;
+      els.bgmTrackList.innerHTML = listHtml;
     }
-    els.bgmTrackList.innerHTML = tracks
-      .map((track) => {
-        const isCurrent = activeId === track.id;
-        const isPlayingNow = playingTrack?.id === track.id;
-        const isFailed = track.status === "failed";
-        const isReady = track.status === "ready";
-        const streamTag = track.streaming ? "Stream · " : "";
-        const durPart = track.duration ? `${formatDuration(track.duration)} · ` : "";
-        const metaText = isPlayingNow
-          ? "Sedang diputar di TV"
-          : isCurrent && bgm.pausedByQueue
-            ? "Dijeda saat antrian aktif"
-            : isCurrent && !enabled
-              ? `${durPart}${streamTag}Siap diputar`
-              : track.status === "preparing"
-                ? "Menyiapkan aliran"
-                : isFailed
-                  ? (track.error || "Gagal menyiapkan")
-                  : `${durPart}${streamTag}Klik untuk putar`;
-        const thumb = track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${encodeURIComponent(track.videoId)}/hqdefault.jpg` : "/karist-logo.svg");
-        return `
-          <div class="bgm-track ${isCurrent ? "is-active" : ""} ${isFailed ? "is-failed" : ""}">
-            <button
-              class="bgm-track-select"
-              type="button"
-              data-select-bgm="${escapeHtml(track.id)}"
-              ${isReady ? "" : "disabled"}
-              title="${isReady ? `Putar ${escapeHtml(track.title)}` : escapeHtml(metaText)}"
-            >
-              <img class="bgm-track-thumb" src="${escapeHtml(thumb)}" alt="" width="58" height="34" loading="lazy" referrerpolicy="no-referrer" />
-              <span class="bgm-track-main">
-                <span class="bgm-track-title" style="display:block">${escapeHtml(track.title)}</span>
-                <span class="bgm-track-meta" style="display:block">${escapeHtml(metaText)}</span>
-              </span>
-            </button>
-            <button
-              class="bgm-track-remove"
-              type="button"
-              data-remove-bgm="${escapeHtml(track.id)}"
-              aria-label="Hapus ${escapeHtml(track.title)}"
-              title="Hapus dari daftar musik latar"
-            >${ICONS.x}</button>
-          </div>
-        `;
-      })
-      .join("");
   }
 }
 
@@ -1243,7 +1252,6 @@ function renderNow(state) {
   stopOpIntroTimer();
 
   if (!current) {
-    nowCardKey = null;
     scrubbing = false;
     volumeInteracting = false;
     const bgm = state?.bgm || {};
@@ -1318,6 +1326,11 @@ function renderNow(state) {
     }
 
     const { connected: tvConnected, blocked: tvBlocked } = getDisplayHealth(state);
+    const idleKey = `idle:${playingBgm?.id || ""}|${playingBgm?.title || ""}|${tracks.length}|${readyTracks.length}|${bgm.pausedByQueue ? 1 : 0}|${Number(bgm.position) > 1 ? 1 : 0}|${bgm.enabled ? 1 : 0}|${tvConnected ? 1 : 0}|${tvBlocked ? 1 : 0}`;
+    if (nowCardKey === idleKey && els.nowCard.querySelector(".now-empty-stack")) {
+      return;
+    }
+    nowCardKey = idleKey;
     const tvAlertHtml = !tvConnected || tvBlocked
       ? `
         <div class="now-tv-alert">
@@ -2556,7 +2569,7 @@ async function toggleBgm(forceValue) {
 
 function openBgmModal() {
   if (!els.bgmDialog) return;
-  if (latest) renderBgmSettings(latest);
+  if (latest) renderBgmSettings(latest, { forceList: true });
   els.bgmDialog.showModal();
   if (els.bgmToggle && !els.bgmToggle.disabled) {
     els.bgmToggle.focus();
