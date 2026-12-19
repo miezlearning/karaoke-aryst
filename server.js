@@ -524,12 +524,40 @@ function pruneExpiredSessions() {
   return removed;
 }
 
+function writeJsonFileSafe(targetPath, data) {
+  const json = JSON.stringify(data, null, 2);
+  const tmp = `${targetPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, json, "utf8");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        fs.renameSync(tmp, targetPath);
+        return;
+      } catch (err) {
+        if (err?.code !== "EPERM" && err?.code !== "EBUSY" && err?.code !== "EACCES") {
+          throw err;
+        }
+      }
+    }
+    fs.writeFileSync(targetPath, json, "utf8");
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // Abaikan jika file temp sudah terhapus.
+    }
+  } catch (error) {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // Abaikan kegagalan hapus file temp.
+    }
+    console.warn(`[storage] Gagal menyimpan ${path.basename(targetPath)}: ${cleanError(error)}`);
+  }
+}
+
 function saveAuthSessions() {
   pruneExpiredSessions();
-  const payload = { sessions: [...authSessions.values()] };
-  const tmp = `${AUTH_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
-  fs.renameSync(tmp, AUTH_FILE);
+  writeJsonFileSafe(AUTH_FILE, { sessions: [...authSessions.values()] });
 }
 
 function loadAuthSessions() {
@@ -662,6 +690,8 @@ let lastDisplaySeen = 0;
 let activeDisplayId = null;
 let lastDisplayPlayingAt = 0;
 let searchMirror = null;
+let searchMirrorClientId = null;
+let searchMirrorSeq = 0;
 
 function recoverAfterRestart() {
   let changed = false;
@@ -675,7 +705,7 @@ function recoverAfterRestart() {
         if (isUsableFile(slot.file)) {
           slot.status = "ready";
           slot.streamDeferred = false;
-        } else if (slot.streamDeferred && slot.videoId && VIDEO_ID_RE.test(slot.videoId)) {
+        } else if (slot.videoId && VIDEO_ID_RE.test(slot.videoId)) {
           slot.prepareToken = null;
           slot.streamDeferred = true;
         } else {
@@ -798,9 +828,7 @@ function sweepExpiredMemoryCaches() {
 }
 
 function saveState() {
-  const temp = `${STATE_FILE}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(temp, STATE_FILE);
+  writeJsonFileSafe(STATE_FILE, state);
 }
 
 function logEvent(type, data = {}) {
@@ -4439,6 +4467,29 @@ async function readJsonBody(request, limitBytes = 1024 * 1024) {
   }
 }
 
+function pipeFileStream(readStream, request, response) {
+  let done = false;
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    request.removeListener("aborted", onClose);
+    response.removeListener("close", onClose);
+    response.removeListener("finish", cleanup);
+  };
+  const onClose = () => {
+    cleanup();
+    if (!readStream.destroyed) readStream.destroy();
+  };
+  readStream.on("error", () => {
+    cleanup();
+    if (!response.destroyed && !response.writableEnded) response.destroy();
+  });
+  request.on("aborted", onClose);
+  response.on("close", onClose);
+  response.on("finish", cleanup);
+  readStream.pipe(response);
+}
+
 function sendStaticFile(request, response, filePath) {
   let stat;
   try {
@@ -4462,7 +4513,7 @@ function sendStaticFile(request, response, filePath) {
     response.end();
     return true;
   }
-  fs.createReadStream(filePath).pipe(response);
+  pipeFileStream(fs.createReadStream(filePath), request, response);
   return true;
 }
 
@@ -4512,7 +4563,7 @@ function streamLocalFileRange(request, response, file) {
       "Content-Length": stat.size,
     });
     if (request.method === "HEAD") return response.end();
-    fs.createReadStream(file).pipe(response);
+    pipeFileStream(fs.createReadStream(file), request, response);
     return;
   }
 
@@ -4550,7 +4601,7 @@ function streamLocalFileRange(request, response, file) {
     "Content-Length": end - start + 1,
   });
   if (request.method === "HEAD") return response.end();
-  fs.createReadStream(file, { start, end }).pipe(response);
+  pipeFileStream(fs.createReadStream(file, { start, end }), request, response);
 }
 
 async function proxyRemoteMediaStream(request, response, {
@@ -4562,8 +4613,18 @@ async function proxyRemoteMediaStream(request, response, {
 }) {
   const controller = new AbortController();
   let usedFallback = false;
+  let activeNodeStream = null;
+  let listenersCleaned = false;
+  const cleanupListeners = () => {
+    if (listenersCleaned) return;
+    listenersCleaned = true;
+    request.removeListener("aborted", abortUpstream);
+    response.removeListener("close", abortUpstream);
+  };
   const abortUpstream = () => {
+    cleanupListeners();
     if (!response.writableEnded && !controller.signal.aborted) controller.abort();
+    if (activeNodeStream && !activeNodeStream.destroyed) activeNodeStream.destroy();
   };
   request.on("aborted", abortUpstream);
   response.on("close", abortUpstream);
@@ -4579,22 +4640,30 @@ async function proxyRemoteMediaStream(request, response, {
       return false;
     }
     usedFallback = true;
+    cleanupListeners();
     if (!controller.signal.aborted) controller.abort();
     touchCacheFile(fallbackFile);
     streamLocalFileRange(request, response, fallbackFile);
     return true;
   };
 
-  const fetchUpstream = (targetUrl) => {
+  const fetchUpstream = async (targetUrl) => {
     const headers = {
       "User-Agent": INNERTUBE_HEADERS["User-Agent"],
     };
     if (request.headers.range) headers.Range = request.headers.range;
-    return fetchUpstreamWithWarmup(targetUrl, {
-      method: request.method === "HEAD" ? "HEAD" : "GET",
-      headers,
-      signal: controller.signal,
-    });
+    const hdrTimeout = setTimeout(() => {
+      if (!controller.signal.aborted) controller.abort();
+    }, 15_000);
+    try {
+      return await fetchUpstreamWithWarmup(targetUrl, {
+        method: request.method === "HEAD" ? "HEAD" : "GET",
+        headers,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(hdrTimeout);
+    }
   };
 
   const cancelBody = async (upstream) => {
@@ -4662,15 +4731,21 @@ async function proxyRemoteMediaStream(request, response, {
 
     response.writeHead(upstream.status, resHeaders);
     if (request.method === "HEAD" || !upstream.body) {
+      cleanupListeners();
       return response.end();
     }
 
     const nodeStream = Readable.fromWeb(upstream.body);
+    activeNodeStream = nodeStream;
+    nodeStream.on("end", cleanupListeners);
+    nodeStream.on("close", cleanupListeners);
     nodeStream.on("error", () => {
+      cleanupListeners();
       if (!response.destroyed) response.destroy();
     });
     nodeStream.pipe(response);
   } catch (error) {
+    cleanupListeners();
     if (error?.name === "AbortError" || controller.signal.aborted) return;
     failResponse(cleanError(error) || errorMessage);
   }
@@ -5439,6 +5514,19 @@ async function handleRequest(request, response) {
 
   if (method === "POST" && pathname === "/api/display/search") {
     const body = await readJsonBody(request);
+    const reqClientId = typeof body?.clientId === "string" ? body.clientId.slice(0, 64) : "";
+    const reqSeq = Number(body?.seq);
+    const hasSeq = Boolean(reqClientId && Number.isFinite(reqSeq) && reqSeq > 0);
+    if (hasSeq && reqClientId === searchMirrorClientId && reqSeq <= searchMirrorSeq) {
+      return sendJson(response, 200, { ok: true, ignored: true, searchMirror });
+    }
+    if (hasSeq) {
+      searchMirrorClientId = reqClientId;
+      searchMirrorSeq = reqSeq;
+    } else if (!body?.active) {
+      searchMirrorClientId = null;
+      searchMirrorSeq = 0;
+    }
     if (!body?.active) {
       searchMirror = null;
       broadcastSearchMirror();
@@ -5680,9 +5768,22 @@ async function handleRequest(request, response) {
     return sendJson(response, 200, { ok: true, playback: playbackView() });
   }
 
+  const isStaleCurrentReport = (body) => {
+    const current = state.current;
+    if (!current || !body || typeof body !== "object") return false;
+    if (body.ticketId && body.ticketId !== current.ticketId) return true;
+    if (body.slotNo != null && Number(body.slotNo) !== current.slotNo) return true;
+    if (body.startedAt && current.startedAt && body.startedAt !== current.startedAt) return true;
+    return false;
+  };
+
   if (method === "POST" && pathname === "/api/play/ended") {
     if (!state.current) {
       return sendJson(response, 409, { error: "Tidak ada lagu yang sedang diputar." });
+    }
+    const body = await readJsonBody(request);
+    if (isStaleCurrentReport(body)) {
+      return sendJson(response, 200, { ok: true, ignored: true });
     }
     finishCurrent("played");
     scheduleAdvance(400);
@@ -5694,6 +5795,9 @@ async function handleRequest(request, response) {
       return sendJson(response, 409, { error: "Tidak ada lagu yang sedang diputar." });
     }
     const body = await readJsonBody(request);
+    if (isStaleCurrentReport(body)) {
+      return sendJson(response, 200, { ok: true, ignored: true });
+    }
     const message = String(body?.message || "Video gagal diputar.").slice(0, 320);
     finishCurrent("failed", message);
     scheduleAdvance(400);
@@ -6235,6 +6339,12 @@ async function handleRequest(request, response) {
       advanceTimer = null;
     }
     clearIntro();
+    for (const videoId of [...activeDownloadStates.keys()]) cancelDownload(videoId);
+    for (const timer of slotCacheTimers.values()) clearTimeout(timer);
+    slotCacheTimers.clear();
+    cacheDownloadQueue.clear();
+    clearCacheDownloadPumpTimer();
+    activeBackgroundCacheJob = null;
     prewarmedNextSlotKey = "";
     prewarmedNextManifestKey = "";
     streamResolveQuietUntil = 0;
@@ -6255,6 +6365,8 @@ async function handleRequest(request, response) {
     activeDisplayId = null;
     displayAudioBlocked = false;
     searchMirror = null;
+    searchMirrorClientId = null;
+    searchMirrorSeq = 0;
     pruneCache();
     saveState();
     broadcast();
@@ -6509,3 +6621,12 @@ function shutdownServer() {
 
 process.on("SIGINT", shutdownServer);
 process.on("SIGTERM", shutdownServer);
+process.on("unhandledRejection", (reason) => {
+  console.error("[server] unhandledRejection:", cleanError(reason));
+});
+process.on("uncaughtException", (err) => {
+  console.error("[server] uncaughtException:", cleanError(err));
+  if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
+    process.exit(1);
+  }
+});
