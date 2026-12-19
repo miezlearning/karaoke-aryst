@@ -1401,6 +1401,8 @@ const HLS_SEG_PREFETCH_AHEAD = 2;
 const HLS_SEG_CACHE_PER_VIDEO = 6;
 const HLS_SEG_CACHE_MAX_VIDEOS = 3;
 const HLS_SEG_TTL_MS = 10 * 60_000;
+const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
+const HLS_SEG_TOTAL_TIMEOUT_MS = 16_000;
 const hlsStreamUrlCache = new Map();
 const hlsStreamJobs = new Map();
 const hlsPlaylistCache = new Map();
@@ -1727,7 +1729,7 @@ function fetchHlsSegmentEntry(session, index, { prefetch = false } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => {
     if (!controller.signal.aborted) controller.abort();
-  }, 25_000);
+  }, HLS_SEG_TOTAL_TIMEOUT_MS);
   const entry = {
     buffer: null,
     contentType: "video/mp2t",
@@ -1742,40 +1744,83 @@ function fetchHlsSegmentEntry(session, index, { prefetch = false } = {}) {
   };
 
   const headers = { "User-Agent": INNERTUBE_HEADERS["User-Agent"] };
-  const fetchSeg = (targetUrl) =>
-    fetchUpstreamWithWarmup(targetUrl, { headers, signal: controller.signal });
+
+  async function fetchSegBuffer(targetUrl) {
+    const attemptController = new AbortController();
+    const onOuterAbort = () => {
+      if (!attemptController.signal.aborted) attemptController.abort();
+    };
+    if (controller.signal.aborted) {
+      attemptController.abort();
+    } else {
+      controller.signal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+    const attemptTimer = setTimeout(() => {
+      if (!attemptController.signal.aborted) attemptController.abort();
+    }, HLS_SEG_ATTEMPT_TIMEOUT_MS);
+    let upstream = null;
+    try {
+      upstream = await fetchUpstreamWithWarmup(targetUrl, {
+        headers,
+        signal: attemptController.signal,
+      });
+      if (upstream.status === 403 || upstream.status === 410 || (!upstream.ok && upstream.status !== 206)) {
+        const status = upstream.status;
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Abaikan body yang sudah tertutup.
+        }
+        return { status, buffer: null, contentType: null };
+      }
+      const contentType = upstream.headers.get("content-type") || "video/mp2t";
+      const arrBuf = await upstream.arrayBuffer();
+      return { status: upstream.status, buffer: Buffer.from(arrBuf), contentType };
+    } catch (error) {
+      try {
+        await upstream?.body?.cancel();
+      } catch {
+        // Abaikan body yang sudah tertutup.
+      }
+      throw error;
+    } finally {
+      clearTimeout(attemptTimer);
+      controller.signal.removeEventListener("abort", onOuterAbort);
+    }
+  }
 
   entry.promise = (async () => {
-    let upstream = await fetchSeg(session.segments[index]);
-    if (upstream.status === 403 || upstream.status === 410) {
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        await upstream.body?.cancel();
-      } catch {
-        // Abaikan body yang sudah tertutup.
+        let result = await fetchSegBuffer(session.segments[index]);
+        if (result.status === 403 || result.status === 410) {
+          const data = await loadHlsPlaylistData(session.videoId, {
+            forceRefresh: true,
+            signal: controller.signal,
+          });
+          session.segments = data.segments;
+          session.at = Date.now();
+          const refreshedUrl = session.segments[index];
+          if (refreshedUrl) result = await fetchSegBuffer(refreshedUrl);
+        }
+        if (!result.buffer) {
+          throw new Error("Segmen streaming tidak tersedia.");
+        }
+        entry.buffer = result.buffer;
+        entry.contentType = result.contentType || "video/mp2t";
+        entry.at = Date.now();
+        return entry;
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0 && !controller.signal.aborted) {
+          await waitWithAbort(200, controller.signal);
+          continue;
+        }
+        throw error;
       }
-      const data = await loadHlsPlaylistData(session.videoId, {
-        forceRefresh: true,
-        signal: controller.signal,
-      });
-      session.segments = data.segments;
-      session.at = Date.now();
-      const refreshedUrl = session.segments[index];
-      if (refreshedUrl) upstream = await fetchSeg(refreshedUrl);
     }
-    if (!upstream.ok && upstream.status !== 206) {
-      try {
-        await upstream.body?.cancel();
-      } catch {
-        // Abaikan body yang sudah tertutup.
-      }
-      throw new Error("Segmen streaming tidak tersedia.");
-    }
-    const contentType = upstream.headers.get("content-type") || "video/mp2t";
-    const arrBuf = await upstream.arrayBuffer();
-    entry.buffer = Buffer.from(arrBuf);
-    entry.contentType = contentType;
-    entry.at = Date.now();
-    return entry;
+    throw lastError || new Error("Segmen streaming tidak tersedia.");
   })()
     .catch((error) => {
       if (videoCache.get(index) === entry) videoCache.delete(index);
