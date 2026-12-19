@@ -2242,77 +2242,6 @@ input[type="range"]:not(:disabled) {
   cursor: not-allowed;
 }
 
-.recap-table-wrap {
-  width: 100%;
-  overflow-x: auto;
-  border: 1px solid var(--line-ctrl);
-  border-radius: 14px;
-  background: var(--surface-1);
-}
-
-.recap-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-  color: var(--text);
-}
-
-.recap-table th,
-.recap-table td {
-  padding: 12px 12px;
-  border-top: 1px solid var(--line);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.recap-table thead th {
-  border-top: 0;
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--line-ctrl);
-}
-
-.recap-table tbody tr:hover {
-  background: var(--surface-2);
-}
-
-.recap-table tbody tr.is-closed {
-  color: var(--text-2);
-}
-
-.recap-table-cell-name {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-}
-
-.recap-num {
-  text-align: center;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.recap-muted-cell {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.recap-table-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.recap-table-actions .recap-copy-btn,
-.recap-table-actions .recap-close-btn {
-  padding: 6px 10px;
-}
-
 /* Song Rows (no boxed numbers, no capsule pills) */
 
 .recap-song-list {
@@ -2435,66 +2364,282 @@ input[type="range"]:not(:disabled) {
   background: var(--muted);
 }
 
+/* Ledger Table View (Desktop > 900px, compact 2-line reflow <= 900px) */
+
+.recap-table-wrap {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.recap-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.recap-table th,
+.recap-table td {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.recap-table thead th {
+  border-top: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.recap-table tbody tr:first-child td {
+  border-top: 0;
+}
+
+.recap-table tbody tr:hover {
+  background: var(--surface-2);
+}
+
+.recap-table tbody tr.is-closed td {
+  color: var(--muted);
+}
+
+.recap-table-cell-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recap-table-cell-name strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.recap-mobile-stats {
+  display: none;
+}
+
+.recap-num {
+  text-align: right;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.recap-col-actions {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.recap-muted-cell {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.recap-td-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.recap-table-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* Large Text Accessibility Scale */
+
+[data-text-scale="large"] .recap-head-title h2 {
+  font-size: 24px;
+}
+
 [data-text-scale="large"] .recap-table-name {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 [data-text-scale="large"] .recap-song-title {
-  font-size: 18px;
+  font-size: 17px;
 }
 
 [data-text-scale="large"] .recap-song-meta,
-[data-text-scale="large"] .recap-table-meta {
+[data-text-scale="large"] .recap-table-stats,
+[data-text-scale="large"] .recap-head-sub,
+[data-text-scale="large"] .recap-metric-label {
+  font-size: 14px;
+}
+
+[data-text-scale="large"] .recap-metric-val {
+  font-size: 28px;
+}
+
+[data-text-scale="large"] .recap-scope-tab,
+[data-text-scale="large"] .recap-table-chip,
+[data-text-scale="large"] .recap-link-btn,
+[data-text-scale="large"] .recap-close-btn,
+[data-text-scale="large"] .recap-export-trigger,
+[data-text-scale="large"] .recap-view-toggle .seg-btn {
+  min-height: 48px;
   font-size: 15px;
 }
 
-[data-text-scale="large"] .recap-filter-pill,
-[data-text-scale="large"] .recap-copy-btn,
-[data-text-scale="large"] .recap-close-btn,
-[data-text-scale="large"] .recap-export-group .btn,
-[data-text-scale="large"] .recap-view-toggle .seg-btn {
-  min-height: 48px;
+[data-text-scale="large"] .recap-export-item {
+  min-height: 56px;
+}
+
+[data-text-scale="large"] .recap-export-item strong {
   font-size: 16px;
 }
 
-[data-text-scale="large"] .recap-table {
-  font-size: 16px;
+[data-text-scale="large"] .recap-export-item span {
+  font-size: 14px;
 }
 
-@media (max-width: 720px) {
-  .recap-head-actions {
-    width: 100%;
-  }
+/* Tablet Reflow (<= 900px): table rows become clean 2-line ledger items */
 
-  .recap-export-group {
-    width: 100%;
-  }
-
-  .recap-export-group .btn {
-    flex: 1 1 auto;
-  }
-
-  .recap-filter-sep {
+@media (max-width: 900px) {
+  .recap-table thead,
+  .recap-table td.recap-td-detail {
     display: none;
   }
 
+  .recap-table,
+  .recap-table tbody,
+  .recap-table tr,
+  .recap-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .recap-table td.recap-td-detail {
+    display: none;
+  }
+
+  .recap-table tr {
+    padding: 16px 20px;
+    border-top: 1px solid var(--line);
+  }
+
+  .recap-table tr:first-child {
+    border-top: 0;
+  }
+
+  .recap-table td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .recap-mobile-stats {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    margin-top: 4px;
+    font-size: 13px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .recap-td-actions {
+    margin-top: 12px;
+    text-align: left;
+  }
+
+  .recap-table-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .recap-table-actions .recap-link-btn {
+    border-color: var(--line);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+}
+
+/* Mobile Reflow (<= 640px) */
+
+@media (max-width: 640px) {
+  .recap-panel-head {
+    padding: 16px;
+  }
+
+  .recap-head-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .recap-export-wrap {
+    flex: 1 1 auto;
+  }
+
+  .recap-export-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .recap-export-menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+  }
+
+  .recap-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .recap-metric {
+    min-width: 0;
+    padding: 12px 16px;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .recap-metric:nth-child(even) {
+    border-right: 0;
+  }
+
+  .recap-metric:last-child {
+    border-bottom: 0;
+  }
+
   .recap-filter-bar {
-    padding: 10px 14px;
+    padding: 12px 16px;
+  }
+
+  .recap-list {
+    padding: 16px;
   }
 
   .recap-card-head {
-    padding: 12px 14px;
+    padding: 16px;
   }
 
   .recap-song-row {
-    grid-template-columns: 28px minmax(0, 1fr);
-    padding: 12px 14px;
+    grid-template-columns: 24px minmax(0, 1fr);
+    padding: 12px 16px;
   }
 
   .recap-status {
     grid-column: 2;
     justify-self: start;
-    margin-top: 2px;
+  }
+
+  .recap-table tr {
+    padding: 16px;
   }
 }
 
