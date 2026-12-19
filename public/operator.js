@@ -892,7 +892,7 @@ function renderSettings(state) {
   }
   if (els.settingsTableList) {
     const canDelete = tables.length > 1;
-    els.settingsTableList.innerHTML = tables
+    const tablesHtml = tables
       .map(
         (table) => `
           <span class="table-chip">
@@ -902,6 +902,10 @@ function renderSettings(state) {
         `,
       )
       .join("");
+    if (tablesHtml !== lastSettingsTablesHtml) {
+      lastSettingsTablesHtml = tablesHtml;
+      els.settingsTableList.innerHTML = tablesHtml;
+    }
   }
 
   const mode = settings.tickerMode || (settings.showTicker === false ? "off" : "smart");
@@ -1526,57 +1530,56 @@ function renderSlot(ticket, slot) {
 }
 
 function renderQueue(state) {
+  let html;
   if (!state.queue.length) {
-    els.queueList.innerHTML = `
+    html = `
       <div class="empty-card">
         <strong>Antrian Masih Kosong</strong>
         Pilih meja dan lagu di panel Buat Tiket untuk memulai
       </div>
     `;
-    return;
-  }
+  } else {
+    const waitingTickets = state.queue.filter(
+      (ticket) =>
+        ticket.status === "waiting" &&
+        state.current?.ticketId !== ticket.id &&
+        state.intro?.ticketId !== ticket.id,
+    );
+    const waitingIndexById = new Map(waitingTickets.map((ticket, index) => [ticket.id, index]));
 
-  const waitingTickets = state.queue.filter(
-    (ticket) =>
-      ticket.status === "waiting" &&
-      state.current?.ticketId !== ticket.id &&
-      state.intro?.ticketId !== ticket.id,
-  );
-  const waitingIndexById = new Map(waitingTickets.map((ticket, index) => [ticket.id, index]));
+    html = state.queue
+      .map((ticket) => {
+        const current = state.current?.ticketId === ticket.id;
+        const isIntro = state.intro?.ticketId === ticket.id;
+        const stateLabel = current ? "Diputar" : isIntro ? "Bersiap" : TICKET_STATUS[ticket.status] || ticket.status;
+        const slots = [...ticket.slots]
+          .sort((a, b) => a.slotNo - b.slotNo)
+          .map((slot) => renderSlot(ticket, slot))
+          .join("");
 
-  els.queueList.innerHTML = state.queue
-    .map((ticket) => {
-      const current = state.current?.ticketId === ticket.id;
-      const isIntro = state.intro?.ticketId === ticket.id;
-      const stateLabel = current ? "Diputar" : isIntro ? "Bersiap" : TICKET_STATUS[ticket.status] || ticket.status;
-      const slots = [...ticket.slots]
-        .sort((a, b) => a.slotNo - b.slotNo)
-        .map((slot) => renderSlot(ticket, slot))
-        .join("");
-
-      const waitingIndex = waitingIndexById.get(ticket.id);
-      const canMove = waitingIndex !== undefined;
-      const ticketName = `tiket ${padNumber(ticket.number)} ${escapeHtml(ticket.label)}`;
-      const moveActions = canMove
-        ? `
+        const waitingIndex = waitingIndexById.get(ticket.id);
+        const canMove = waitingIndex !== undefined;
+        const ticketName = `tiket ${padNumber(ticket.number)} ${escapeHtml(ticket.label)}`;
+        const moveActions = canMove
+          ? `
           <div class="ticket-move-actions" role="group" aria-label="Pindah urutan ${ticketName}">
             <button class="btn small ghost queue-move-btn" type="button" data-action="move-up" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke atas" title="Pindah ke atas" ${waitingIndex === 0 ? "disabled" : ""}>${ICONS.chevronUp}<span>Naik</span></button>
             <button class="btn small ghost queue-move-btn" type="button" data-action="move-down" data-ticket="${ticket.id}" aria-label="Pindah ${ticketName} ke bawah" title="Pindah ke bawah" ${waitingIndex === waitingTickets.length - 1 ? "disabled" : ""}>${ICONS.chevronDown}<span>Turun</span></button>
           </div>
         `
-        : "";
+          : "";
 
-      const actions = current || isIntro
-        ? `
+        const actions = current || isIntro
+          ? `
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `
-        : `
+          : `
           ${moveActions}
           <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati Giliran</button>
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `;
 
-      return `
+        return `
         <article class="ticket-card ${current || isIntro ? "is-current" : ""}" data-ticket="${ticket.id}">
           <div class="ticket-top">
             <div class="ticket-ident">
@@ -1589,8 +1592,12 @@ function renderQueue(state) {
           <div class="slots">${slots}</div>
         </article>
       `;
-    })
-    .join("");
+      })
+      .join("");
+  }
+  if (html === lastQueueHtml) return;
+  lastQueueHtml = html;
+  els.queueList.innerHTML = html;
 }
 
 function formatClockTime(iso) {
