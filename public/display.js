@@ -1057,7 +1057,16 @@ let activeBgmIndex = 0;
 const bgmDeckMeta = new Map(
   bgmDecks.map((deck) => [
     deck,
-    { trackId: null, pendingSeek: 0, needsFadeIn: false, fadeInMs: BGM_FADE_IN_IDLE_MS },
+    {
+      trackId: null,
+      pendingSeek: 0,
+      needsFadeIn: false,
+      fadeInMs: BGM_FADE_IN_IDLE_MS,
+      retryCount: 0,
+      retryTimer: null,
+      lastPosition: 0,
+      baseMediaUrl: "",
+    },
   ]),
 );
 let appliedBgmTrackId = null;
@@ -1102,10 +1111,17 @@ function resetBgmDeck(deck) {
   const meta = getDeckMeta(deck);
   if (!deck || !meta) return;
   cancelMediaFade(deck);
+  if (meta.retryTimer) {
+    clearTimeout(meta.retryTimer);
+    meta.retryTimer = null;
+  }
   const hadMedia = Boolean(meta.trackId || deck.hasAttribute("src") || deck.currentSrc);
   meta.trackId = null;
   meta.pendingSeek = 0;
   meta.needsFadeIn = false;
+  meta.retryCount = 0;
+  meta.lastPosition = 0;
+  meta.baseMediaUrl = "";
   if (!hadMedia) return;
   deck.pause();
   deck.removeAttribute("src");
@@ -1291,8 +1307,16 @@ function syncBgm(nextState) {
     });
 
     cancelMediaFade(activeDeck);
+    if (activeMeta.retryTimer) {
+      clearTimeout(activeMeta.retryTimer);
+      activeMeta.retryTimer = null;
+    }
+    const startPos = Math.max(0, Number(bgm.position) || 0);
     activeMeta.trackId = track.id;
-    activeMeta.pendingSeek = Math.max(0, Number(bgm.position) || 0);
+    activeMeta.pendingSeek = startPos;
+    activeMeta.lastPosition = startPos;
+    activeMeta.retryCount = 0;
+    activeMeta.baseMediaUrl = track.mediaUrl;
     activeMeta.needsFadeIn = true;
     activeMeta.fadeInMs = crossfadeMs;
     activeDeck.volume = 0;
@@ -1304,8 +1328,16 @@ function syncBgm(nextState) {
     const otherDeck = bgmDecks[1 - activeBgmIndex];
     if (otherDeck) resetBgmDeck(otherDeck);
     cancelMediaFade(activeDeck);
+    if (activeMeta.retryTimer) {
+      clearTimeout(activeMeta.retryTimer);
+      activeMeta.retryTimer = null;
+    }
+    const startPos = Math.max(0, Number(bgm.position) || 0);
     activeMeta.trackId = track.id;
-    activeMeta.pendingSeek = Math.max(0, Number(bgm.position) || 0);
+    activeMeta.pendingSeek = startPos;
+    activeMeta.lastPosition = startPos;
+    activeMeta.retryCount = 0;
+    activeMeta.baseMediaUrl = track.mediaUrl;
     activeMeta.needsFadeIn = isCrossfadeEnabled() && !muted;
     activeMeta.fadeInMs = BGM_FADE_IN_IDLE_MS;
     activeDeck.volume = activeMeta.needsFadeIn ? 0 : targetVol;
@@ -2188,6 +2220,11 @@ for (const deck of videoDecks) {
 }
 
 for (const deck of bgmDecks) {
+  deck.addEventListener("playing", () => {
+    const meta = getDeckMeta(deck);
+    if (meta) meta.retryCount = 0;
+  });
+
   deck.addEventListener("loadedmetadata", () => {
     const meta = getDeckMeta(deck);
     if (!meta || !meta.trackId || bgmFadeOutPending) return;
@@ -2242,6 +2279,10 @@ for (const deck of bgmDecks) {
       }
     }
 
+    if (deck.currentTime > 0) {
+      meta.lastPosition = deck.currentTime;
+    }
+
     if (Date.now() - lastBgmProgressAt < 1000) return;
     lastBgmProgressAt = Date.now();
     void post("/api/bgm/progress", {
@@ -2275,6 +2316,40 @@ for (const deck of bgmDecks) {
       return;
     }
     const track = state?.bgm?.playingTrack;
+    const meta = getDeckMeta(deck);
+    if (
+      track &&
+      !state?.current &&
+      meta &&
+      meta.trackId === track.id &&
+      !bgmFadeOutPending &&
+      meta.retryCount < 2
+    ) {
+      meta.retryCount += 1;
+      const resumePos = Math.max(
+        Number(meta.lastPosition) || 0,
+        Number(state?.bgm?.position) || 0,
+      );
+      if (meta.retryTimer) clearTimeout(meta.retryTimer);
+      meta.retryTimer = setTimeout(() => {
+        meta.retryTimer = null;
+        if (
+          deck !== getActiveBgmDeck() ||
+          state?.current ||
+          bgmFadeOutPending ||
+          state?.bgm?.playingTrack?.id !== track.id
+        ) {
+          return;
+        }
+        const base = meta.baseMediaUrl || track.mediaUrl;
+        const sep = base.includes("?") ? "&" : "?";
+        meta.pendingSeek = resumePos;
+        meta.needsFadeIn = false;
+        deck.src = `${base}${sep}retry=${meta.retryCount}&t=${Date.now()}`;
+        deck.load();
+      }, 1200 * meta.retryCount);
+      return;
+    }
     const trigKey = track ? `${track.id}:${appliedBgmSeekId}` : "";
     if (!track || state?.current || bgmEndedKey === trigKey) return;
     bgmEndedKey = trigKey;
