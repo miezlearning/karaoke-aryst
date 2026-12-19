@@ -58,6 +58,30 @@ function ytDlpEnv() {
   return env;
 }
 
+function setBelowNormalPriority(child) {
+  if (!child?.pid) return;
+  try {
+    os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {
+    // Abaikan bila sistem tidak mengizinkan perubahan prioritas proses.
+  }
+}
+
+function execYtDlpP(args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
+      if (error) {
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+    setBelowNormalPriority(child);
+  });
+}
+
 // Flag bersama semua panggilan yt-dlp: runtime JS dari node (selalu ada
 // karena server berjalan di node) untuk challenge YouTube, dan IPv4 agar
 // URL googlevideo tidak ditolak 403 karena beda jalur IPv6.
@@ -1058,8 +1082,7 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const result = await execFileP(
-        YTDLP,
+      const result = await execYtDlpP(
         [...YTDLP_BASE_ARGS, "--no-playlist", "--skip-download", "--dump-single-json", url],
         { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, windowsHide: true, env: ytDlpEnv() },
       );
@@ -1195,8 +1218,7 @@ async function fetchChannelVideosInnerTube(channelId, channelTitle) {
 async function runSearchYtDlp(query) {
   let stdout;
   try {
-    const result = await execFileP(
-      YTDLP,
+    const result = await execYtDlpP(
       [...YTDLP_BASE_ARGS, "--flat-playlist", "--dump-single-json", `ytsearch${SEARCH_LIMIT}:${query}`],
       { maxBuffer: 64 * 1024 * 1024, timeout: 45_000, windowsHide: true, env: ytDlpEnv() },
     );
@@ -1333,8 +1355,7 @@ async function resolveRemoteStreamUrl(videoId, { forceRefresh = false, allowAudi
   }
 
   const job = (async () => {
-    const { stdout } = await execFileP(
-      YTDLP,
+    const { stdout } = await execYtDlpP(
       [
         ...YTDLP_BASE_ARGS,
         "--no-playlist",
@@ -1410,8 +1431,7 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {})
   }
 
   const job = (async () => {
-    const { stdout } = await execFileP(
-      YTDLP,
+    const { stdout } = await execYtDlpP(
       [
         ...YTDLP_BASE_ARGS,
         "--no-playlist",
@@ -2263,6 +2283,7 @@ function runTrackedYtDlp(state, args, options) {
       }
       resolve({ stdout, stderr });
     });
+    setBelowNormalPriority(child);
     state.children.add(child);
     if (state.cancelled) {
       try {
@@ -2314,6 +2335,8 @@ function releaseDownloadSlot() {
   }
 }
 
+const BG_CACHE_LIMIT_RATE = String(process.env.BG_CACHE_LIMIT_RATE || "2M").trim();
+
 function ensureDownload(videoId, { background = false } = {}) {
   if (downloads.has(videoId)) {
     const existing = activeDownloadStates.get(videoId);
@@ -2356,6 +2379,7 @@ function ensureDownload(videoId, { background = false } = {}) {
               attempts[attempt].format,
               "--merge-output-format",
               "mp4",
+              ...(background && BG_CACHE_LIMIT_RATE ? ["--limit-rate", BG_CACHE_LIMIT_RATE] : []),
               ...attempts[attempt].extra,
               "-o",
               template,
