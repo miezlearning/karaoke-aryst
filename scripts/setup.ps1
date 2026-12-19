@@ -5,11 +5,13 @@
     1. Node.js LTS (mode portabel ke tools\node\)
     2. ffmpeg (pakai salinan lokal jika ada, atau unduh ke tools\ffmpeg\bin\)
     3. yt-dlp.exe (unduh ke tools\yt-dlp.exe)
-    4. Dependensi npm (jika suatu saat ada)
+    4. Browser ringan portabel (Ungoogled Chromium ke tools\browser\)
+    5. Dependensi npm (jika suatu saat ada)
   Seluruh isi folder ini bisa disalin lewat flashdisk ke PC lain tanpa setup ulang.
 #>
 param(
   [switch]$NoShortcuts,
+  [switch]$SkipBrowser,
   [switch]$Quiet
 )
 
@@ -212,6 +214,68 @@ function Install-PortableFfmpeg {
   Add-ToUserPath $targetBin
 }
 
+function Find-SystemChromium {
+  $pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+  $pf86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { "C:\Program Files (x86)" }
+  $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { "" }
+  $candidates = @(
+    (Join-Path $pf86 "Microsoft\Edge\Application\msedge.exe"),
+    (Join-Path $pf "Microsoft\Edge\Application\msedge.exe"),
+    $(if ($local) { Join-Path $local "Microsoft\Edge\Application\msedge.exe" }),
+    (Join-Path $pf "Google\Chrome\Application\chrome.exe"),
+    (Join-Path $pf86 "Google\Chrome\Application\chrome.exe"),
+    $(if ($local) { Join-Path $local "Google\Chrome\Application\chrome.exe" })
+  ) | Where-Object { $_ }
+  foreach ($exe in $candidates) {
+    if (Test-Path -LiteralPath $exe) { return $exe }
+  }
+  return $null
+}
+
+function Install-PortableBrowser {
+  Write-Step "Menyiapkan browser ringan portabel (Ungoogled Chromium ke tools\browser\)..."
+  $prevProgress = $ProgressPreference
+  $ProgressPreference = "SilentlyContinue"
+  try {
+    $release = Invoke-RestMethod `
+      -Uri "https://api.github.com/repos/ungoogled-software/ungoogled-chromium-windows/releases/latest" `
+      -Headers @{ "User-Agent" = "Karist-Setup" }
+  } finally {
+    $ProgressPreference = $prevProgress
+  }
+
+  $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
+  $pattern = "windows_$arch\.zip$"
+  $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+  if (-not $asset -or -not $asset.browser_download_url) {
+    throw "Arsip Ungoogled Chromium ($arch) tidak ditemukan di GitHub Releases."
+  }
+
+  $zipDest = Join-Path $env:TEMP $asset.name
+  $extract = Join-Path $env:TEMP "karist-browser-extract"
+  $sizeMb = [math]::Round($asset.size / 1MB, 1)
+  Write-Host "Mengunduh $($asset.name) (~$sizeMb MB)..."
+  Download-File $asset.browser_download_url $zipDest
+
+  if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
+  $prevProgress2 = $ProgressPreference
+  $ProgressPreference = "SilentlyContinue"
+  try {
+    Expand-Archive -Path $zipDest -DestinationPath $extract -Force
+  } finally {
+    $ProgressPreference = $prevProgress2
+  }
+  $chromeExe = Get-ChildItem -LiteralPath $extract -Recurse -Filter "chrome.exe" | Select-Object -First 1
+  if (-not $chromeExe) { throw "chrome.exe tidak ditemukan di arsip browser yang diunduh." }
+
+  $targetDir = Join-Path $root "tools\browser"
+  if (Test-Path -LiteralPath $targetDir) { Remove-Item -LiteralPath $targetDir -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+  Copy-Item (Join-Path $chromeExe.DirectoryName "*") $targetDir -Recurse -Force
+  Remove-Item -LiteralPath $zipDest -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Test-NpmDepsInstalled {
   $pkgPath = Join-Path $root "package.json"
   if (-not (Test-Path $pkgPath)) { return $true }
@@ -241,9 +305,41 @@ if (-not $Quiet) {
   Write-Host "Folder Karist: $root" -ForegroundColor Green
 }
 
-# 1. Node.js (utamakan portabel tools\node atau instalasi yang sudah ada)
+# Pemeriksaan awal seluruh kebutuhan sebelum mengunduh apa pun
 $localNodeExe = Join-Path $root "tools\node\node.exe"
-if ((Test-Path $localNodeExe) -or (Test-Command node)) {
+$hasNode = (Test-Path -LiteralPath $localNodeExe) -or (Test-Command node)
+$foundFfmpegDir = Find-LocalFfmpeg
+$hasFfmpeg = [bool]($foundFfmpegDir -or (Test-Command ffmpeg))
+$ytdlpExe = Join-Path $root "tools\yt-dlp.exe"
+$hasYtdlp = Test-Path -LiteralPath $ytdlpExe
+$localBrowserExe = Join-Path $root "tools\browser\chrome.exe"
+$hasBrowser = Test-Path -LiteralPath $localBrowserExe
+
+if (-not $Quiet) {
+  Write-Step "Memeriksa kebutuhan Karist..."
+  $items = @(
+    @{ Name = "Node.js"; Ok = $hasNode; Skip = $false },
+    @{ Name = "ffmpeg"; Ok = $hasFfmpeg; Skip = $false },
+    @{ Name = "yt-dlp.exe"; Ok = $hasYtdlp; Skip = $false },
+    @{ Name = "Browser ringan portabel (Ungoogled Chromium)"; Ok = $hasBrowser; Skip = [bool]$SkipBrowser }
+  )
+  foreach ($item in $items) {
+    if ($item.Skip) {
+      Write-Host "  [DILEWATI] $($item.Name)" -ForegroundColor DarkGray
+    } elseif ($item.Ok) {
+      Write-Host "  [ADA]      $($item.Name)" -ForegroundColor Green
+    } else {
+      Write-Host "  [BELUM ADA] $($item.Name)" -ForegroundColor Yellow
+    }
+  }
+  $missingCount = @($items | Where-Object { -not $_.Ok -and -not $_.Skip }).Count
+  if ($missingCount -eq 0) {
+    Write-Host "Semua kebutuhan sudah tersedia, melewati unduhan." -ForegroundColor Green
+  }
+}
+
+# 1. Node.js (utamakan portabel tools\node atau instalasi yang sudah ada)
+if ($hasNode) {
   Refresh-SessionPath
   Write-Step "Node.js siap: $(& node --version)"
 } else {
@@ -256,7 +352,6 @@ if ((Test-Path $localNodeExe) -or (Test-Command node)) {
 }
 
 # 2. ffmpeg
-$foundFfmpegDir = Find-LocalFfmpeg
 if ($foundFfmpegDir) {
   Add-ToUserPath $foundFfmpegDir
   if (-not (Test-FfmpegWorks)) {
@@ -279,8 +374,7 @@ if ($foundFfmpegDir) {
 }
 
 # 3. yt-dlp.exe
-$ytdlpExe = Join-Path $root "tools\yt-dlp.exe"
-if (Test-Path $ytdlpExe) {
+if ($hasYtdlp) {
   Write-Step "Mesin unduh lagu siap: $ytdlpExe"
 } else {
   Write-Step "Menyiapkan mesin unduh lagu (tools\yt-dlp.exe)..."
@@ -290,7 +384,29 @@ if (Test-Path $ytdlpExe) {
   }
 }
 
-# 4. Dependensi npm (kosong secara default)
+# 4. Browser ringan portabel (Ungoogled Chromium -> tools\browser\chrome.exe)
+if ($SkipBrowser) {
+  Write-Step "Pemasangan browser ringan portabel dilewati (-SkipBrowser)."
+} elseif ($hasBrowser) {
+  Write-Step "Browser ringan portabel siap: $localBrowserExe"
+} else {
+  try {
+    Install-PortableBrowser
+    if (-not (Test-Path -LiteralPath $localBrowserExe)) {
+      throw "chrome.exe tetap tidak ditemukan di tools\browser\ setelah ekstraksi."
+    }
+    Write-Step "Browser ringan portabel terpasang di tools\browser\."
+  } catch {
+    $fallbackBrowser = Find-SystemChromium
+    if ($fallbackBrowser) {
+      Write-Host "Gagal mengunduh browser ringan portabel ($($_.Exception.Message)). Aplikasi tetap bisa memakai browser sistem yang sudah ada: $fallbackBrowser" -ForegroundColor Yellow
+    } else {
+      throw
+    }
+  }
+}
+
+# 5. Dependensi npm (kosong secara default)
 if (-not (Has-NpmDeps)) {
   Write-Step "Mode ringan aktif (0 dependensi npm tambahan)."
 } elseif (Test-NpmDepsInstalled) {
