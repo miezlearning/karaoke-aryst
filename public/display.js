@@ -8,11 +8,15 @@ const bgmAudioAlt = document.querySelector("#bgm-audio-alt");
 const bgmDecks = [bgmAudio, bgmAudioAlt].filter(Boolean);
 const idle = document.querySelector("#idle");
 const idleClock = document.querySelector("#idle-clock");
+const idleDate = document.querySelector("#idle-date");
 const idleKicker = document.querySelector("#idle-kicker");
-const idleSteps = document.querySelector("#idle-steps");
+const idleNotes = document.querySelector("#idle-notes");
 const idleQueue = document.querySelector("#idle-queue");
 const idleBgm = document.querySelector("#idle-bgm");
 const idleBgmTitle = document.querySelector("#idle-bgm-title");
+const idleBgmBackdrop = document.querySelector("#idle-bgm-backdrop");
+const idleBgmShowcase = document.querySelector("#idle-bgm-showcase");
+const idleBgmCover = document.querySelector("#idle-bgm-cover");
 const tvClock = document.querySelector("#tv-clock");
 const screenDock = document.querySelector("#screen-dock");
 const dockNowNum = document.querySelector("#dock-now-num");
@@ -321,15 +325,15 @@ function showBellBanner(bell) {
   if (!screenBell || !bell) return;
   clearTimeout(bellHideTimer);
   if (bell.number != null) {
-    screenBellNumber.textContent = `#${padNumber(bell.number)}`;
+    screenBellNumber.textContent = padNumber(bell.number);
     screenBellNumber.hidden = false;
   } else {
     screenBellNumber.hidden = true;
   }
-  screenBellLabel.textContent = bell.label || "Panggilan operator";
+  screenBellLabel.textContent = bell.label || "Panggilan Operator";
   screenBellMsg.textContent = bell.title
-    ? `${bell.message || "Silakan bersiap ke mic."} (${bell.title})`
-    : (bell.message || "Silakan bersiap ke mic.");
+    ? `${bell.message || "Silakan Bersiap ke Mic"} (${bell.title})`
+    : (bell.message || "Silakan Bersiap ke Mic");
   screenBell.hidden = false;
   void screenBell.offsetWidth;
   screenBell.classList.add("is-visible");
@@ -711,8 +715,8 @@ function renderSearchMirror(mirror) {
     const status = document.createElement("p");
     status.className = "screen-search-empty";
     status.textContent = mirror.query
-      ? "Tidak ada hasil yang cocok."
-      : "Tunggu operator mengetik judul lagu.";
+      ? "Tidak ada hasil yang cocok"
+      : "Tunggu operator mengetik judul lagu";
     screenSearchList.replaceChildren(status);
     return;
   }
@@ -807,7 +811,7 @@ function createTickerItem(prefix, number, label, song) {
   if (number != null) {
     const num = document.createElement("span");
     num.className = "screen-ticker-num";
-    num.textContent = `#${padNumber(number)}`;
+    num.textContent = padNumber(number);
     item.append(num);
   }
   const table = document.createElement("span");
@@ -909,7 +913,7 @@ function renderDock(nextState) {
     return;
   }
 
-  if (dockNowNum) dockNowNum.textContent = `#${padNumber(current.number)}`;
+  if (dockNowNum) dockNowNum.textContent = padNumber(current.number);
   if (dockNowTable) dockNowTable.textContent = `${current.label} · Lagu ${current.songNumber || current.slotNo}`;
   if (dockNowTitle) {
     dockNowTitle.textContent = current.title;
@@ -1026,12 +1030,20 @@ function connect() {
 }
 
 function updateTvClock() {
-  const formatted = new Date().toLocaleTimeString("id-ID", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  const formatted = `${hh}:${mm}`;
   if (tvClock) tvClock.textContent = formatted;
   if (idleClock) idleClock.textContent = formatted;
+  if (idleDate) {
+    idleDate.textContent = now.toLocaleDateString("id-ID", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  }
 }
 
 updateTvClock();
@@ -1131,8 +1143,79 @@ async function playBgmDeck(deck) {
   }
 }
 
+let lastBgmArtKey = "";
+let bgmArtLoadSeq = 0;
+
+function setIdleBgmVisual(track) {
+  if (!idle) return;
+  if (!track) {
+    lastBgmArtKey = "";
+    bgmArtLoadSeq += 1;
+    idle.classList.remove("has-bgm", "has-bgm-art", "is-bgm-spinning");
+    if (idleBgmShowcase) idleBgmShowcase.hidden = true;
+    if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
+    return;
+  }
+
+  idle.classList.add("has-bgm", "is-bgm-spinning");
+  if (idleBgmShowcase) idleBgmShowcase.hidden = false;
+
+  const videoId = /^[A-Za-z0-9_-]{11}$/.test(String(track.videoId || "")) ? track.videoId : "";
+  const key = `${track.id || ""}|${videoId}|${track.thumbnail || ""}`;
+  if (key === lastBgmArtKey) return;
+  lastBgmArtKey = key;
+
+  if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
+
+  const candidates = [
+    videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : "",
+    videoId ? `https://i.ytimg.com/vi/${videoId}/sddefault.jpg` : "",
+    track.thumbnail || "",
+    videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+  ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+
+  const seq = ++bgmArtLoadSeq;
+  if (!candidates.length) {
+    idle.classList.remove("has-bgm-art");
+    if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
+    return;
+  }
+
+  const tryCandidate = (index) => {
+    if (seq !== bgmArtLoadSeq) return;
+    if (index >= candidates.length) {
+      idle.classList.remove("has-bgm-art");
+      if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
+      return;
+    }
+    const url = candidates[index];
+    const probe = new Image();
+    probe.onload = () => {
+      if (seq !== bgmArtLoadSeq) return;
+      // YouTube returns a 120x90 grey stub for missing maxresdefault
+      if (probe.naturalWidth < 200 || probe.naturalHeight < 120) {
+        tryCandidate(index + 1);
+        return;
+      }
+      if (idleBgmBackdrop) idleBgmBackdrop.src = url;
+      if (idleBgmCover) {
+        idleBgmCover.src = url;
+        idleBgmCover.classList.add("is-loaded");
+      }
+      idle.classList.add("has-bgm-art");
+    };
+    probe.onerror = () => {
+      tryCandidate(index + 1);
+    };
+    probe.src = url;
+  };
+
+  tryCandidate(0);
+}
+
 function stopBgm(nextBgm = state?.bgm) {
   if (idleBgm) idleBgm.hidden = true;
+  setIdleBgmVisual(null);
   if (!bgmDecks.length) return;
   const audibleDecks = bgmDecks.filter((deck) => isDeckAudible(deck));
   if (!audibleDecks.length || !isCrossfadeEnabled() || state?.playback?.muted) {
@@ -1176,6 +1259,7 @@ function syncBgm(nextState) {
 
   if (idleBgm) idleBgm.hidden = false;
   if (idleBgmTitle) idleBgmTitle.textContent = track.title || "Musik Latar";
+  setIdleBgmVisual(track);
 
   let activeDeck = getActiveBgmDeck();
   let activeMeta = getDeckMeta(activeDeck);
@@ -1312,17 +1396,17 @@ function renderIntro(nextState) {
     if (introKicker) introKicker.textContent = "Lagu Berikutnya";
     if (introCallout) introCallout.hidden = true;
     if (introTicket) {
-      introTicket.textContent = `#${padNumber(intro.number)} · ${intro.label}`;
+      introTicket.textContent = `${padNumber(intro.number)} · ${intro.label}`;
       introTicket.hidden = false;
     }
-    if (introSub) introSub.textContent = "Tarik napas sebentar, lagu ke-2 segera diputar";
+    if (introSub) introSub.textContent = "Tarik Napas Sebentar, Lagu ke-2 Segera Diputar";
   } else {
     if (introKicker) introKicker.textContent = "Antrian Berikutnya";
     if (introTicket) introTicket.hidden = true;
     if (introCallout) introCallout.hidden = false;
     if (introTicketNum) introTicketNum.textContent = padNumber(intro.number);
     if (introTicketLabel) introTicketLabel.textContent = intro.label;
-    if (introSub) introSub.textContent = "Silakan menuju ke mic, lagu segera dimulai";
+    if (introSub) introSub.textContent = "Silakan Menuju ke Mic, Lagu Segera Dimulai";
   }
 
   if (introTitle) {
@@ -1818,31 +1902,44 @@ function releaseVideo() {
 }
 
 function renderIdle(nextState) {
-  const hasQueue = nextState.queue.length > 0;
+  const queue = Array.isArray(nextState?.queue) ? nextState.queue : [];
+  const hasQueue = queue.length > 0;
+  idle.classList.toggle("has-queue", hasQueue);
   const title = idle.querySelector("h1");
   const copy = idle.querySelector(".idle-copy");
   if (idleKicker) {
     idleKicker.hidden = !hasQueue;
-    if (hasQueue) idleKicker.textContent = "Antrian Aktif";
+    if (hasQueue) idleKicker.textContent = "Antrian Berikutnya";
   }
-  title.textContent = hasQueue ? "Menyiapkan Lagu Berikutnya" : "Ambil Tiket, Pilih 2 Lagu";
+  title.textContent = hasQueue ? "Lagu Segera Dimulai" : "Silakan Pilih Lagu";
   copy.textContent = hasQueue
-    ? "Tunggu sebentar, operator sedang menyiapkan video karaoke"
-    : "Nomor tercetak di tiket. Silakan tunggu nomor Anda dipanggil ke mic";
-  if (idleSteps) idleSteps.hidden = hasQueue;
+    ? "Meja Berikut Bersiap ke Mic Saat Nomor Dipanggil"
+    : "Sebutkan Judul Lagu dan Nomor Meja ke Operator";
+  if (idleNotes) idleNotes.hidden = hasQueue;
   if (idleQueue) idleQueue.hidden = !hasQueue;
 
   idleQueue.replaceChildren();
-  for (const ticket of nextState.queue.slice(0, 6)) {
-    const chip = document.createElement("div");
-    chip.className = "idle-chip";
-    const number = document.createElement("strong");
-    number.textContent = `#${padNumber(ticket.number)}`;
-    const label = document.createElement("span");
-    label.textContent = ticket.label;
-    chip.append(number, label);
-    idleQueue.append(chip);
-  }
+  queue.slice(0, 4).forEach((ticket, idx) => {
+    const row = document.createElement("div");
+    row.className = idx === 0 ? "idle-queue-row is-next" : "idle-queue-row";
+    const num = document.createElement("span");
+    num.className = "idle-queue-num";
+    num.textContent = padNumber(ticket.number);
+    const table = document.createElement("span");
+    table.className = "idle-queue-table";
+    table.textContent = ticket.label || "";
+    const song = document.createElement("span");
+    song.className = "idle-queue-song";
+    const firstSlot = [...(ticket.slots || [])]
+      .sort((a, b) => a.slotNo - b.slotNo)
+      .find(isPlayable) || ticket.slots?.[0];
+    song.textContent =
+      firstSlot?.title && firstSlot.title !== "Menyiapkan..."
+        ? firstSlot.title
+        : "";
+    row.append(num, table, song);
+    idleQueue.append(row);
+  });
 }
 
 function isPlayable(slot) {
