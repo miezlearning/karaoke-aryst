@@ -14,6 +14,10 @@ const els = {
   historyList: document.querySelector("#history-list"),
   eventList: document.querySelector("#event-list"),
   recapSummary: document.querySelector("#recap-summary"),
+  recapHeadActions: document.querySelector("#recap-head-actions"),
+  recapExportPng: document.querySelector("#recap-export-png"),
+  recapExportCsv: document.querySelector("#recap-export-csv"),
+  recapExportPrint: document.querySelector("#recap-export-print"),
   recapCopyAll: document.querySelector("#recap-copy-all"),
   recapFilterBar: document.querySelector("#recap-filter-bar"),
   tabQueue: document.querySelector("#tab-queue"),
@@ -2241,6 +2245,143 @@ async function copyTextToClipboard(text) {
   return ok;
 }
 
+function renderRecapCardHtml(group) {
+  const lastTime = formatClockTime(group.lastAt);
+  const guestTag = formatRecapGuestTag(group);
+  const hasActive = group.activeCount > 0;
+  const songsHtml = group.songs.length
+    ? group.songs
+        .map((song, idx) => {
+          const st = RECAP_SONG_STATUS[song.status] || { text: song.status, cls: "is-muted" };
+          const time = formatClockTime(song.at);
+          const dur = song.duration ? formatDuration(song.duration) : "";
+          const meta = [
+            `Tiket ${padNumber(song.ticketNumber)}`,
+            time || null,
+            dur || null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return `
+            <li class="recap-song-row">
+              <span class="recap-song-num">${idx + 1}</span>
+              <div class="recap-song-main">
+                <span class="recap-song-title">${escapeHtml(song.title)}</span>
+                <span class="recap-song-meta">${escapeHtml(meta)}</span>
+              </div>
+              <span class="recap-status ${st.cls}">${escapeHtml(st.text)}</span>
+            </li>
+          `;
+        })
+        .join("")
+    : '<li class="recap-song-empty">Belum ada lagu pada meja ini</li>';
+
+  const closeBtnHtml = group.closed
+    ? ""
+    : `<button
+        class="btn small surface recap-close-btn"
+        type="button"
+        data-close-recap-table="${escapeHtml(group.label)}"
+        ${hasActive ? 'disabled title="Selesaikan atau batalkan antrian aktif di meja ini terlebih dahulu"' : `title="Tutup sesi tamu ${escapeHtml(group.label)} dan mulai pencatatan baru"`}
+      >Tutup Meja</button>`;
+
+  return `
+    <article class="recap-card${group.closed ? " is-closed" : ""}">
+      <header class="recap-card-head">
+        <div class="recap-card-ident">
+          <div class="recap-table-row-head">
+            <h3 class="recap-table-name">${escapeHtml(group.label)}</h3>
+            ${guestTag ? `<span class="recap-guest-badge${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
+          </div>
+          <span class="recap-table-meta">${group.ticketCount} Tiket${lastTime ? ` · Terakhir ${escapeHtml(lastTime)}` : ""}</span>
+        </div>
+        <div class="recap-card-right">
+          <span class="recap-count-pill is-done">${group.playedCount} Selesai</span>
+          ${group.activeCount > 0 ? `<span class="recap-count-pill is-active">${group.activeCount} Aktif</span>` : ""}
+          ${group.skippedCount > 0 ? `<span class="recap-count-pill is-muted">${group.skippedCount} Batal/Lewat</span>` : ""}
+          <button
+            class="btn small ghost recap-copy-btn"
+            type="button"
+            data-copy-recap-id="${escapeHtml(group.id)}"
+            title="Salin rekap teks ${escapeHtml(group.label)}"
+          >Salin</button>
+          <button
+            class="btn small ghost recap-copy-btn"
+            type="button"
+            data-png-recap-id="${escapeHtml(group.id)}"
+            title="Unduh kartu PNG ${escapeHtml(group.label)}"
+          >PNG</button>
+          ${closeBtnHtml}
+        </div>
+      </header>
+      <ol class="recap-song-list">${songsHtml}</ol>
+    </article>
+  `;
+}
+
+function renderRecapTableHtml(visible) {
+  const rowsHtml = visible
+    .map((group) => {
+      const guestTag = formatRecapGuestTag(group);
+      const lastTime = formatClockTime(group.lastAt) || "-";
+      const hasActive = group.activeCount > 0;
+      const otherCounts = [
+        group.activeCount > 0 ? `${group.activeCount} Aktif` : null,
+        group.skippedCount > 0 ? `${group.skippedCount} Batal/Lewat` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "-";
+      const closeBtn = group.closed
+        ? ""
+        : `<button
+            class="btn small surface recap-close-btn"
+            type="button"
+            data-close-recap-table="${escapeHtml(group.label)}"
+            ${hasActive ? 'disabled title="Selesaikan antrian aktif dulu"' : ""}
+          >Tutup Meja</button>`;
+      return `
+        <tr class="${group.closed ? "is-closed" : ""}">
+          <td>
+            <div class="recap-table-cell-name">
+              <strong>${escapeHtml(group.label)}</strong>
+              ${guestTag ? `<span class="recap-guest-badge${group.closed ? " is-closed" : ""}">${escapeHtml(guestTag)}</span>` : ""}
+            </div>
+          </td>
+          <td class="recap-num">${group.ticketCount}</td>
+          <td class="recap-num"><span class="recap-count-pill is-done">${group.playedCount}</span></td>
+          <td class="recap-num recap-muted-cell">${escapeHtml(otherCounts)}</td>
+          <td class="recap-num recap-muted-cell">${escapeHtml(lastTime)}</td>
+          <td>
+            <div class="recap-table-actions">
+              <button class="btn small ghost recap-copy-btn" type="button" data-inspect-recap-table="${escapeHtml(group.label)}" data-inspect-recap-scope="${group.closed ? "closed" : "open"}">Detail</button>
+              <button class="btn small ghost recap-copy-btn" type="button" data-png-recap-id="${escapeHtml(group.id)}">PNG</button>
+              ${closeBtn}
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  return `
+    <div class="recap-table-wrap">
+      <table class="recap-table">
+        <thead>
+          <tr>
+            <th>Meja</th>
+            <th class="recap-num">Tiket</th>
+            <th class="recap-num">Selesai</th>
+            <th class="recap-num">Aktif / Batal</th>
+            <th class="recap-num">Terakhir</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  `;
+}
+
 function renderHistory(state) {
   if (els.workspace?.dataset.tab && els.workspace.dataset.tab !== "history") {
     historyDirty = true;
@@ -2248,24 +2389,53 @@ function renderHistory(state) {
   }
   historyDirty = false;
   const groups = getRecapGroups(state);
+  const openCount = groups.filter((g) => !g.closed).length;
+  const closedCount = groups.length - openCount;
   const totalPlayed = groups.reduce((acc, g) => acc + (Number(g.playedCount) || 0), 0);
   const totalActive = groups.reduce((acc, g) => acc + (Number(g.activeCount) || 0), 0);
 
   if (els.recapSummary) {
-    els.recapSummary.textContent = !groups.length
-      ? "Belum Ada Data"
-      : `${groups.length} Meja · ${totalPlayed} Lagu Selesai${totalActive ? ` · ${totalActive} Aktif` : ""}`;
+    if (!groups.length) {
+      els.recapSummary.textContent = "Belum Ada Data";
+    } else if (closedCount > 0) {
+      els.recapSummary.textContent = `${openCount} Meja Aktif · ${closedCount} Ditutup · ${totalPlayed} Lagu Selesai${totalActive ? ` · ${totalActive} Antrian` : ""}`;
+    } else {
+      els.recapSummary.textContent = `${groups.length} Meja · ${totalPlayed} Lagu Selesai${totalActive ? ` · ${totalActive} Aktif` : ""}`;
+    }
   }
-  if (els.recapCopyAll) {
-    els.recapCopyAll.hidden = groups.length === 0;
+  if (els.recapHeadActions) {
+    els.recapHeadActions.hidden = groups.length === 0;
+  }
+  for (const btn of document.querySelectorAll("[data-recap-view]")) {
+    const isActive = btn.dataset.recapView === recapViewMode;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
   }
 
+  if (closedCount === 0 && selectedRecapScope !== "all") {
+    selectedRecapScope = "all";
+  }
   if (selectedRecapTable && !groups.some((g) => g.label === selectedRecapTable)) {
     selectedRecapTable = "";
   }
 
+  const uniqueTables = [];
+  const tableCounts = new Map();
+  for (const g of groups) {
+    if (selectedRecapScope === "open" && g.closed) continue;
+    if (selectedRecapScope === "closed" && !g.closed) continue;
+    if (!tableCounts.has(g.label)) {
+      uniqueTables.push(g.label);
+      tableCounts.set(g.label, 0);
+    }
+    tableCounts.set(g.label, tableCounts.get(g.label) + (g.playedCount || g.totalSongs || 0));
+  }
+  uniqueTables.sort((a, b) => a.localeCompare(b, "id", { numeric: true, sensitivity: "base" }));
+
   if (els.recapFilterBar) {
-    if (groups.length < 2) {
+    const showScope = closedCount > 0;
+    const showTables = uniqueTables.length >= 2;
+    if (!showScope && !showTables) {
       els.recapFilterBar.hidden = true;
       if (lastRecapFilterHtml !== "") {
         lastRecapFilterHtml = "";
@@ -2273,14 +2443,29 @@ function renderHistory(state) {
       }
     } else {
       els.recapFilterBar.hidden = false;
-      const pills = [
-        `<button class="recap-filter-pill ${selectedRecapTable === "" ? "is-active" : ""}" type="button" data-recap-table="" aria-pressed="${selectedRecapTable === ""}">Semua (${groups.length})</button>`,
-        ...groups.map((g) => {
-          const active = selectedRecapTable === g.label;
-          const count = g.playedCount || g.totalSongs || 0;
-          return `<button class="recap-filter-pill ${active ? "is-active" : ""}" type="button" data-recap-table="${escapeHtml(g.label)}" aria-pressed="${active}">${escapeHtml(g.label)} (${count})</button>`;
-        }),
-      ].join("");
+      const scopeHtml = showScope
+        ? [
+            ["all", `Semua (${groups.length})`],
+            ["open", `Aktif (${openCount})`],
+            ["closed", `Ditutup (${closedCount})`],
+          ]
+            .map(([scope, text]) => {
+              const active = selectedRecapScope === scope;
+              return `<button class="recap-filter-pill ${active ? "is-active" : ""}" type="button" data-recap-scope="${scope}" aria-pressed="${active}">${escapeHtml(text)}</button>`;
+            })
+            .join("")
+        : "";
+      const sepHtml = showScope && showTables ? '<span class="recap-filter-sep" aria-hidden="true"></span>' : "";
+      const tableHtml = showTables
+        ? [
+            `<button class="recap-filter-pill ${selectedRecapTable === "" ? "is-active" : ""}" type="button" data-recap-table="" aria-pressed="${selectedRecapTable === ""}">Semua Meja</button>`,
+            ...uniqueTables.map((label) => {
+              const active = selectedRecapTable === label;
+              return `<button class="recap-filter-pill ${active ? "is-active" : ""}" type="button" data-recap-table="${escapeHtml(label)}" aria-pressed="${active}">${escapeHtml(label)} (${tableCounts.get(label)})</button>`;
+            }),
+          ].join("")
+        : "";
+      const pills = `${scopeHtml}${sepHtml}${tableHtml}`;
       if (pills !== lastRecapFilterHtml) {
         lastRecapFilterHtml = pills;
         els.recapFilterBar.innerHTML = pills;
@@ -2288,79 +2473,55 @@ function renderHistory(state) {
     }
   }
 
-  const visible = selectedRecapTable
-    ? groups.filter((g) => g.label === selectedRecapTable)
-    : groups;
+  const visible = getFilteredRecapGroups(state);
 
-  const html = !visible.length
-    ? `
+  let html = "";
+  if (!visible.length) {
+    html = `
       <div class="empty-card">
         <strong>Belum Ada Lagu Tercatat</strong>
         Semua lagu yang diputar per meja akan otomatis tergabung di sini
       </div>
-    `
-    : visible
-        .map((group) => {
-          const lastTime = formatClockTime(group.lastAt);
-          const songsHtml = group.songs.length
-            ? group.songs
-                .map((song, idx) => {
-                  const st = RECAP_SONG_STATUS[song.status] || { text: song.status, cls: "is-muted" };
-                  const time = formatClockTime(song.at);
-                  const dur = song.duration ? formatDuration(song.duration) : "";
-                  const meta = [
-                    `Tiket ${padNumber(song.ticketNumber)}`,
-                    time || null,
-                    dur || null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return `
-                    <li class="recap-song-row">
-                      <span class="recap-song-num">${idx + 1}</span>
-                      <div class="recap-song-main">
-                        <span class="recap-song-title">${escapeHtml(song.title)}</span>
-                        <span class="recap-song-meta">${escapeHtml(meta)}</span>
-                      </div>
-                      <span class="recap-status ${st.cls}">${escapeHtml(st.text)}</span>
-                    </li>
-                  `;
-                })
-                .join("")
-            : '<li class="recap-song-empty">Belum ada lagu pada meja ini</li>';
-
-          return `
-            <article class="recap-card">
-              <header class="recap-card-head">
-                <div class="recap-card-ident">
-                  <h3 class="recap-table-name">${escapeHtml(group.label)}</h3>
-                  <span class="recap-table-meta">${group.ticketCount} Tiket${lastTime ? ` · Terakhir ${escapeHtml(lastTime)}` : ""}</span>
-                </div>
-                <div class="recap-card-right">
-                  <span class="recap-count-pill is-done">${group.playedCount} Selesai</span>
-                  ${group.activeCount > 0 ? `<span class="recap-count-pill is-active">${group.activeCount} Aktif</span>` : ""}
-                  ${group.skippedCount > 0 ? `<span class="recap-count-pill is-muted">${group.skippedCount} Batal/Lewat</span>` : ""}
-                  <button
-                    class="btn small ghost recap-copy-btn"
-                    type="button"
-                    data-copy-recap-table="${escapeHtml(group.label)}"
-                    title="Salin rekap ${escapeHtml(group.label)}"
-                  >Salin</button>
-                </div>
-              </header>
-              <ol class="recap-song-list">${songsHtml}</ol>
-            </article>
-          `;
-        })
-        .join("");
+    `;
+  } else if (recapViewMode === "table") {
+    html = renderRecapTableHtml(visible);
+  } else {
+    const openGroups = visible.filter((g) => !g.closed);
+    const closedGroups = visible.filter((g) => g.closed);
+    const openHtml = openGroups.map(renderRecapCardHtml).join("");
+    const closedHtml = closedGroups.map(renderRecapCardHtml).join("");
+    const dividerHtml =
+      openGroups.length > 0 && closedGroups.length > 0
+        ? '<div class="recap-section-divider"><span>Sesi Tamu Sudah Ditutup</span></div>'
+        : "";
+    html = `${openHtml}${dividerHtml}${closedHtml}`;
+  }
 
   if (html === lastHistoryHtml) return;
   lastHistoryHtml = html;
   els.historyList.innerHTML = html;
 }
 
+for (const btn of document.querySelectorAll("[data-recap-view]")) {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.recapView;
+    if (mode !== "cards" && mode !== "table") return;
+    if (recapViewMode === mode) return;
+    recapViewMode = mode;
+    lastHistoryHtml = "";
+    if (latest) renderHistory(latest);
+  });
+}
+
 if (els.recapFilterBar) {
   els.recapFilterBar.addEventListener("click", (event) => {
+    const scopeBtn = event.target.closest("[data-recap-scope]");
+    if (scopeBtn && latest) {
+      selectedRecapScope = scopeBtn.dataset.recapScope || "all";
+      lastHistoryHtml = "";
+      renderHistory(latest);
+      return;
+    }
     const btn = event.target.closest("[data-recap-table]");
     if (!btn || !latest) return;
     selectedRecapTable = btn.dataset.recapTable || "";
@@ -2369,13 +2530,52 @@ if (els.recapFilterBar) {
   });
 }
 
+if (els.recapExportCsv) {
+  els.recapExportCsv.addEventListener("click", () => {
+    if (!latest) return;
+    const target = getFilteredRecapGroups(latest);
+    if (!target.length) return;
+    const dateLabel = latest.session?.date || "";
+    const csv = buildRecapCsv(target, dateLabel);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    triggerBlobDownload(blob, `${recapFileSlug(dateLabel, selectedRecapTable)}.csv`);
+    toast("File Excel (CSV) diunduh.");
+  });
+}
+
+if (els.recapExportPrint) {
+  els.recapExportPrint.addEventListener("click", () => {
+    if (!latest) return;
+    const target = getFilteredRecapGroups(latest);
+    if (!target.length) return;
+    const ok = printRecapGroups(target, latest.session?.date || "");
+    if (!ok) toast("Gagal membuka dialog cetak.", { error: true });
+  });
+}
+
+if (els.recapExportPng) {
+  els.recapExportPng.addEventListener("click", async () => {
+    if (!latest) return;
+    const target = getFilteredRecapGroups(latest);
+    if (!target.length) return;
+    const dateLabel = latest.session?.date || "";
+    els.recapExportPng.disabled = true;
+    try {
+      const blob = await renderRecapPngBlob(target, dateLabel);
+      triggerBlobDownload(blob, `${recapFileSlug(dateLabel, selectedRecapTable)}.png`);
+      toast("Kartu PNG rekap diunduh.");
+    } catch (error) {
+      toast(error?.message || "Gagal membuat kartu PNG.", { error: true });
+    } finally {
+      els.recapExportPng.disabled = false;
+    }
+  });
+}
+
 if (els.recapCopyAll) {
   els.recapCopyAll.addEventListener("click", async () => {
     if (!latest) return;
-    const groups = getRecapGroups(latest);
-    const target = selectedRecapTable
-      ? groups.filter((g) => g.label === selectedRecapTable)
-      : groups;
+    const target = getFilteredRecapGroups(latest);
     if (!target.length) return;
     const text = formatRecapText(target, latest.session?.date || "");
     const ok = await copyTextToClipboard(text);
@@ -2392,10 +2592,63 @@ if (els.recapCopyAll) {
 
 if (els.historyList) {
   els.historyList.addEventListener("click", async (event) => {
-    const btn = event.target.closest("[data-copy-recap-table]");
+    const inspectBtn = event.target.closest("[data-inspect-recap-table]");
+    if (inspectBtn && latest) {
+      selectedRecapTable = inspectBtn.dataset.inspectRecapTable || "";
+      const scope = inspectBtn.dataset.inspectRecapScope;
+      if (scope === "open" || scope === "closed") selectedRecapScope = scope;
+      recapViewMode = "cards";
+      lastHistoryHtml = "";
+      renderHistory(latest);
+      return;
+    }
+
+    const closeBtn = event.target.closest("[data-close-recap-table]");
+    if (closeBtn && latest) {
+      const label = closeBtn.dataset.closeRecapTable || "";
+      if (!label || closeBtn.disabled) return;
+      const ok = await openConfirm({
+        title: `Tutup Sesi ${label}?`,
+        message: `Catatan lagu tamu saat ini di ${label} akan dipisahkan ke arsip ditutup. Tiket baru untuk ${label} nanti otomatis masuk sebagai sesi tamu berikutnya.`,
+        confirmLabel: "Ya, Tutup Meja",
+        cancelLabel: "Batal",
+      });
+      if (!ok) return;
+      closeBtn.disabled = true;
+      try {
+        await post("/api/recap/close-table", { label });
+        toast(`Sesi tamu ${label} ditutup.`);
+      } catch (error) {
+        toast(error?.message || `Gagal menutup sesi ${label}.`, { error: true });
+        closeBtn.disabled = false;
+      }
+      return;
+    }
+
+    const pngBtn = event.target.closest("[data-png-recap-id]");
+    if (pngBtn && latest) {
+      const id = pngBtn.dataset.pngRecapId || "";
+      const group = getRecapGroups(latest).find((g) => g.id === id);
+      if (!group) return;
+      const dateLabel = latest.session?.date || "";
+      pngBtn.disabled = true;
+      try {
+        const blob = await renderRecapPngBlob([group], dateLabel);
+        const suffix = group.closed ? `${group.label}-tamu-${group.cycle}` : group.label;
+        triggerBlobDownload(blob, `${recapFileSlug(dateLabel, suffix)}.png`);
+        toast(`Kartu PNG ${group.label} diunduh.`);
+      } catch (error) {
+        toast(error?.message || "Gagal membuat kartu PNG.", { error: true });
+      } finally {
+        pngBtn.disabled = false;
+      }
+      return;
+    }
+
+    const btn = event.target.closest("[data-copy-recap-id]");
     if (!btn || !latest) return;
-    const label = btn.dataset.copyRecapTable || "";
-    const group = getRecapGroups(latest).find((g) => g.label === label);
+    const id = btn.dataset.copyRecapId || "";
+    const group = getRecapGroups(latest).find((g) => g.id === id);
     if (!group) return;
     const text = formatRecapText([group], latest.session?.date || "");
     const ok = await copyTextToClipboard(text);
