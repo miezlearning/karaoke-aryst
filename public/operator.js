@@ -1897,6 +1897,305 @@ function printRecapGroups(groups, dateLabel) {
   return true;
 }
 
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function wrapCanvasText(ctx, text, maxWidth, maxLines = 2) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  if (!words.length) return [""];
+  const lines = [];
+  let current = "";
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (current) lines.push(current);
+    if (lines.length === maxLines - 1) {
+      let tail = current ? words.slice(i).join(" ") : word;
+      while (tail.length > 1 && ctx.measureText(`${tail}...`).width > maxWidth) {
+        tail = tail.slice(0, -1);
+      }
+      lines.push(tail.length < (current ? words.slice(i).join(" ").length : word.length) ? `${tail}...` : tail);
+      return lines;
+    }
+    current = word;
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, maxLines);
+}
+
+function getRecapCanvasStatusStyle(status) {
+  if (status === "done") return { bg: "#dcfce7", border: "#86efac", fg: "#166534" };
+  if (status === "playing") return { bg: "#c8f526", border: "#a3d919", fg: "#11161d" };
+  if (status === "waiting") return { bg: "#ecfccb", border: "#bef264", fg: "#3f6212" };
+  if (status === "void" || status === "failed") return { bg: "#fee2e2", border: "#fca5a5", fg: "#991b1b" };
+  return { bg: "#f3f4f6", border: "#d1d5db", fg: "#4b5563" };
+}
+
+function renderRecapPngBlob(groups, dateLabel) {
+  const MAX_SONGS = 60;
+  const W = 880;
+  const PAD = 32;
+  const CARD_W = W - PAD * 2;
+  const SCALE = 2;
+  const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+
+  const measureCanvas = document.createElement("canvas");
+  const mctx = measureCanvas.getContext("2d");
+  if (!mctx) return Promise.reject(new Error("Canvas tidak tersedia."));
+
+  let renderedSongs = 0;
+  let omittedSongs = 0;
+  const layout = [];
+  let cursorY = 128 + 24;
+
+  for (const group of groups) {
+    const guestTag = formatRecapGuestTag(group);
+    const cardHeadH = 68;
+    const rows = [];
+    if (group.songs.length === 0) {
+      rows.push({ empty: true, h: 46 });
+    } else {
+      for (let idx = 0; idx < group.songs.length; idx += 1) {
+        if (renderedSongs >= MAX_SONGS) {
+          omittedSongs += group.songs.length - idx;
+          break;
+        }
+        const song = group.songs[idx];
+        mctx.font = `600 15px ${FONT}`;
+        const lines = wrapCanvasText(mctx, song.title, CARD_W - 196, 2);
+        const h = lines.length > 1 ? 70 : 54;
+        rows.push({ empty: false, idx: idx + 1, song, lines, h });
+        renderedSongs += 1;
+      }
+    }
+    const cardH = cardHeadH + rows.reduce((acc, r) => acc + r.h, 0);
+    layout.push({ group, guestTag, y: cursorY, h: cardH, headH: cardHeadH, rows });
+    cursorY += cardH + 18;
+    if (renderedSongs >= MAX_SONGS && omittedSongs > 0) {
+      for (let gi = groups.indexOf(group) + 1; gi < groups.length; gi += 1) {
+        omittedSongs += groups[gi].songs.length;
+      }
+      break;
+    }
+  }
+
+  const noticeH = omittedSongs > 0 ? 44 : 0;
+  const footerH = 54;
+  const H = Math.min(8192, cursorY + noticeH + footerH);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W * SCALE;
+  canvas.height = H * SCALE;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(SCALE, SCALE);
+
+  // Latar kanvas terang bersih agar mudah dibaca saat dikirim ke WhatsApp
+  ctx.fillStyle = "#f3f5f8";
+  ctx.fillRect(0, 0, W, H);
+
+  // Header gelap dengan aksen lime Karist
+  ctx.fillStyle = "#11161d";
+  ctx.fillRect(0, 0, W, 128);
+  ctx.fillStyle = "#c8f526";
+  drawRoundedRect(ctx, PAD, 28, 8, 72, 4);
+  ctx.fill();
+
+  const totalPlayed = groups.reduce((acc, g) => acc + (Number(g.playedCount) || 0), 0);
+  const totalSkipped = groups.reduce((acc, g) => acc + (Number(g.skippedCount) || 0), 0);
+  ctx.fillStyle = "#c8f526";
+  ctx.font = `700 13px ${FONT}`;
+  ctx.textBaseline = "top";
+  ctx.fillText("KARIST · REKAP MEJA", PAD + 22, 28);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = `700 28px ${FONT}`;
+  ctx.fillText(
+    groups.length === 1 ? groups[0].label : `Ringkasan ${groups.length} Sesi Meja`,
+    PAD + 22,
+    48,
+  );
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = `500 14px ${FONT}`;
+  const subParts = [
+    dateLabel ? `Tanggal ${dateLabel}` : null,
+    `${totalPlayed} Lagu Selesai`,
+    totalSkipped ? `${totalSkipped} Batal/Lewat` : null,
+  ].filter(Boolean);
+  ctx.fillText(subParts.join(" · "), PAD + 22, 86);
+
+  // Kartu meja
+  for (const item of layout) {
+    const { group, guestTag, y, h, headH, rows } = item;
+    ctx.save();
+    drawRoundedRect(ctx, PAD, y, CARD_W, h, 14);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = group.closed ? "#cbd5e1" : "#d5dbe5";
+    ctx.stroke();
+    ctx.clip();
+
+    ctx.fillStyle = group.closed ? "#eef2f6" : "#f7f9fc";
+    ctx.fillRect(PAD, y, CARD_W, headH);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(PAD, y + headH - 1, CARD_W, 1);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 20px ${FONT}`;
+    ctx.fillText(group.label, PAD + 20, y + 14);
+    const nameW = ctx.measureText(group.label).width;
+
+    if (guestTag) {
+      ctx.font = `700 12px ${FONT}`;
+      const bw = ctx.measureText(guestTag).width + 18;
+      drawRoundedRect(ctx, PAD + 20 + nameW + 10, y + 15, bw, 24, 12);
+      ctx.fillStyle = group.closed ? "#e2e8f0" : "#ecfccb";
+      ctx.fill();
+      ctx.strokeStyle = group.closed ? "#cbd5e1" : "#a3e635";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = group.closed ? "#334155" : "#3f6212";
+      ctx.fillText(guestTag, PAD + 20 + nameW + 19, y + 20);
+    }
+
+    const lastTime = formatClockTime(group.lastAt);
+    const metaText = `${group.ticketCount} Tiket${lastTime ? ` · Terakhir ${lastTime}` : ""}`;
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 13px ${FONT}`;
+    ctx.fillText(metaText, PAD + 20, y + 43);
+
+    // Pill kanan header
+    let pillRight = PAD + CARD_W - 20;
+    const headerPills = [];
+    if (group.skippedCount > 0) {
+      headerPills.push({ text: `${group.skippedCount} Batal/Lewat`, bg: "#f1f5f9", border: "#cbd5e1", fg: "#475569" });
+    }
+    if (group.activeCount > 0) {
+      headerPills.push({ text: `${group.activeCount} Aktif`, bg: "#ecfccb", border: "#a3e635", fg: "#3f6212" });
+    }
+    headerPills.push({ text: `${group.playedCount} Selesai`, bg: "#dcfce7", border: "#86efac", fg: "#166534" });
+
+    ctx.font = `700 12px ${FONT}`;
+    for (const pill of headerPills) {
+      const pw = ctx.measureText(pill.text).width + 20;
+      const px = pillRight - pw;
+      drawRoundedRect(ctx, px, y + 21, pw, 26, 13);
+      ctx.fillStyle = pill.bg;
+      ctx.fill();
+      ctx.strokeStyle = pill.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = pill.fg;
+      ctx.fillText(pill.text, px + 10, y + 27);
+      pillRight = px - 8;
+    }
+
+    let ry = y + headH;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      if (i > 0) {
+        ctx.fillStyle = "#e5e7eb";
+        ctx.fillRect(PAD + 20, ry, CARD_W - 40, 1);
+      }
+      if (row.empty) {
+        ctx.fillStyle = "#64748b";
+        ctx.font = `500 14px ${FONT}`;
+        ctx.fillText("Belum ada lagu pada sesi meja ini", PAD + 20, ry + 14);
+        ry += row.h;
+        continue;
+      }
+
+      // Nomor urut
+      drawRoundedRect(ctx, PAD + 20, ry + 13, 28, 28, 8);
+      ctx.fillStyle = "#f1f5f9";
+      ctx.fill();
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#334155";
+      ctx.font = `700 13px ${FONT}`;
+      const numStr = String(row.idx);
+      const nw = ctx.measureText(numStr).width;
+      ctx.fillText(numStr, PAD + 20 + (28 - nw) / 2, ry + 20);
+
+      // Judul lagu
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `600 15px ${FONT}`;
+      row.lines.forEach((ln, li) => {
+        ctx.fillText(ln, PAD + 60, ry + 11 + li * 18);
+      });
+
+      const metaLineY = ry + 11 + row.lines.length * 18 + 2;
+      const meta = [
+        `Tiket ${padNumber(row.song.ticketNumber)}`,
+        formatClockTime(row.song.at) || null,
+        row.song.duration ? formatDuration(row.song.duration) : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      ctx.fillStyle = "#64748b";
+      ctx.font = `500 12px ${FONT}`;
+      ctx.fillText(meta, PAD + 60, metaLineY);
+
+      // Pill status lagu
+      const stInfo = RECAP_SONG_STATUS[row.song.status] || { text: row.song.status };
+      const stStyle = getRecapCanvasStatusStyle(row.song.status);
+      ctx.font = `700 12px ${FONT}`;
+      const sw = ctx.measureText(stInfo.text).width + 18;
+      const sx = PAD + CARD_W - 20 - sw;
+      drawRoundedRect(ctx, sx, ry + Math.round((row.h - 24) / 2), sw, 24, 12);
+      ctx.fillStyle = stStyle.bg;
+      ctx.fill();
+      ctx.strokeStyle = stStyle.border;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = stStyle.fg;
+      ctx.fillText(stInfo.text, sx + 9, ry + Math.round((row.h - 24) / 2) + 5);
+
+      ry += row.h;
+    }
+
+    ctx.restore();
+  }
+
+  if (omittedSongs > 0) {
+    ctx.fillStyle = "#475569";
+    ctx.font = `600 13px ${FONT}`;
+    ctx.fillText(
+      `+ ${omittedSongs} lagu lainnya tidak ditampilkan di kartu gambar. Gunakan Excel (CSV) atau Cetak / PDF untuk daftar lengkap.`,
+      PAD,
+      cursorY + 6,
+    );
+  }
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = `500 12px ${FONT}`;
+  ctx.fillText(`Dibuat dari Karist Operator · ${new Date().toLocaleString("id-ID")}`, PAD, H - 32);
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("Gagal membuat gambar rekap."));
+      },
+      "image/png",
+    );
+  });
+}
+
 function formatRecapText(groups, dateLabel) {
   const lines = [`Rekap Karaoke${dateLabel ? ` (${dateLabel})` : ""}`];
   for (const group of groups) {
