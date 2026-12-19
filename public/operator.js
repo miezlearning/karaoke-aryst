@@ -656,6 +656,8 @@ let lastQueueHtml = "";
 let lastHistoryHtml = "";
 let lastRecapFilterHtml = "";
 let selectedRecapTable = "";
+let selectedRecapScope = "all";
+let recapViewMode = "cards";
 let lastEventsHtml = "";
 let lastBgmTrackListHtml = "";
 let lastSettingsTablesHtml = "";
@@ -1637,12 +1639,271 @@ function getRecapGroups(state) {
   return Array.isArray(state?.tableRecap) ? state.tableRecap : [];
 }
 
+function formatRecapGuestTag(group) {
+  const cycle = Math.max(1, Number(group?.cycle) || 1);
+  if (group?.closed) {
+    const closedTime = formatClockTime(group.closedAt);
+    return closedTime ? `Tamu #${cycle} · Ditutup ${closedTime}` : `Tamu #${cycle} · Ditutup`;
+  }
+  return cycle > 1 ? `Tamu #${cycle}` : "";
+}
+
+function getFilteredRecapGroups(state) {
+  const groups = getRecapGroups(state);
+  return groups.filter((g) => {
+    if (selectedRecapScope === "open" && g.closed) return false;
+    if (selectedRecapScope === "closed" && !g.closed) return false;
+    if (selectedRecapTable && g.label !== selectedRecapTable) return false;
+    return true;
+  });
+}
+
+function recapFileSlug(dateLabel, tableLabel = "") {
+  const datePart = String(dateLabel || new Date().toISOString().slice(0, 10))
+    .replace(/[^0-9A-Za-z_-]+/g, "-");
+  const tablePart = String(tableLabel || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return tablePart ? `rekap-karist-${datePart}-${tablePart}` : `rekap-karist-${datePart}`;
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function buildRecapCsv(groups, dateLabel) {
+  const rows = [
+    ["Tanggal", "Meja", "Sesi Tamu", "Status Meja", "No Tiket", "Urutan", "Judul Lagu", "Durasi", "Status Lagu", "Waktu"],
+  ];
+  for (const group of groups) {
+    const cycleLabel = `Tamu #${Math.max(1, Number(group.cycle) || 1)}`;
+    const closedTime = formatClockTime(group.closedAt);
+    const tableStatus = group.closed
+      ? closedTime ? `Ditutup ${closedTime}` : "Ditutup"
+      : "Aktif";
+    if (!group.songs.length) {
+      rows.push([dateLabel || "", group.label, cycleLabel, tableStatus, "", "", "", "", "", ""]);
+      continue;
+    }
+    group.songs.forEach((song, idx) => {
+      const st = RECAP_SONG_STATUS[song.status]?.text || song.status;
+      rows.push([
+        dateLabel || "",
+        group.label,
+        cycleLabel,
+        tableStatus,
+        padNumber(song.ticketNumber),
+        String(idx + 1),
+        song.title,
+        song.duration ? formatDuration(song.duration) : "",
+        st,
+        formatClockTime(song.at) || "",
+      ]);
+    });
+  }
+  return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+}
+
+function buildRecapPrintHtml(groups, dateLabel) {
+  const totalPlayed = groups.reduce((acc, g) => acc + (Number(g.playedCount) || 0), 0);
+  const totalSkipped = groups.reduce((acc, g) => acc + (Number(g.skippedCount) || 0), 0);
+  const totalTickets = groups.reduce((acc, g) => acc + (Number(g.ticketCount) || 0), 0);
+  const sections = groups
+    .map((group) => {
+      const guestTag = formatRecapGuestTag(group);
+      const rows = group.songs.length
+        ? group.songs
+            .map((song, idx) => {
+              const st = RECAP_SONG_STATUS[song.status]?.text || song.status;
+              const time = formatClockTime(song.at) || "-";
+              const dur = song.duration ? formatDuration(song.duration) : "-";
+              return `
+                <tr>
+                  <td class="num">${idx + 1}</td>
+                  <td class="mono">${escapeHtml(padNumber(song.ticketNumber))}</td>
+                  <td>${escapeHtml(song.title)}</td>
+                  <td class="mono">${escapeHtml(dur)}</td>
+                  <td class="mono">${escapeHtml(time)}</td>
+                  <td><span class="st">${escapeHtml(st)}</span></td>
+                </tr>
+              `;
+            })
+            .join("")
+        : '<tr><td colspan="6" class="empty">Belum ada lagu pada sesi ini</td></tr>';
+      return `
+        <section class="table-block">
+          <div class="table-head">
+            <div>
+              <h2>${escapeHtml(group.label)}${guestTag ? ` <span class="badge">${escapeHtml(guestTag)}</span>` : ""}</h2>
+              <p>${group.ticketCount} tiket · ${group.playedCount} lagu selesai${group.skippedCount ? ` · ${group.skippedCount} batal/lewat` : ""}</p>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th class="num">#</th>
+                <th>Tiket</th>
+                <th>Judul Lagu</th>
+                <th>Durasi</th>
+                <th>Waktu</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </section>
+      `;
+    })
+    .join("");
+
+  return `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Rekap Karaoke Karist${dateLabel ? ` (${escapeHtml(dateLabel)})` : ""}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #111827;
+      background: #ffffff;
+      line-height: 1.4;
+    }
+    .doc-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid #111827;
+      margin-bottom: 18px;
+    }
+    .doc-head h1 { margin: 0; font-size: 22px; }
+    .doc-head p { margin: 4px 0 0; color: #4b5563; font-size: 13px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #f9fafb;
+    }
+    .kpi span { display: block; font-size: 11px; color: #4b5563; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi strong { display: block; margin-top: 2px; font-size: 18px; font-variant-numeric: tabular-nums; }
+    .table-block {
+      margin-bottom: 20px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      overflow: hidden;
+      break-inside: avoid;
+    }
+    .table-head {
+      padding: 10px 14px;
+      background: #f3f4f6;
+      border-bottom: 1px solid #d1d5db;
+    }
+    .table-head h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .table-head p { margin: 2px 0 0; font-size: 12px; color: #4b5563; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #e5e7eb;
+      color: #1f2937;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 10px; border-top: 1px solid #e5e7eb; text-align: left; vertical-align: top; }
+    thead th { border-top: 0; background: #ffffff; color: #374151; font-weight: 700; border-bottom: 1px solid #d1d5db; }
+    .num { width: 32px; text-align: center; font-variant-numeric: tabular-nums; }
+    .mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .st { font-weight: 600; white-space: nowrap; }
+    .empty { color: #6b7280; text-align: center; padding: 12px; }
+    .doc-foot { margin-top: 16px; font-size: 11px; color: #6b7280; text-align: right; }
+    @media print {
+      body { padding: 12px; }
+      @page { margin: 12mm; }
+    }
+  </style>
+</head>
+<body>
+  <header class="doc-head">
+    <div>
+      <h1>Karist - Rekap Karaoke Per Meja</h1>
+      <p>${dateLabel ? `Tanggal sesi: ${escapeHtml(dateLabel)}` : "Sesi saat ini"}</p>
+    </div>
+    <p>Dicetak: ${escapeHtml(new Date().toLocaleString("id-ID"))}</p>
+  </header>
+  <div class="kpis">
+    <div class="kpi"><span>Sesi Meja</span><strong>${groups.length}</strong></div>
+    <div class="kpi"><span>Total Tiket</span><strong>${totalTickets}</strong></div>
+    <div class="kpi"><span>Lagu Selesai</span><strong>${totalPlayed}</strong></div>
+    <div class="kpi"><span>Batal / Lewat</span><strong>${totalSkipped}</strong></div>
+  </div>
+  ${sections}
+  <footer class="doc-foot">Laporan otomatis dari Karist Operator</footer>
+</body>
+</html>`;
+}
+
+function printRecapGroups(groups, dateLabel) {
+  let frame = document.querySelector("#recap-print-frame");
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.id = "recap-print-frame";
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.position = "fixed";
+    frame.style.right = "0";
+    frame.style.bottom = "0";
+    frame.style.width = "0";
+    frame.style.height = "0";
+    frame.style.border = "0";
+    document.body.appendChild(frame);
+  }
+  const doc = frame.contentDocument || frame.contentWindow?.document;
+  if (!doc) return false;
+  doc.open();
+  doc.write(buildRecapPrintHtml(groups, dateLabel));
+  doc.close();
+  setTimeout(() => {
+    try {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    } catch {
+      // Browser mungkin membatasi cetak iframe di beberapa webview.
+    }
+  }, 150);
+  return true;
+}
+
 function formatRecapText(groups, dateLabel) {
   const lines = [`Rekap Karaoke${dateLabel ? ` (${dateLabel})` : ""}`];
   for (const group of groups) {
+    const guestTag = formatRecapGuestTag(group);
     lines.push("");
     lines.push(
-      `${group.label} - ${group.playedCount} lagu selesai (${group.ticketCount} tiket)`,
+      `${group.label}${guestTag ? ` [${guestTag}]` : ""} - ${group.playedCount} lagu selesai (${group.ticketCount} tiket)`,
     );
     group.songs.forEach((song, idx) => {
       const st = RECAP_SONG_STATUS[song.status]?.text || song.status;
