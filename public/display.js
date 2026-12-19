@@ -120,7 +120,18 @@ let activeHlsFallbackMediaUrl = "";
 let mediaFallbackGuardUntil = 0;
 let loadingMetaKey = "";
 let lastPreloadCheckAt = 0;
+let lastWatchdogTime = -1;
+let lastWatchdogMovedAt = 0;
+let stallRecoveryCount = 0;
+let lastStallRecoveryAt = 0;
 const deckRuntime = new WeakMap();
+
+function resetPlaybackWatchdog() {
+  lastWatchdogTime = -1;
+  lastWatchdogMovedAt = 0;
+  stallRecoveryCount = 0;
+  lastStallRecoveryAt = 0;
+}
 
 function isCrossfadeEnabled() {
   return state?.displayPrefs?.crossfadeEnabled !== false;
@@ -536,6 +547,58 @@ async function reportProgress(keepalive = false) {
 }
 
 setInterval(() => void reportProgress(), PROGRESS_MS);
+
+function checkPlaybackStall() {
+  if (
+    !state?.current ||
+    !currentKey ||
+    !unlocked ||
+    state.playback?.paused ||
+    videoTransitioning ||
+    videoPauseFading ||
+    seekBuffering ||
+    video.ended ||
+    getCurrentKeyFor(state.current) !== currentKey
+  ) {
+    return;
+  }
+  if (video.paused && video.readyState >= 2) {
+    void playCurrent();
+    return;
+  }
+  if (video.paused) return;
+  const pos = Number(video.currentTime) || 0;
+  const now = Date.now();
+  if (Math.abs(pos - lastWatchdogTime) > 0.08) {
+    lastWatchdogTime = pos;
+    lastWatchdogMovedAt = now;
+    return;
+  }
+  if (!lastWatchdogMovedAt) {
+    lastWatchdogMovedAt = now;
+    return;
+  }
+  if (now - lastWatchdogMovedAt >= 4500 && now - lastStallRecoveryAt >= 5000) {
+    lastStallRecoveryAt = now;
+    if (activeHls && stallRecoveryCount < 3) {
+      stallRecoveryCount += 1;
+      try {
+        activeHls.startLoad(Math.max(0, pos));
+      } catch {
+        // Abaikan bila aliran belum siap.
+      }
+    } else if (!activeHls && video.readyState < 3 && stallRecoveryCount < 2) {
+      stallRecoveryCount += 1;
+      try {
+        video.currentTime = pos;
+      } catch {
+        // Abaikan bila posisi belum bisa disetel ulang.
+      }
+    }
+  }
+}
+
+setInterval(checkPlaybackStall, 1500);
 
 async function playCurrent({ resumeFade = false } = {}) {
   if (!state?.current || videoTransitioning) return;
@@ -1378,8 +1441,23 @@ function syncStageLoading(forceShow = false) {
   }
   if (stageLoadingTitle) stageLoadingTitle.textContent = current.title || "Judul Lagu";
   if (stageLoadingMeta) {
-    stageLoadingMeta.textContent = `#${padNumber(current.number)} · ${current.label || ""}`;
+    stageLoadingMeta.textContent = `${padNumber(current.number)} · ${current.label || ""}`;
   }
+}
+
+function hasBufferedAhead(el, minSec = 1.0) {
+  if (!el || !el.buffered || !el.buffered.length) return false;
+  const now = Number(el.currentTime) || 0;
+  const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+  for (let i = 0; i < el.buffered.length; i += 1) {
+    const start = el.buffered.start(i);
+    const end = el.buffered.end(i);
+    if (now >= start - 0.1 && now <= end + 0.1) {
+      if (duration > 0 && end >= duration - 0.35) return true;
+      return end - now >= minSec;
+    }
+  }
+  return false;
 }
 
 function preloadIntoStandby(mediaUrl, hlsUrl) {
@@ -1407,9 +1485,9 @@ function swapToStandbyDeck() {
   activeHls = runtime.hls || null;
   activeHlsFallbackMediaUrl = runtime.mediaUrl || "";
   if (activeHls) {
-    activeHls.config.maxBufferLength = 24;
-    activeHls.config.maxMaxBufferLength = 36;
-    if (state?.playback && !state.playback.paused) {
+    activeHls.config.maxBufferLength = 30;
+    activeHls.config.maxMaxBufferLength = 45;
+    if (activeHls.started === false && state?.playback && !state.playback.paused) {
       try {
         activeHls.startLoad();
       } catch {
@@ -1436,7 +1514,7 @@ function fallbackToProgressiveMedia(hls, mediaUrl) {
   const isActiveCurrent =
     state?.current && currentKey && getCurrentKeyFor(state.current) === currentKey;
   if (isActiveCurrent && unlocked && !state.playback?.paused && !video.ended) {
-    if (resumeAt > 0.5 && video.readyState < 1) playAfterSeek = true;
+    if (video.readyState < 1) playAfterSeek = true;
     void playCurrent({ resumeFade: true }).catch(() => {});
   }
 }
@@ -1456,11 +1534,15 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
   const hls = new Hls({
     enableWorker: true,
     backBufferLength: 60,
-    maxBufferLength: isStandby ? 6 : 24,
-    maxMaxBufferLength: isStandby ? 10 : 36,
+    maxBufferLength: isStandby ? 8 : 30,
+    maxMaxBufferLength: isStandby ? 14 : 45,
     startFragPrefetch: true,
     maxFragLookUpTolerance: 0.05,
-    nudgeMaxRetry: 5,
+    nudgeMaxRetry: 8,
+    fragLoadingTimeOut: 10000,
+    manifestLoadingTimeOut: 8000,
+    fragLoadingMaxRetry: 4,
+    fragLoadingRetryDelay: 500,
   });
   runtime.hls = hls;
   if (el === video) {
@@ -1468,12 +1550,22 @@ function attachHlsMedia(mediaUrl, hlsUrl, el = video) {
     activeHlsFallbackMediaUrl = mediaUrl;
   }
   let mediaRecovered = false;
+  let networkRecovered = 0;
   hls.on(Hls.Events.ERROR, (_event, data) => {
     if (runtime.hls !== hls || !data?.fatal) return;
     if (el !== video) {
       destroyDeckHls(el);
       runtime.mediaUrl = "";
       return;
+    }
+    if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecovered < 2) {
+      networkRecovered += 1;
+      try {
+        hls.startLoad();
+        return;
+      } catch {
+        // Turun ke aliran progresif di bawah.
+      }
     }
     if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
       mediaRecovered = true;
@@ -1589,6 +1681,20 @@ function render(nextState) {
     videoPauseFading = false;
     videoTailFading = false;
     clearIdleTimer();
+    let outgoingNetworkQuiet = !activeHls;
+    if (activeHls && hasBufferedAhead(video, 1.0)) {
+      try {
+        activeHls.stopLoad();
+        outgoingNetworkQuiet = true;
+      } catch {
+        // Abaikan bila aliran sudah berhenti.
+      }
+    }
+    const incoming = current || intro;
+    const incomingIsLocal = String(incoming?.mediaUrl || "").includes("src=file");
+    if (incoming?.mediaUrl && (incomingIsLocal || outgoingNetworkQuiet)) {
+      preloadIntoStandby(incoming.mediaUrl, incoming.hlsUrl);
+    }
     fadeMediaVolume(video, 0, VIDEO_SKIP_FADE_MS, {
       onDone: () => {
         videoTransitioning = false;
@@ -1618,6 +1724,7 @@ function loadCurrent(current) {
 
   cancelMediaFade(video);
   clearSeekBuffering();
+  resetPlaybackWatchdog();
   videoPauseFading = false;
   videoTailFading = false;
   videoNeedsFadeIn = isCrossfadeEnabled();
@@ -1694,6 +1801,7 @@ function showIdle() {
 function releaseVideo() {
   cancelMediaFade(video);
   clearSeekBuffering();
+  resetPlaybackWatchdog();
   videoPauseFading = false;
   videoTailFading = false;
   videoNeedsFadeIn = false;
@@ -1884,6 +1992,8 @@ for (const deck of videoDecks) {
 
   deck.addEventListener("timeupdate", () => {
     if (deck !== video) return;
+    lastWatchdogTime = Number(video.currentTime) || 0;
+    lastWatchdogMovedAt = Date.now();
     updateProgress();
     updateDockVisibility();
     if (
