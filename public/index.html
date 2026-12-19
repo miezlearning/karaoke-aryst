@@ -302,7 +302,7 @@
 
           <section
             id="view-history"
-            class="panel log-view"
+            class="panel log-view recap-panel"
             role="tabpanel"
             aria-labelledby="tab-history"
             hidden
@@ -310,22 +310,50 @@
             <div class="panel-head recap-panel-head">
               <div class="recap-head-title">
                 <h2>Rekap Per Meja</h2>
-                <span class="queue-count" id="recap-summary">0 Meja</span>
+                <span class="recap-head-sub" id="recap-summary">Belum ada data</span>
               </div>
               <div class="recap-head-actions" id="recap-head-actions" hidden>
                 <div class="seg-group recap-view-toggle" role="group" aria-label="Mode tampilan rekap">
                   <button class="seg-btn is-active" type="button" data-recap-view="cards" aria-pressed="true">Kartu</button>
                   <button class="seg-btn" type="button" data-recap-view="table" aria-pressed="false">Tabel</button>
                 </div>
-                <div class="recap-export-group">
-                  <button class="btn small surface" type="button" id="recap-export-png">Kartu PNG</button>
-                  <button class="btn small surface" type="button" id="recap-export-csv">Excel (CSV)</button>
-                  <button class="btn small surface" type="button" id="recap-export-print">Cetak / PDF</button>
-                  <button class="btn small ghost" type="button" id="recap-copy-all">Salin Teks</button>
+                <div class="recap-export-wrap">
+                  <button
+                    class="btn small recap-export-trigger"
+                    type="button"
+                    id="recap-export-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-controls="recap-export-menu"
+                  >
+                    <span>Ekspor Rekap</span>
+                    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m4 6 4 4 4-4" />
+                    </svg>
+                  </button>
+                  <div class="recap-export-menu" id="recap-export-menu" role="menu" hidden>
+                    <button class="recap-export-item" type="button" role="menuitem" id="recap-export-png">
+                      <strong>Kartu Gambar (PNG)</strong>
+                      <span>Siap kirim langsung ke WhatsApp</span>
+                    </button>
+                    <button class="recap-export-item" type="button" role="menuitem" id="recap-export-csv">
+                      <strong>Spreadsheet Excel (CSV)</strong>
+                      <span>Buka rapi di Excel atau Google Sheets</span>
+                    </button>
+                    <button class="recap-export-item" type="button" role="menuitem" id="recap-export-print">
+                      <strong>Laporan Cetak / PDF</strong>
+                      <span>Format kertas bersih untuk arsip kasir</span>
+                    </button>
+                    <button class="recap-export-item" type="button" role="menuitem" id="recap-copy-all">
+                      <strong>Salin Teks Ringkas</strong>
+                      <span>Tempel cepat ke chat atau catatan</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-            <div id="recap-filter-bar" class="recap-filter-bar" role="group" aria-label="Filter meja" hidden></div>
+            <div id="recap-metrics" class="recap-metrics" hidden aria-label="Ringkasan sesi"></div>
+            <div id="recap-filter-bar" class="recap-filter-bar" hidden></div>
             <div id="history-list" class="panel-body recap-list">
               <p class="muted">Memuat rekap</p>
             </div>
