@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -3438,7 +3438,6 @@ function playbackView() {
   const current = state.current;
   const seen = lastDisplaySeen;
   const volume = Number(state.settings.volume);
-  const hasDisplaySse = displayClients.size > 0;
   return {
     active: Boolean(current),
     ticketId: current?.ticketId || null,
@@ -3448,12 +3447,10 @@ function playbackView() {
     seekId: Number(current?.seekId) || 0,
     volume: Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) : 100,
     muted: Boolean(state.settings.muted),
-    displayConnected: Boolean(
-      current && (hasDisplaySse || (seen && Date.now() - seen < DISPLAY_STALE_MS)),
-    ),
+    displayConnected: isDisplayConnectedNow(),
     displayLastSeenAt: seen ? new Date(seen).toISOString() : null,
     displayPlaying: Boolean(current?.displayPlaying),
-    displayBlocked: Boolean(current?.displayBlocked),
+    displayBlocked: Boolean(displayAudioBlocked || current?.displayBlocked),
   };
 }
 
@@ -3547,6 +3544,8 @@ function bgmView() {
     seekId: Number(bgm.seekId) || 0,
     transitionSeq: Number(bgm.transitionSeq) || 0,
     pausedByQueue: Boolean(bgm.enabled && hasKaraoke && ready.length > 0),
+    displayConnected: isDisplayConnectedNow(),
+    displayBlocked: Boolean(displayAudioBlocked || state.current?.displayBlocked),
     currentTrack: trackSummary(selectedTrack),
     playingTrack: trackSummary(activeTrack),
     tracks: bgm.tracks.map((track) => ({
@@ -3649,6 +3648,99 @@ function publicState() {
 const clients = new Set();
 const clientSessions = new Map();
 const displayClients = new Map();
+let displayAudioBlocked = false;
+const DISPLAY_BROWSER_PROFILE = path.join(DATA_DIR, "display-profile");
+const DISPLAY_BOOT_TOKEN_TTL_MS = 60_000;
+const displayBootTokens = new Map();
+
+function isLoopbackIp(ip) {
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+}
+
+function isDisplayConnectedNow() {
+  return displayClients.size > 0 || (lastDisplaySeen > 0 && Date.now() - lastDisplaySeen < DISPLAY_STALE_MS);
+}
+
+function createDisplayBootToken() {
+  const now = Date.now();
+  for (const [k, v] of displayBootTokens) {
+    if (!v || v.expiresAt <= now) displayBootTokens.delete(k);
+  }
+  while (displayBootTokens.size >= 10) {
+    const oldest = displayBootTokens.keys().next().value;
+    displayBootTokens.delete(oldest);
+  }
+  const token = crypto.randomBytes(32).toString("base64url");
+  displayBootTokens.set(token, { expiresAt: now + DISPLAY_BOOT_TOKEN_TTL_MS });
+  return token;
+}
+
+function consumeDisplayBootToken(token) {
+  if (!token) return false;
+  const entry = displayBootTokens.get(token);
+  displayBootTokens.delete(token);
+  return Boolean(entry && entry.expiresAt > Date.now());
+}
+
+function findLocalChromiumBinary() {
+  if (process.platform !== "win32") return null;
+  const pf = process.env.PROGRAMFILES || "C:\\Program Files";
+  const pf86 = process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
+  const local = process.env.LOCALAPPDATA || "";
+  const candidates = [
+    { exe: path.join(pf, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
+    { exe: path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" },
+    local ? { exe: path.join(local, "Google", "Chrome", "Application", "chrome.exe"), name: "Chrome" } : null,
+    { exe: path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" },
+    { exe: path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" },
+    local ? { exe: path.join(local, "Microsoft", "Edge", "Application", "msedge.exe"), name: "Edge" } : null,
+  ].filter(Boolean);
+  for (const item of candidates) {
+    try {
+      if (fs.existsSync(item.exe)) return item;
+    } catch {
+      // Abaikan path yang tidak bisa dibaca.
+    }
+  }
+  return null;
+}
+
+function launchLocalDisplayWindow(targetUrl) {
+  const bin = findLocalChromiumBinary();
+  if (!bin) return { launched: false, browser: null };
+  try {
+    fs.mkdirSync(DISPLAY_BROWSER_PROFILE, { recursive: true });
+    const child = spawn(
+      bin.exe,
+      [
+        `--user-data-dir=${DISPLAY_BROWSER_PROFILE}`,
+        "--autoplay-policy=no-user-gesture-required",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-session-crashed-bubble",
+        "--start-maximized",
+        `--app=${targetUrl}`,
+      ],
+      { detached: true, stdio: "ignore", windowsHide: false },
+    );
+    child.unref();
+    return { launched: true, browser: bin.name };
+  } catch (error) {
+    console.warn(`[display] Gagal membuka ${bin.name}: ${cleanError(error)}`);
+    return { launched: false, browser: null };
+  }
+}
+
+function broadcastDisplayActivate(payload = {}) {
+  const frame = `event: display_activate\ndata: ${JSON.stringify({ at: Date.now(), ...payload })}\n\n`;
+  for (const response of displayClients.keys()) {
+    try {
+      response.write(frame);
+    } catch {
+      dropSseClient(response);
+    }
+  }
+}
 
 function dropSseClient(response) {
   clients.delete(response);
@@ -4744,7 +4836,7 @@ async function handleRequest(request, response) {
     const isDisplayAllowed =
       (method === "GET" && pathname === "/api/events" && url.searchParams.get("role") === "display") ||
       ((method === "GET" || method === "HEAD") && (pathname.startsWith("/media/") || pathname.startsWith("/bgm/media/") || pathname.startsWith("/hls/"))) ||
-      (method === "POST" && ["/api/play/progress", "/api/play/ended", "/api/play/error", "/api/bgm/next", "/api/bgm/progress"].includes(pathname));
+      (method === "POST" && ["/api/play/progress", "/api/play/ended", "/api/play/error", "/api/bgm/next", "/api/bgm/progress", "/api/display/status"].includes(pathname));
 
     const isCustomerAllowed =
       currentSession.role === "customer" &&
@@ -4858,7 +4950,8 @@ async function handleRequest(request, response) {
     if (role === "display") {
       displayClients.set(response, { id: displayId, connectedAt: Date.now() });
       lastDisplaySeen = Date.now();
-      if (state.current) broadcastPlayback();
+      broadcastPlayback();
+      broadcastBgm();
     }
 
     const heartbeat = setInterval(() => {
@@ -4877,7 +4970,9 @@ async function handleRequest(request, response) {
       if (wasDisplay && displayClients.size === 0) {
         lastDisplaySeen = 0;
         activeDisplayId = null;
-        if (state.current) broadcastPlayback();
+        displayAudioBlocked = false;
+        broadcastPlayback();
+        broadcastBgm();
       }
     });
     return;
@@ -5084,7 +5179,11 @@ async function handleRequest(request, response) {
     } else if (current.paused || Boolean(blocked) || Date.now() - lastDisplayPlayingAt > 3000) {
       current.displayPlaying = false;
     }
-    current.displayBlocked = Boolean(blocked);
+    const nextBlocked = Boolean(blocked);
+    const blockedChanged = nextBlocked !== displayAudioBlocked;
+    displayAudioBlocked = nextBlocked;
+    current.displayBlocked = nextBlocked;
+    if (blockedChanged) broadcastBgm();
 
     if (Number(seekId) !== (Number(current.seekId) || 0)) {
       return sendJson(response, 200, { ok: true, ignored: true });
@@ -5601,6 +5700,60 @@ async function handleRequest(request, response) {
     return sendJson(response, 200, { ok: true });
   }
 
+  if (method === "POST" && pathname === "/api/display/status") {
+    const body = await readJsonBody(request);
+    const nextBlocked = Boolean(body?.blocked);
+    const normalizedDisplayId = body?.displayId ? String(body.displayId).slice(0, 64) : null;
+    if (normalizedDisplayId) activeDisplayId = normalizedDisplayId;
+    lastDisplaySeen = Date.now();
+    displayAudioBlocked = nextBlocked;
+    if (state.current) state.current.displayBlocked = nextBlocked;
+    broadcastPlayback();
+    broadcastBgm();
+    return sendJson(response, 200, { ok: true, displayBlocked: displayAudioBlocked });
+  }
+
+  if (method === "POST" && pathname === "/api/display/activate") {
+    const body = await readJsonBody(request);
+    const launch = Boolean(body?.launch);
+    if (displayClients.size > 0 && !launch) {
+      broadcastDisplayActivate({ source: "operator" });
+      if (!displayAudioBlocked) {
+        return sendJson(response, 200, {
+          ok: true,
+          mode: "signal",
+          message: "Layar TV sudah aktif.",
+        });
+      }
+      await sleepMs(850);
+      if (!displayAudioBlocked) {
+        return sendJson(response, 200, {
+          ok: true,
+          mode: "signal",
+          message: "Layar TV berhasil diaktifkan.",
+        });
+      }
+    }
+
+    const token = createDisplayBootToken();
+    const targetUrl = `http://127.0.0.1:${PORT}/display?boot=${encodeURIComponent(token)}`;
+    const result = launchLocalDisplayWindow(targetUrl);
+    if (result.launched) {
+      return sendJson(response, 200, {
+        ok: true,
+        mode: "launched",
+        browser: result.browser,
+        message: `Layar TV dibuka di PC (${result.browser}) dengan suara aktif otomatis.`,
+      });
+    }
+    return sendJson(response, 200, {
+      ok: true,
+      mode: "manual",
+      browserFound: false,
+      message: "Browser Chrome/Edge tidak ditemukan di PC. Buka /display di TV lalu sentuh sekali.",
+    });
+  }
+
   if (method === "POST" && pathname === "/api/bgm/tracks") {
     const body = await readJsonBody(request);
     const bgm = ensureBgm();
@@ -5818,6 +5971,7 @@ async function handleRequest(request, response) {
     lastDisplaySeen = 0;
     lastDisplayPlayingAt = 0;
     activeDisplayId = null;
+    displayAudioBlocked = false;
     searchMirror = null;
     pruneCache();
     saveState();
@@ -5873,6 +6027,34 @@ async function handleRequest(request, response) {
       hlsSegmentMatch[3],
       hlsSegmentMatch[4],
     );
+  }
+
+  if (method === "GET" && pathname === "/display" && url.searchParams.has("boot")) {
+    const token = url.searchParams.get("boot") || "";
+    if (
+      isLoopbackIp(getClientIp(request)) &&
+      getLicenseStatus().valid &&
+      consumeDisplayBootToken(token)
+    ) {
+      const rawToken = crypto.randomBytes(32).toString("base64url");
+      const hash = hashToken(rawToken);
+      const maxAgeSec = Math.floor(DISPLAY_SESSION_MS / 1000);
+      authSessions.set(hash, {
+        hash,
+        role: "display",
+        label: "Layar TV (PC)",
+        createdAt: nowIso(),
+        expiresAt: Date.now() + DISPLAY_SESSION_MS,
+      });
+      saveAuthSessions();
+      setSessionCookie(response, rawToken, maxAgeSec);
+      broadcastAuthUpdated();
+    }
+    response.writeHead(302, {
+      Location: "/display",
+      "Cache-Control": "no-store",
+    });
+    return response.end();
   }
 
   if ((method === "GET" || method === "HEAD") && servePublic(request, response, pathname)) {
