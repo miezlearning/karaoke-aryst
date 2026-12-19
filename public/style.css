@@ -382,6 +382,10 @@ input[type="range"]:not(:disabled) {
   min-width: 0;
 }
 
+.request-col .panel {
+  overflow: visible;
+}
+
 .main-col {
   display: flex;
   flex-direction: column;
@@ -494,21 +498,25 @@ input[type="range"]:not(:disabled) {
 }
 
 .now-bgm-info {
-  display: inline-flex;
+  flex: 1 1 200px;
+  display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
   color: var(--ink-card-muted);
   font-size: 14px;
 }
 
 .now-bgm-info strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
   color: var(--ink-card-text);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 34ch;
 }
 
 .now-bgm-dot {
@@ -1708,9 +1716,15 @@ input[type="range"]:not(:disabled) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
+}
+
+.settings-row-inline .settings-copy {
+  flex: 1 1 220px;
+  min-width: 0;
 }
 
 .settings-copy strong {
@@ -1902,8 +1916,9 @@ input[type="range"]:not(:disabled) {
 }
 
 .bgm-dialog {
-  width: min(620px, calc(100vw - 20px));
-  max-height: min(88vh, 780px);
+  width: min(760px, calc(100vw - 24px));
+  max-height: min(92vh, 840px);
+  max-height: min(92dvh, 840px);
 }
 
 .bgm-dialog[open] {
@@ -1917,17 +1932,22 @@ input[type="range"]:not(:disabled) {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
-  padding: 22px 24px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 24px 14px;
+}
+
+.bgm-dialog .dialog-actions {
+  padding: 12px 24px;
 }
 
 .bgm-player-card {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 16px 18px;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 16px;
   border: 1px solid var(--ink-card-line);
   border-radius: var(--radius-md);
   background: var(--ink-card);
@@ -1995,12 +2015,14 @@ input[type="range"]:not(:disabled) {
 .bgm-transport {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .bgm-icon-btn {
-  min-width: 42px;
-  padding: 8px 10px;
+  min-width: 44px;
+  padding: 8px 12px;
+  white-space: nowrap;
 }
 
 .bgm-play-btn {
@@ -2010,7 +2032,7 @@ input[type="range"]:not(:disabled) {
 }
 
 .bgm-vol-row {
-  flex: 1 1 190px;
+  flex: 1 1 260px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2062,17 +2084,18 @@ input[type="range"]:not(:disabled) {
 .bgm-track-list {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 96px;
+  flex: 0 0 auto;
+  max-height: min(240px, 32vh);
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   padding-right: 4px;
-  overflow: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .bgm-dialog .settings-add-form {
   flex: none;
+  margin-top: 2px;
 }
 
 .bgm-track-empty {
@@ -2196,13 +2219,37 @@ input[type="range"]:not(:disabled) {
 
 dialog {
   width: min(500px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface-1);
   color: var(--text);
   box-shadow: var(--shadow-float);
+}
+
+#replace-dialog[open],
+.confirm-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#replace-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#replace-dialog .dialog-body,
+.confirm-dialog .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 dialog::backdrop {
@@ -2283,7 +2330,8 @@ dialog::backdrop {
 
 #search-dialog {
   width: min(740px, calc(100vw - 24px));
-  max-height: min(88vh, 820px);
+  max-height: min(92vh, 860px);
+  max-height: min(92dvh, 860px);
 }
 
 #search-dialog[open] {
@@ -2297,8 +2345,9 @@ dialog::backdrop {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
-  padding: 22px 24px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px 16px;
 }
 
 .search-dialog-head {
@@ -2465,7 +2514,7 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
-  min-height: 180px;
+  min-height: 150px;
   gap: 10px;
   padding-right: 4px;
   overflow: auto;
@@ -2737,7 +2786,13 @@ dialog::backdrop {
 .thumb-dialog {
   width: min(920px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   overflow: hidden;
+}
+
+.thumb-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 
 .thumb-dialog::backdrop {
@@ -2747,6 +2802,10 @@ dialog::backdrop {
 .thumb-dialog-body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface-1);
 }
 
@@ -2797,6 +2856,7 @@ dialog::backdrop {
   flex: none;
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 16px 24px;
   border-top: 1px solid var(--line);
@@ -4447,10 +4507,16 @@ body.display.has-current .screen-search-item-title {
 @media (max-width: 1120px) {
   .topbar-inner {
     padding: 12px 20px;
+    gap: 12px;
+  }
+
+  .nav-tabs {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .shell {
-    padding: 18px 20px 40px;
+    padding: 18px 20px 140px;
   }
 
   .app-workspace {
@@ -4458,13 +4524,21 @@ body.display.has-current .screen-search-item-title {
     gap: 20px;
   }
 
-  .main-col {
+  .app-workspace[data-tab="queue"] .main-col {
+    display: contents;
+  }
+
+  .stage-deck {
     order: 1;
   }
 
   .request-col {
     position: static;
     order: 2;
+  }
+
+  #view-queue {
+    order: 3;
   }
 
   .player-bg-img {
@@ -4476,8 +4550,30 @@ body.display.has-current .screen-search-item-title {
     gap: 18px;
   }
 
+  .player-volume {
+    width: 100%;
+  }
+
+  .custom-slider-vol {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 80px;
+  }
+
   .slots {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .settings-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 599px) {
+  [data-text-scale="large"] .table-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -4511,11 +4607,16 @@ body.display.has-current .screen-search-item-title {
   .bgm-dialog[open] {
     width: calc(100vw - 16px);
     max-height: 92vh;
+    max-height: 92dvh;
   }
 
   #search-dialog .dialog-body,
   .bgm-dialog-body {
     padding: 16px 16px 12px;
+  }
+
+  .dialog-actions {
+    padding: 12px 16px;
   }
 
   .bgm-controls-row {
@@ -4525,21 +4626,38 @@ body.display.has-current .screen-search-item-title {
 
   .bgm-transport {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .bgm-icon-btn {
-    min-width: 48px;
+    flex: 1 1 auto;
+    min-width: 44px;
     min-height: 44px;
+    justify-content: center;
   }
 
   .bgm-play-btn {
-    flex: 1;
+    flex: 1 1 110px;
     min-height: 44px;
+    justify-content: center;
   }
 
   .bgm-vol-row {
     width: 100%;
     flex: none;
+    gap: 8px;
+  }
+
+  .bgm-vol-row .custom-slider {
+    min-width: 56px;
+  }
+
+  .settings-add-form .input {
+    flex: 1 1 100%;
+  }
+
+  .settings-add-form .btn {
+    flex: 1 1 auto;
   }
 
   .top-actions {
@@ -4553,6 +4671,18 @@ body.display.has-current .screen-search-item-title {
 
   .table-picker {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .input-row {
+    flex-wrap: wrap;
+  }
+
+  .input-row .input {
+    flex: 1 1 100%;
+  }
+
+  .input-row .btn {
+    flex: 1 1 auto;
   }
 
   .stage-bar {
@@ -4764,6 +4894,11 @@ body.display.has-current .screen-search-item-title {
   .thumb-dialog {
     width: calc(100vw - 16px);
     max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .thumb-dialog-head {
+    flex-wrap: wrap;
   }
 
   .thumb-dialog-img {

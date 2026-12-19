@@ -18,6 +18,7 @@ body.customer {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -79,6 +80,18 @@ body.customer {
   border-color: var(--ink-card);
   background: var(--ink-card);
   color: var(--accent);
+}
+
+#view-create,
+#view-fix {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#view-create[hidden],
+#view-fix[hidden] {
+  display: none;
 }
 
 .pick-card {
@@ -404,6 +417,22 @@ body.customer {
     padding: 16px;
   }
 
+  .pick-tabs {
+    gap: 8px;
+  }
+
+  .pick-search-row {
+    flex-wrap: wrap;
+  }
+
+  .pick-search-row .input {
+    flex: 1 1 190px;
+  }
+
+  .pick-search-row .btn {
+    flex: 1 0 auto;
+  }
+
   .pick-result {
     grid-template-columns: 96px minmax(0, 1fr);
     gap: 10px;
@@ -431,7 +460,7 @@ body.customer {
   }
 
   .fix-slot-main {
-    flex-basis: calc(100% - 82px);
+    flex: 1 1 180px;
   }
 
   .fix-slot .btn {
