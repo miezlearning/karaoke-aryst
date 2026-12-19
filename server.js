@@ -3762,6 +3762,12 @@ function findLocalChromiumBinary() {
       // Abaikan path kustom yang tidak bisa dibaca.
     }
   }
+  const portableBrowser = path.join(TOOLS_DIR, "browser", "chrome.exe");
+  try {
+    if (fs.existsSync(portableBrowser)) return { exe: portableBrowser, name: "Chromium Portabel" };
+  } catch {
+    // Abaikan jika browser portabel tidak bisa dibaca.
+  }
   if (process.platform !== "win32") return null;
   const pf = process.env.PROGRAMFILES || "C:\\Program Files";
   const pf86 = process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)";
@@ -3808,6 +3814,7 @@ function launchLocalDisplayWindow(targetUrl) {
         "--disable-component-update",
         "--disable-features=msEdgeSidebarV2,msHubApps,Translate",
         "--metrics-recording-only",
+        ...(LOW_MEM_HOST ? ["--renderer-process-limit=2"] : []),
         "--start-maximized",
         `--app=${targetUrl}`,
       ],
