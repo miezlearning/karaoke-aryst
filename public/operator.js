@@ -230,6 +230,10 @@ try {
 }
 let mirrorActive = false;
 let mirrorOwner = null;
+const mirrorClientId =
+  typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const inlineSearchControllers = new Set();
 let highlightTimer = null;
 let scrollMirrorTimer = null;
@@ -2851,15 +2855,20 @@ function getSearchScrollRatio() {
 async function syncSearchMirror(overrides = {}, options = {}) {
   Object.assign(lastSearchState, overrides);
   if (!mirrorActive) return;
+  const seq = ++mirrorSyncToken;
   const payload = options.light
     ? {
         active: true,
+        clientId: mirrorClientId,
+        seq,
         highlightedIndex: lastSearchState.highlightedIndex,
         scrollRatio: lastSearchState.scrollRatio,
       }
     : options.typing
       ? {
           active: true,
+          clientId: mirrorClientId,
+          seq,
           query: lastSearchState.query,
           pitch: lastSearchState.pitch,
           loading: lastSearchState.loading,
@@ -2867,6 +2876,8 @@ async function syncSearchMirror(overrides = {}, options = {}) {
         }
       : {
           active: true,
+          clientId: mirrorClientId,
+          seq,
           query: lastSearchState.query,
           pitch: lastSearchState.pitch,
           loading: lastSearchState.loading,
@@ -2875,7 +2886,6 @@ async function syncSearchMirror(overrides = {}, options = {}) {
           scrollRatio: lastSearchState.scrollRatio,
           results: lastSearchState.results,
         };
-  const seq = ++mirrorSyncToken;
   try {
     await post("/api/display/search", payload);
   } catch {
@@ -2895,8 +2905,9 @@ function hideSearchMirrorOnTv(owner = null) {
   mirrorOwner = null;
   if (!mirrorActive) return;
   mirrorActive = false;
+  const seq = ++mirrorSyncToken;
   updateMirrorButton();
-  void post("/api/display/search", { active: false }).catch(() => {});
+  void post("/api/display/search", { active: false, clientId: mirrorClientId, seq }).catch(() => {});
 }
 
 function clearSuggestions() {
@@ -3028,7 +3039,7 @@ function openThumbDialog(result) {
   els.thumbDialogClose?.focus();
 }
 
-function createThumbZoomButton(result, { width = 340, height = 191, showDuration = false } = {}) {
+function createThumbZoomButton(result, { width = 184, height = 104, showDuration = false } = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "thumb-zoom-btn";
@@ -3036,7 +3047,7 @@ function createThumbZoomButton(result, { width = 340, height = 191, showDuration
   button.setAttribute("aria-label", `Perbesar cuplikan ${result.title || "lagu"}`);
 
   const img = document.createElement("img");
-  const isLarge = width >= 240;
+  const isLarge = width >= 140;
   const primarySrc = isLarge
     ? (thumbFallbackSrc(result) || result.thumbnail || thumbLargeSrc(result))
     : (result.thumbnail || thumbLargeSrc(result) || thumbFallbackSrc(result));
@@ -3183,19 +3194,11 @@ function renderSearchResults(results) {
     const row = document.createElement("div");
     row.className = "search-result";
 
-    const media = document.createElement("div");
-    media.className = "search-result-media";
-
-    const thumbBtn = createThumbZoomButton(result, { width: 340, height: 191, showDuration: true });
-
     const num = document.createElement("span");
     num.className = "search-num";
     num.textContent = String(index + 1).padStart(2, "0");
 
-    media.append(thumbBtn, num);
-
-    const body = document.createElement("div");
-    body.className = "search-result-body";
+    const thumbBtn = createThumbZoomButton(result, { width: 184, height: 104, showDuration: true });
 
     const main = document.createElement("button");
     main.type = "button";
@@ -3248,8 +3251,7 @@ function renderSearchResults(results) {
     pickBtn.addEventListener("click", () => chooseSearchResult(result));
 
     actions.append(previewBtn, pickBtn);
-    body.append(main, actions);
-    row.append(media, body);
+    row.append(num, thumbBtn, main, actions);
     if (previewResult?.videoId === result.videoId) {
       row.classList.add("is-previewing");
       previewBtn.classList.add("is-active");
@@ -3319,15 +3321,17 @@ async function runSearch(query, { live = false } = {}) {
     const results = Array.isArray(data.results) ? data.results : [];
     renderSearchResults(results);
     els.searchResults.scrollTop = 0;
-    void syncSearchMirror({
-      query: data.query || query,
-      pitch: data.pitch || pitch,
-      loading: false,
-      error: null,
-      highlightedIndex: -1,
-      scrollRatio: 0,
-      results,
-    });
+    if (els.searchDialog.open) {
+      void syncSearchMirror({
+        query: data.query || query,
+        pitch: data.pitch || pitch,
+        loading: false,
+        error: null,
+        highlightedIndex: -1,
+        scrollRatio: 0,
+        results,
+      });
+    }
   } catch (error) {
     if (error?.name === "AbortError") return;
     if (token !== searchToken) return;
@@ -4482,6 +4486,7 @@ els.form.addEventListener("reset", () => {
 
 els.form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (els.issueButton?.disabled) return;
   for (const ctrl of inlineSearchControllers) ctrl.hide();
   const label = els.label.value.trim();
   if (!label) {
