@@ -3716,7 +3716,7 @@ function buildTableRecap() {
     for (const slot of sortedSlots) {
       if (slot.status === "removed") continue;
       let effectiveStatus = "waiting";
-      if (slot.status === "done") {
+      if (slot.status === "played" || slot.status === "done") {
         effectiveStatus = "done";
         group.playedCount += 1;
       } else if (
