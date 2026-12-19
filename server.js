@@ -37,7 +37,7 @@ const MAX_HEIGHT = Number(process.env.MAX_HEIGHT || 1080);
 const TOTAL_MEM_BYTES = os.totalmem();
 const LOW_MEM_HOST = TOTAL_MEM_BYTES <= 6 * 1024 * 1024 * 1024;
 const LOW_FREE_MEM_BYTES = 450 * 1024 * 1024;
-const MAX_FINISHED_TICKETS = 40;
+const MAX_FINISHED_TICKETS = 250;
 const YTDLP =
   process.env.YTDLP_PATH ||
   path.join(TOOLS_DIR, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
@@ -3683,13 +3683,97 @@ async function prepareBgmTrack(trackId, videoId) {
   }
 }
 
+function buildTableRecap() {
+  const groups = new Map();
+  const sortedTickets = [...state.tickets].sort(
+    (a, b) => (Number(a.number) || 0) - (Number(b.number) || 0),
+  );
+  for (const ticket of sortedTickets) {
+    const label = String(ticket.label || "Tanpa Meja").trim() || "Tanpa Meja";
+    const key = label.toLowerCase();
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        label,
+        ticketCount: 0,
+        playedCount: 0,
+        activeCount: 0,
+        skippedCount: 0,
+        lastAt: null,
+        songs: [],
+      };
+      groups.set(key, group);
+    }
+    group.ticketCount += 1;
+    const ticketAt = ticket.finishedAt || ticket.createdAt || null;
+    if (ticketAt && (!group.lastAt || ticketAt > group.lastAt)) {
+      group.lastAt = ticketAt;
+    }
+
+    const sortedSlots = [...(ticket.slots || [])].sort(
+      (a, b) => (Number(a.slotNo) || 0) - (Number(b.slotNo) || 0),
+    );
+    for (const slot of sortedSlots) {
+      if (slot.status === "removed") continue;
+      let effectiveStatus = "waiting";
+      if (slot.status === "done") {
+        effectiveStatus = "done";
+        group.playedCount += 1;
+      } else if (
+        slot.status === "playing" ||
+        (state.current?.ticketId === ticket.id && state.current?.slotNo === slot.slotNo)
+      ) {
+        effectiveStatus = "playing";
+        group.activeCount += 1;
+      } else if (ticket.status === "void") {
+        effectiveStatus = "void";
+        group.skippedCount += 1;
+      } else if (ticket.status === "no_show") {
+        effectiveStatus = "no_show";
+        group.skippedCount += 1;
+      } else if (slot.status === "skipped") {
+        effectiveStatus = "skipped";
+        group.skippedCount += 1;
+      } else if (slot.status === "failed") {
+        effectiveStatus = "failed";
+        group.skippedCount += 1;
+      } else {
+        effectiveStatus = "waiting";
+        group.activeCount += 1;
+      }
+
+      const songAt = slot.endedAt || slot.startedAt || ticket.finishedAt || ticket.createdAt || null;
+      if (songAt && (!group.lastAt || songAt > group.lastAt)) {
+        group.lastAt = songAt;
+      }
+      group.songs.push({
+        ticketNumber: ticket.number,
+        slotNo: slot.slotNo,
+        title: slot.title || slot.videoId || "Tanpa Judul",
+        duration: Number(slot.duration) || 0,
+        status: effectiveStatus,
+        at: songAt,
+      });
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      totalSongs: group.songs.length,
+    }))
+    .sort((a, b) =>
+      a.label.localeCompare(b.label, "id", { numeric: true, sensitivity: "base" }),
+    );
+}
+
 function publicState() {
   const activeStatuses = new Set(["waiting", "playing"]);
   const active = activeTicketsInQueueOrder();
   const history = state.tickets
     .filter((ticket) => !activeStatuses.has(ticket.status))
     .sort((a, b) => b.number - a.number)
-    .slice(0, 12);
+    .slice(0, 60);
   const prefs = settingsView();
 
   return {
@@ -3706,6 +3790,7 @@ function publicState() {
     searchMirror,
     queue: active.map(ticketView),
     history: history.map(ticketView),
+    tableRecap: buildTableRecap(),
     events: state.events.slice(-12),
     stats: {
       waiting: active.filter((ticket) => ticket.status === "waiting").length,
