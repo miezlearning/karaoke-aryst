@@ -1953,45 +1953,129 @@ input[type="range"]:not(:disabled) {
   color: var(--muted);
 }
 
+/* Scope Underline Tabs & Table Chips */
+
 .recap-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 24px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.recap-filter-bar[hidden] {
+  display: none;
+}
+
+.recap-scope-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.recap-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 2px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms var(--ease), border-color 140ms var(--ease);
+}
+
+.recap-scope-tab:hover {
+  color: var(--text);
+}
+
+.recap-scope-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+[data-theme="dark"] .recap-scope-tab.is-active {
+  border-bottom-color: var(--accent);
+}
+
+.recap-tab-num,
+.recap-chip-num {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.recap-table-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
 }
 
-.recap-filter-pill {
-  min-height: 44px;
-  padding: 8px 14px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-ctrl);
-  background: var(--surface-1);
+.recap-table-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
   color: var(--text);
   font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
+  font-weight: 500;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
 }
 
-.recap-filter-pill:hover {
-  border-color: var(--text-2);
+.recap-table-chip:hover {
+  border-color: var(--line-ctrl);
 }
 
-.recap-filter-pill.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+.recap-table-chip.is-active {
+  background: var(--ink-card);
+  border-color: var(--ink-card);
+  color: var(--ink-card-text);
 }
 
-.recap-filter-sep {
-  width: 1px;
-  height: 24px;
-  align-self: center;
-  background: var(--line-ctrl);
+.recap-table-chip.is-active .recap-chip-num {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .recap-table-chip.is-active {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+[data-theme="dark"] .recap-table-chip.is-active .recap-chip-num {
+  color: var(--surface-2);
+}
+
+.recap-scope-tab:focus-visible,
+.recap-table-chip:focus-visible,
+.recap-link-btn:focus-visible,
+.recap-close-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+[data-theme="dark"] .recap-scope-tab:focus-visible,
+[data-theme="dark"] .recap-table-chip:focus-visible,
+[data-theme="dark"] .recap-link-btn:focus-visible,
+[data-theme="dark"] .recap-close-btn:focus-visible {
+  outline-color: var(--accent);
 }
 
 .recap-section-divider {
