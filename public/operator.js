@@ -3028,7 +3028,7 @@ function openThumbDialog(result) {
   els.thumbDialogClose?.focus();
 }
 
-function createThumbZoomButton(result, { width = 104, height = 58 } = {}) {
+function createThumbZoomButton(result, { width = 340, height = 191, showDuration = false } = {}) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "thumb-zoom-btn";
@@ -3036,7 +3036,20 @@ function createThumbZoomButton(result, { width = 104, height = 58 } = {}) {
   button.setAttribute("aria-label", `Perbesar cuplikan ${result.title || "lagu"}`);
 
   const img = document.createElement("img");
-  img.src = result.thumbnail || thumbLargeSrc(result) || thumbFallbackSrc(result);
+  const isLarge = width >= 240;
+  const primarySrc = isLarge
+    ? (thumbFallbackSrc(result) || result.thumbnail || thumbLargeSrc(result))
+    : (result.thumbnail || thumbLargeSrc(result) || thumbFallbackSrc(result));
+  const fallbackSrc = isLarge
+    ? (result.thumbnail || thumbLargeSrc(result))
+    : "";
+  if (fallbackSrc && fallbackSrc !== primarySrc) {
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = fallbackSrc;
+    };
+  }
+  img.src = primarySrc;
   img.alt = "";
   img.width = width;
   img.height = height;
@@ -3049,6 +3062,13 @@ function createThumbZoomButton(result, { width = 104, height = 58 } = {}) {
   badge.innerHTML = ICONS.expand;
 
   button.append(img, badge);
+  if (showDuration && result.duration) {
+    const dur = document.createElement("span");
+    dur.className = "thumb-duration";
+    dur.setAttribute("aria-hidden", "true");
+    dur.textContent = formatDuration(result.duration);
+    button.append(dur);
+  }
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     openThumbDialog(result);
@@ -3163,11 +3183,19 @@ function renderSearchResults(results) {
     const row = document.createElement("div");
     row.className = "search-result";
 
+    const media = document.createElement("div");
+    media.className = "search-result-media";
+
+    const thumbBtn = createThumbZoomButton(result, { width: 340, height: 191, showDuration: true });
+
     const num = document.createElement("span");
     num.className = "search-num";
-    num.textContent = String(index + 1);
+    num.textContent = String(index + 1).padStart(2, "0");
 
-    const thumbBtn = createThumbZoomButton(result);
+    media.append(thumbBtn, num);
+
+    const body = document.createElement("div");
+    body.className = "search-result-body";
 
     const main = document.createElement("button");
     main.type = "button";
@@ -3181,10 +3209,7 @@ function renderSearchResults(results) {
     title.textContent = result.title;
     const meta = document.createElement("span");
     meta.className = "search-meta";
-    meta.textContent = [
-      result.channel || null,
-      result.duration ? formatDuration(result.duration) : null,
-    ].filter(Boolean).join(" · ") || "Katalog Lagu";
+    meta.textContent = result.channel || (result.duration ? formatDuration(result.duration) : "Katalog Lagu");
     copy.append(title, meta);
 
     main.append(copy);
@@ -3223,7 +3248,8 @@ function renderSearchResults(results) {
     pickBtn.addEventListener("click", () => chooseSearchResult(result));
 
     actions.append(previewBtn, pickBtn);
-    row.append(num, thumbBtn, main, actions);
+    body.append(main, actions);
+    row.append(media, body);
     if (previewResult?.videoId === result.videoId) {
       row.classList.add("is-previewing");
       previewBtn.classList.add("is-active");
@@ -4163,7 +4189,7 @@ function attachInlineSearch(input, kind) {
       text.append(title, meta);
       btn.append(num, text);
 
-      const thumbBtn = createThumbZoomButton(result, { width: 64, height: 36 });
+      const thumbBtn = createThumbZoomButton(result, { width: 104, height: 58 });
 
       const syncHighlight = () => {
         if (!mirrorActive || mirrorOwner !== owner) return;
