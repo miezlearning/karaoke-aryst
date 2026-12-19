@@ -312,8 +312,17 @@
                 <h2>Rekap Per Meja</h2>
                 <span class="queue-count" id="recap-summary">0 Meja</span>
               </div>
-              <div class="recap-head-actions">
-                <button class="btn small surface" type="button" id="recap-copy-all" hidden>Salin Rekap</button>
+              <div class="recap-head-actions" id="recap-head-actions" hidden>
+                <div class="seg-group recap-view-toggle" role="group" aria-label="Mode tampilan rekap">
+                  <button class="seg-btn is-active" type="button" data-recap-view="cards" aria-pressed="true">Kartu</button>
+                  <button class="seg-btn" type="button" data-recap-view="table" aria-pressed="false">Tabel</button>
+                </div>
+                <div class="recap-export-group">
+                  <button class="btn small surface" type="button" id="recap-export-png">Kartu PNG</button>
+                  <button class="btn small surface" type="button" id="recap-export-csv">Excel (CSV)</button>
+                  <button class="btn small surface" type="button" id="recap-export-print">Cetak / PDF</button>
+                  <button class="btn small ghost" type="button" id="recap-copy-all">Salin Teks</button>
+                </div>
               </div>
             </div>
             <div id="recap-filter-bar" class="recap-filter-bar" role="group" aria-label="Filter meja" hidden></div>
