@@ -1961,7 +1961,76 @@ input[type="range"]:not(:disabled) {
   cursor: not-allowed;
 }
 
+.recap-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line-ctrl);
+  border-radius: 14px;
+  background: var(--surface-1);
+}
 
+.recap-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.recap-table th,
+.recap-table td {
+  padding: 12px 12px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.recap-table thead th {
+  border-top: 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line-ctrl);
+}
+
+.recap-table tbody tr:hover {
+  background: var(--surface-2);
+}
+
+.recap-table tbody tr.is-closed {
+  color: var(--text-2);
+}
+
+.recap-table-cell-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.recap-num {
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.recap-muted-cell {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.recap-table-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recap-table-actions .recap-copy-btn,
+.recap-table-actions .recap-close-btn {
+  padding: 6px 10px;
+}
 
 .recap-song-list {
   list-style: none;
@@ -2088,12 +2157,35 @@ input[type="range"]:not(:disabled) {
 }
 
 [data-text-scale="large"] .recap-filter-pill,
-[data-text-scale="large"] .recap-copy-btn {
+[data-text-scale="large"] .recap-copy-btn,
+[data-text-scale="large"] .recap-close-btn,
+[data-text-scale="large"] .recap-export-group .btn,
+[data-text-scale="large"] .recap-view-toggle .seg-btn {
   min-height: 48px;
   font-size: 16px;
 }
 
+[data-text-scale="large"] .recap-table {
+  font-size: 16px;
+}
+
 @media (max-width: 720px) {
+  .recap-head-actions {
+    width: 100%;
+  }
+
+  .recap-export-group {
+    width: 100%;
+  }
+
+  .recap-export-group .btn {
+    flex: 1 1 auto;
+  }
+
+  .recap-filter-sep {
+    display: none;
+  }
+
   .recap-filter-bar {
     padding: 10px 14px;
   }
