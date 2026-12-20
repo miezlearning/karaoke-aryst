@@ -51,6 +51,7 @@ if exist "%~dp0tools\yt-dlp.exe" for %%F in ("%~dp0tools\yt-dlp.exe") do if %%~z
 if "%HAS_YTDLP%"=="0" set "NEED_SETUP=1"
 
 if exist "%~dp0tools\browser\chrome.exe" for %%F in ("%~dp0tools\browser\chrome.exe") do if %%~zF GTR 0 set "HAS_BROWSER=1"
+call :find_mpv
 
 echo ============================================================
 echo  KARIST - PEMERIKSAAN KOMPONEN
@@ -58,6 +59,7 @@ echo ============================================================
 if "%HAS_NODE%"=="1" (echo   [ADA]       Node.js) else (echo   [BELUM ADA] Node.js)
 if "%HAS_FFMPEG%"=="1" (echo   [ADA]       ffmpeg) else (echo   [BELUM ADA] ffmpeg)
 if "%HAS_YTDLP%"=="1" (echo   [ADA]       yt-dlp.exe) else (echo   [BELUM ADA] yt-dlp.exe)
+if "%HAS_MPV%"=="1" (echo   [ADA]       Native Player mpv ^(%MPV_SOURCE%^)) else (echo   [OPSIONAL]  Native Player mpv ^(belum diunduh, hemat RAM untuk PC 4 GB^))
 if "%HAS_BROWSER%"=="1" goto show_browser_ok
 if exist "%~dp0data\.skip-browser-prompt" goto show_browser_opt
 echo   [BELUM ADA] Browser ringan portabel (opsional)
@@ -108,8 +110,8 @@ pause
 exit /b 1
 
 :check_optional_browser
-if "%HAS_BROWSER%"=="1" goto choose_mode
-if exist "%~dp0data\.skip-browser-prompt" goto choose_mode
+if "%HAS_BROWSER%"=="1" goto choose_player
+if exist "%~dp0data\.skip-browser-prompt" goto choose_player
 echo.
 echo ------------------------------------------------------------
 echo  Browser ringan portabel (Ungoogled Chromium, ~130 MB) belum terpasang.
@@ -121,16 +123,16 @@ echo  [J] Jangan tanya lagi (pakai browser sistem)
 echo ------------------------------------------------------------
 choice /c YTJ /n /m "Unduh browser ringan portabel? [Y / T / J]: "
 if errorlevel 3 goto save_skip_browser
-if errorlevel 2 goto choose_mode
+if errorlevel 2 goto choose_player
 if errorlevel 1 goto install_light_browser
-goto choose_mode
+goto choose_player
 
 :save_skip_browser
 if not exist "%~dp0data" mkdir "%~dp0data"
 echo skip>"%~dp0data\.skip-browser-prompt"
 echo.
 echo [INFO] Pilihan disimpan. Karist memakai browser yang tersedia.
-goto choose_mode
+goto choose_player
 
 :install_light_browser
 echo.
@@ -138,17 +140,133 @@ powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.
 if errorlevel 1 goto install_light_browser_failed
 if exist "%~dp0tools\browser\chrome.exe" for %%F in ("%~dp0tools\browser\chrome.exe") do if %%~zF GTR 0 set "HAS_BROWSER=1"
 call :find_light_browser
-goto choose_mode
+goto choose_player
 
 :install_light_browser_failed
 echo.
 echo [INFO] Unduhan browser ringan gagal atau dibatalkan. Karist tetap berjalan memakai browser yang ada.
-goto choose_mode
+goto choose_player
 
-:choose_mode
+:choose_player
+call :find_mpv
 echo.
 echo ============================================================
-echo  KARIST SIAP DIGUNAKAN
+echo  PILIH PEMUTAR LAYAR TV
+echo ============================================================
+echo  [1] Browser / Layar TV Web  (tampilan lengkap: ticker, intro, musik latar)
+if "%HAS_MPV%"=="1" (echo  [2] Native Player mpv       ^(jauh lebih ringan, anti-OOM^) [TERPASANG]) else (echo  [2] Native Player mpv       ^(jauh lebih ringan, anti-OOM^) [BELUM DIUNDUH])
+echo.
+choice /c 12 /n /m "Pilih pemutar [1 / 2]: "
+if errorlevel 2 goto select_native_player
+set "KARIST_PLAYER=browser"
+goto choose_mode
+
+:select_native_player
+call :find_mpv
+if "%HAS_MPV%"=="0" goto native_missing
+"%MPV_EXE%" --version >nul 2>nul
+if errorlevel 1 goto native_broken
+goto choose_native_mode
+
+:native_missing
+echo.
+echo ------------------------------------------------------------
+echo  [PERHATIAN] Native Player (mpv.exe) belum terpasang di tools\mpv\.
+echo  Karist tidak akan menjalankan mode Native sebelum mpv terpasang.
+echo.
+echo  [U] Unduh ^& pasang mpv otomatis sekarang (~33 MB, portabel)
+echo  [B] Pakai mode Browser saja (aman)
+echo  [M] Kembali ke menu pilihan pemutar
+echo ------------------------------------------------------------
+choice /c UBM /n /m "Pilih tindakan [U / B / M]: "
+if errorlevel 3 goto choose_player
+if errorlevel 2 goto fallback_browser
+if errorlevel 1 goto install_mpv
+goto choose_player
+
+:native_broken
+echo.
+echo ------------------------------------------------------------
+echo  [PERHATIAN] File mpv.exe ditemukan tetapi gagal dijalankan:
+echo              %MPV_EXE%
+echo  File mungkin rusak atau diblokir antivirus.
+echo.
+echo  [U] Unduh ulang mpv portabel (~33 MB)
+echo  [B] Pakai mode Browser saja (aman)
+echo  [M] Kembali ke menu pilihan pemutar
+echo ------------------------------------------------------------
+choice /c UBM /n /m "Pilih tindakan [U / B / M]: "
+if errorlevel 3 goto choose_player
+if errorlevel 2 goto fallback_browser
+if errorlevel 1 goto reinstall_mpv
+goto choose_player
+
+:install_mpv
+echo.
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" -MpvOnly
+if errorlevel 1 goto install_mpv_failed
+goto verify_mpv_after_install
+
+:reinstall_mpv
+echo.
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" -MpvOnly -ForceMpv
+if errorlevel 1 goto install_mpv_failed
+goto verify_mpv_after_install
+
+:verify_mpv_after_install
+call :find_mpv
+if "%HAS_MPV%"=="0" goto install_mpv_failed
+"%MPV_EXE%" --version >nul 2>nul
+if errorlevel 1 goto install_mpv_failed
+echo.
+echo [BERHASIL] Native Player (mpv) terpasang dan siap dipakai.
+goto choose_native_mode
+
+:install_mpv_failed
+echo.
+echo ------------------------------------------------------------
+echo  [GAGAL] Native Player (mpv) gagal diunduh atau gagal dijalankan.
+echo  Periksa koneksi internet Anda lalu coba lagi, atau pakai Browser.
+echo.
+echo  [C] Coba unduh lagi
+echo  [B] Lanjut pakai mode Browser saja (aman)
+echo ------------------------------------------------------------
+choice /c CB /n /m "Pilih tindakan [C / B]: "
+if errorlevel 2 goto fallback_browser
+goto install_mpv
+
+:fallback_browser
+set "KARIST_PLAYER=browser"
+echo.
+echo [INFO] Beralih ke mode Browser (aman).
+goto choose_mode
+
+:choose_native_mode
+set "KARIST_PLAYER=mpv"
+echo.
+echo ============================================================
+echo  KARIST SIAP DIGUNAKAN (NATIVE PLAYER MPV)
+echo  Operator : http://localhost:3000
+echo  Layar TV : Jendela Native Player (mpv) otomatis terbuka
+echo ============================================================
+echo  [1] Server + Native Player mpv saja (Operator di HP/Tablet - paling hemat RAM)
+echo  [2] Server + Native Player mpv + Buka Panel Operator di PC ini
+echo  [3] Kembali ke pilihan pemutar
+echo.
+choice /c 123 /n /m "Pilih mode [1 / 2 / 3]: "
+if errorlevel 3 goto choose_player
+if errorlevel 2 goto mode_native_operator
+goto start_server
+
+:mode_native_operator
+call :open_browser_delayed "http://localhost:3000" window
+goto start_server
+
+:choose_mode
+set "KARIST_PLAYER=browser"
+echo.
+echo ============================================================
+echo  KARIST SIAP DIGUNAKAN (MODE BROWSER)
 echo  Operator : http://localhost:3000
 echo  Layar TV : http://localhost:3000/display
 echo ============================================================
@@ -171,7 +289,7 @@ goto start_server
 
 :start_server
 echo.
-echo Membuka jendela server Karist (batas heap 384 MB)...
+if /i "%KARIST_PLAYER%"=="mpv" (echo Membuka jendela server Karist [Native Player mpv, batas heap 384 MB]...) else (echo Membuka jendela server Karist [Mode Browser, batas heap 384 MB]...)
 start "Karist - Server Karaoke (Tekan Ctrl+C sekali untuk berhenti)" /d "%~dp0" node --max-old-space-size=384 server.js
 exit /b 0
 
@@ -185,6 +303,26 @@ if exist "C:\ffmpeg\ffmpeg.exe" set "PATH=C:\ffmpeg;%PATH%"
 if exist "C:\fmmpeg\bin\ffmpeg.exe" set "PATH=C:\fmmpeg\bin;%PATH%"
 if exist "C:\fmmpeg\ffmpeg.exe" set "PATH=C:\fmmpeg;%PATH%"
 if exist "%ProgramFiles%\ffmpeg\bin\ffmpeg.exe" set "PATH=%ProgramFiles%\ffmpeg\bin;%PATH%"
+goto :eof
+
+:find_mpv
+set "HAS_MPV=0"
+set "MPV_EXE="
+set "MPV_SOURCE="
+if exist "%~dp0tools\mpv\mpv.exe" for %%F in ("%~dp0tools\mpv\mpv.exe") do if %%~zF GTR 0 goto found_portable_mpv
+for /f "delims=" %%M in ('where mpv 2^>nul') do if not defined MPV_EXE set "MPV_EXE=%%M"
+if defined MPV_EXE goto found_path_mpv
+goto :eof
+
+:found_portable_mpv
+set "HAS_MPV=1"
+set "MPV_EXE=%~dp0tools\mpv\mpv.exe"
+set "MPV_SOURCE=tools\mpv"
+goto :eof
+
+:found_path_mpv
+set "HAS_MPV=1"
+set "MPV_SOURCE=PATH"
 goto :eof
 
 :find_light_browser
@@ -243,9 +381,9 @@ if not defined LIGHT_BROWSER (
   goto :eof
 )
 if "%OPEN_MODE%"=="app" (
-  start "" "%LIGHT_BROWSER%" --user-data-dir="%~dp0data\display-profile" --autoplay-policy=no-user-gesture-required --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-extensions --disable-sync --disable-background-networking --disable-default-apps --disable-component-update --disable-features=msEdgeSidebarV2,msHubApps,Translate --metrics-recording-only --renderer-process-limit=2 --start-maximized --app="%TARGET_URL%"
+  start "" "%LIGHT_BROWSER%" --user-data-dir="%~dp0data\display-profile" --autoplay-policy=no-user-gesture-required --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-extensions --disable-sync --disable-background-networking --disable-default-apps --disable-component-update --disable-features=msEdgeSidebarV2,msHubApps,Translate,BackForwardCache,MediaRouter,OptimizationHints --disk-cache-size=16777216 --media-cache-size=16777216 --disable-gpu-shader-disk-cache --metrics-recording-only --renderer-process-limit=2 --js-flags=--max-old-space-size=192 --start-maximized --app="%TARGET_URL%"
 ) else (
-  start "" "%LIGHT_BROWSER%" --user-data-dir="%~dp0data\display-profile" --autoplay-policy=no-user-gesture-required --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-extensions --disable-sync --disable-background-networking --disable-default-apps --disable-component-update --disable-features=msEdgeSidebarV2,msHubApps,Translate --metrics-recording-only --renderer-process-limit=2 "%TARGET_URL%"
+  start "" "%LIGHT_BROWSER%" --user-data-dir="%~dp0data\display-profile" --autoplay-policy=no-user-gesture-required --no-first-run --no-default-browser-check --disable-session-crashed-bubble --disable-extensions --disable-sync --disable-background-networking --disable-default-apps --disable-component-update --disable-features=msEdgeSidebarV2,msHubApps,Translate,BackForwardCache,MediaRouter,OptimizationHints --disk-cache-size=16777216 --media-cache-size=16777216 --disable-gpu-shader-disk-cache --metrics-recording-only --renderer-process-limit=2 --js-flags=--max-old-space-size=192 "%TARGET_URL%"
 )
 goto :eof
 
@@ -258,8 +396,8 @@ if not defined LIGHT_BROWSER (
   goto :eof
 )
 if "%OPEN_MODE%"=="app" (
-  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '--start-maximized', '--app=%TARGET_URL%')"
+  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate,BackForwardCache,MediaRouter,OptimizationHints', '--disk-cache-size=16777216', '--media-cache-size=16777216', '--disable-gpu-shader-disk-cache', '--metrics-recording-only', '--renderer-process-limit=2', '--js-flags=--max-old-space-size=192', '--start-maximized', '--app=%TARGET_URL%')"
 ) else (
-  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate', '--metrics-recording-only', '--renderer-process-limit=2', '%TARGET_URL%')"
+  start "" /min powershell -WindowStyle Hidden -NoLogo -NoProfile -Command "Start-Sleep -Seconds 2; $q = [char]34; $b = '%LIGHT_BROWSER%'; $p = '%~dp0data\display-profile'; Start-Process -FilePath $b -ArgumentList @('--user-data-dir=' + $q + $p + $q, '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-default-apps', '--disable-component-update', '--disable-features=msEdgeSidebarV2,msHubApps,Translate,BackForwardCache,MediaRouter,OptimizationHints', '--disk-cache-size=16777216', '--media-cache-size=16777216', '--disable-gpu-shader-disk-cache', '--metrics-recording-only', '--renderer-process-limit=2', '--js-flags=--max-old-space-size=192', '%TARGET_URL%')"
 )
 goto :eof
