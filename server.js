@@ -4236,17 +4236,33 @@ function syncNativePlayer() {
       bgm.playingTrack.localFile = track.file;
     }
   }
+  const nextSlotInfo = peekNextSlot();
+  const nextUp = nextSlotInfo?.ticket
+    ? {
+        number: nextSlotInfo.ticket.number,
+        label: nextSlotInfo.ticket.label,
+        title: nextSlotInfo.slot?.title || "",
+      }
+    : null;
+  const queueCount = state.tickets.filter((ticket) => ["waiting", "playing"].includes(ticket.status)).length;
   nativePlayer.syncState({
     current: cur,
     intro: introView(),
     bgm,
     playback: playbackView(),
+    nextUp,
+    queueCount,
+    settings: {
+      tickerMode: getTickerMode(),
+      chimeEnabled: state.settings.chimeEnabled !== false,
+    },
+    searchMirror,
   });
 }
 
 function initNativePlayerIfRequested() {
   if (REQUESTED_PLAYER_MODE !== "mpv") return;
-  const found = findMpvBinary(TOOLS_DIR);
+  const found = findMpvBinary(TOOLS_DIR, DATA_DIR);
   const check = found
     ? verifyMpvBinary(found.exe)
     : { ok: false, error: "mpv.exe tidak ditemukan di tools\\mpv\\ maupun PATH." };
@@ -4370,14 +4386,13 @@ function broadcastBgm() {
 
 function broadcastSearchMirror() {
   sendToClients(`event: search_mirror\ndata: ${JSON.stringify(searchMirror)}\n\n`);
+  syncNativePlayer();
 }
 
 function broadcastBell(payload) {
   sendToClients(`event: bell\ndata: ${JSON.stringify(payload)}\n\n`);
   if (activePlayerMode === "mpv" && nativePlayer?.isConnected()) {
-    const num = payload?.number != null ? `#${String(payload.number).padStart(3, "0")} ` : "";
-    const label = payload?.label ? `${payload.label}: ` : "";
-    nativePlayer.showBell(`${num}${label}${payload?.message || "Panggilan operator"}`);
+    nativePlayer.showBell(payload);
   }
 }
 
@@ -6817,7 +6832,7 @@ async function handleRequest(request, response) {
           message: "Native Player (mpv) sudah aktif.",
         });
       }
-      const found = findMpvBinary(TOOLS_DIR);
+      const found = findMpvBinary(TOOLS_DIR, DATA_DIR);
       const check = found ? verifyMpvBinary(found.exe) : { ok: false };
       if (!check.ok || !nativePlayer) {
         return sendJson(response, 200, {
