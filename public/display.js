@@ -281,6 +281,27 @@ async function ensureAudioReady() {
   }
 }
 
+async function probeDisplayAudioUnlock() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return true;
+  let timer = null;
+  try {
+    const ctx = await Promise.race([
+      ensureAudioReady(),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), 220);
+      }),
+    ]);
+    if (ctx) {
+      scheduleAudioSuspend(1500);
+      return true;
+    }
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function playBellChime() {
   if (video.muted) return;
   void ensureAudioReady().then((ctx) => {
@@ -431,6 +452,24 @@ function maybeResumeAfterSeekBuffer() {
 
 function seekToPosition(position) {
   const target = Math.max(0, Number(position) || 0);
+  if (video.error && target <= 0.5 && state?.current?.mediaUrl) {
+    clearSeekBuffering();
+    const baseUrl = state.current.mediaUrl;
+    const sep = baseUrl.includes("?") ? "&" : "?";
+    resumeAt = 0;
+    mediaFallbackGuardUntil = Date.now() + 800;
+    destroyActiveHls();
+    mediaFallbackGuardUntil = 0;
+    getDeckRuntime(video).mediaUrl = baseUrl;
+    video.src = `${baseUrl}${sep}refresh=1&t=${Date.now()}`;
+    video.load();
+    syncStageLoading();
+    if (!state.playback?.paused && unlocked) {
+      playAfterSeek = true;
+      void playCurrent({ resumeFade: true }).catch(() => {});
+    }
+    return;
+  }
   if (video.readyState < 1) {
     clearSeekBuffering();
     resumeAt = target;
@@ -486,7 +525,12 @@ function applyPlayback(playback) {
   for (const deck of bgmDecks) {
     if (deck.muted !== nextMuted) deck.muted = nextMuted;
   }
-  screenPause.hidden = !(playback.active && playback.paused);
+  screenPause.hidden = !(
+    playback.active &&
+    playback.paused &&
+    !playback.error &&
+    !state?.current?.playbackError
+  );
 
   if (videoTransitioning) return;
 
@@ -500,6 +544,7 @@ function applyPlayback(playback) {
     }
   }
 
+  if (playback.error || state?.current?.playbackError) return;
   if (!state?.current || !currentKey) return;
 
   const seekId = Number(playback.seekId) || 0;
@@ -551,7 +596,7 @@ function applyPlayback(playback) {
 }
 
 async function reportProgress(keepalive = false) {
-  if (!state?.current || !currentKey || videoTransitioning) return;
+  if (!state?.current || state.current.playbackError || !currentKey || videoTransitioning) return;
   if (getCurrentKeyFor(state.current) !== currentKey) return;
   // Seek operator yang belum sempat diterapkan jangan tertimpa posisi 0.
   const position = seekBuffering
@@ -581,18 +626,52 @@ async function reportProgress(keepalive = false) {
 
 setInterval(() => void reportProgress(), PROGRESS_MS);
 
+function getBufferedEnd(el) {
+  if (!el || !el.buffered || !el.buffered.length) return 0;
+  let maxEnd = 0;
+  for (let i = 0; i < el.buffered.length; i += 1) {
+    const end = el.buffered.end(i);
+    if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
+  }
+  return maxEnd;
+}
+
+function reportTrackEnded() {
+  if (
+    !state?.current ||
+    state.current.playbackError ||
+    videoTransitioning ||
+    endedKey === currentKey ||
+    getCurrentKeyFor(state.current) !== currentKey
+  ) {
+    return;
+  }
+  endedKey = currentKey;
+  void post("/api/play/ended", {
+    ticketId: state.current.ticketId,
+    slotNo: state.current.slotNo,
+    startedAt: state.current.startedAt,
+  }).catch(() => {
+    endedKey = null;
+  });
+}
+
 function checkPlaybackStall() {
   if (
     !state?.current ||
+    state.current.playbackError ||
     !currentKey ||
     !unlocked ||
     state.playback?.paused ||
     videoTransitioning ||
     videoPauseFading ||
     seekBuffering ||
-    video.ended ||
     getCurrentKeyFor(state.current) !== currentKey
   ) {
+    return;
+  }
+  if (video.ended) {
+    reportTrackEnded();
     return;
   }
   if (video.paused && video.readyState >= 2) {
@@ -639,7 +718,20 @@ function checkPlaybackStall() {
     lastWatchdogMovedAt = now;
     return;
   }
-  if (now - lastWatchdogMovedAt >= 4500 && now - lastStallRecoveryAt >= 5000) {
+  const stalledMs = now - lastWatchdogMovedAt;
+  const mediaDur =
+    Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : Number(state.current.duration) || 0;
+  if (mediaDur > 5 && pos >= mediaDur - 2.0) {
+    const bufferedEnd = getBufferedEnd(video);
+    const bufferedToEnd = bufferedEnd >= mediaDur - 0.6;
+    if ((bufferedToEnd && stalledMs >= 1800) || stalledMs >= 4500) {
+      reportTrackEnded();
+      return;
+    }
+  }
+  if (stalledMs >= 4500 && now - lastStallRecoveryAt >= 5000) {
     lastStallRecoveryAt = now;
     if (activeHls && stallRecoveryCount < 3) {
       stallRecoveryCount += 1;
@@ -648,6 +740,9 @@ function checkPlaybackStall() {
       } catch {
         // Abaikan bila aliran belum siap.
       }
+    } else if (activeHls && stallRecoveryCount >= 3 && stalledMs >= 18000) {
+      stallRecoveryCount = 0;
+      fallbackToProgressiveMedia(activeHls, state.current.mediaUrl);
     } else if (!activeHls && video.readyState < 3 && stallRecoveryCount < 2) {
       stallRecoveryCount += 1;
       try {
@@ -1036,7 +1131,14 @@ function connect() {
   events = new EventSource(`/api/events?role=display&id=${encodeURIComponent(displayId)}`);
   events.onopen = () => {
     lastReportedBlocked = null;
-    reportDisplayBlocked(!unlocked);
+    if (!unlocked) {
+      reportDisplayBlocked(true);
+      return;
+    }
+    void probeDisplayAudioUnlock().then((ok) => {
+      if (ok) hideUnlock();
+      else showUnlock();
+    });
   };
   events.onerror = () => {
     void checkDisplayAuth();
@@ -1101,7 +1203,10 @@ function connect() {
       const deck = getActiveBgmDeck();
       if (deck) void playBgmDeck(deck);
     } else {
-      hideUnlock();
+      void probeDisplayAudioUnlock().then((ok) => {
+        if (ok) hideUnlock();
+        else showUnlock();
+      });
     }
   });
 }
@@ -1623,19 +1728,26 @@ function syncStageLoading(forceShow = false) {
   if (!stageLoading) return;
   const current = state?.current;
   if (!current || state?.intro) {
+    stageLoading.classList.remove("is-error");
     stageLoading.hidden = true;
     return;
   }
-  if (video.readyState >= 2 && currentKey) {
+  const hasPlaybackError = Boolean(current.playbackError);
+  stageLoading.classList.toggle("is-error", hasPlaybackError);
+  if (!hasPlaybackError && video.readyState >= 2 && currentKey) {
     firstFrameKey = currentKey;
   }
   const hasRenderedFirstFrame = Boolean(currentKey && firstFrameKey === currentKey);
-  const frameReady = (video.readyState >= 2 || hasRenderedFirstFrame) && !forceShow;
+  const frameReady = !hasPlaybackError && (video.readyState >= 2 || hasRenderedFirstFrame) && !forceShow;
   stageLoading.hidden = frameReady;
   if (frameReady) return;
-  const key = `${current.ticketId}:${current.slotNo}:${current.startedAt}`;
+  const key = `${current.ticketId}:${current.slotNo}:${current.startedAt}:${hasPlaybackError ? "err" : "load"}`;
   if (key === loadingMetaKey) return;
   loadingMetaKey = key;
+  const kicker = stageLoading.querySelector(".stage-loading-kicker");
+  if (kicker) {
+    kicker.textContent = hasPlaybackError ? "Pemutaran Terganggu" : "Menyiapkan Lagu";
+  }
   if (stageLoadingThumb) {
     if (current.thumbnail) {
       stageLoadingThumb.src = current.thumbnail;
@@ -1647,7 +1759,9 @@ function syncStageLoading(forceShow = false) {
   }
   if (stageLoadingTitle) stageLoadingTitle.textContent = current.title || "Judul Lagu";
   if (stageLoadingMeta) {
-    stageLoadingMeta.textContent = `${padNumber(current.number)} · ${current.label || ""}`;
+    stageLoadingMeta.textContent = hasPlaybackError
+      ? `${padNumber(current.number)} · ${current.label || ""} · Menunggu operator memuat ulang`
+      : `${padNumber(current.number)} · ${current.label || ""}`;
   }
 }
 
@@ -1834,6 +1948,29 @@ function applyVideoState(nextState) {
   const intro = !current ? nextState.intro : null;
 
   if (current) {
+    if (current.playbackError) {
+      clearIdleTimer();
+      idle.hidden = true;
+      screenPause.hidden = true;
+      cancelMediaFade(video);
+      clearSeekBuffering();
+      resetPlaybackWatchdog();
+      videoPauseFading = false;
+      videoTailFading = false;
+      videoNeedsFadeIn = false;
+      currentLoadStartedAt = 0;
+      currentKey = getCurrentKeyFor(current);
+      firstFrameKey = "";
+      mediaFallbackGuardUntil = Date.now() + 800;
+      if (getDeckRuntime(video).mediaUrl || video.hasAttribute("src")) clearVideoMedia(video);
+      const standby = getStandbyDeck();
+      if (standby && (getDeckRuntime(standby).mediaUrl || standby.hasAttribute("src"))) {
+        clearVideoMedia(standby);
+      }
+      applyPlayback(nextState.playback);
+      syncStageLoading(true);
+      return;
+    }
     clearIdleTimer();
     idle.hidden = true;
     loadCurrent(current);
@@ -1882,6 +2019,7 @@ function render(nextState) {
   const desiredKey = getCurrentKeyFor(current);
   const isSwitchingOutPlayingVideo =
     !videoTransitioning &&
+    !current?.playbackError &&
     currentKey !== null &&
     desiredKey !== currentKey &&
     isCrossfadeEnabled() &&
@@ -2122,7 +2260,7 @@ function maybePreloadNext(nextState) {
     return;
   }
   const current = nextState.current;
-  if (!current) return;
+  if (!current || current.playbackError) return;
   if (LOW_MEM_DISPLAY) return;
   const duration =
     Number(current.duration) || (Number.isFinite(video.duration) ? video.duration : 0);
@@ -2297,15 +2435,7 @@ for (const deck of videoDecks) {
 
   deck.addEventListener("ended", () => {
     if (deck !== video) return;
-    if (!state?.current || videoTransitioning || endedKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
-    endedKey = currentKey;
-    void post("/api/play/ended", {
-      ticketId: state.current.ticketId,
-      slotNo: state.current.slotNo,
-      startedAt: state.current.startedAt,
-    }).catch(() => {
-      endedKey = null;
-    });
+    reportTrackEnded();
   });
 
   deck.addEventListener("error", () => {
@@ -2314,7 +2444,7 @@ for (const deck of videoDecks) {
       return;
     }
     if (Date.now() < mediaFallbackGuardUntil) return;
-    if (!state?.current || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
+    if (!state?.current || state.current.playbackError || videoTransitioning || errorKey === currentKey || getCurrentKeyFor(state.current) !== currentKey) return;
     const errMsg = String(video.error?.message || "");
     const isDecodeErr = video.error?.code === 3 || /DECODE|PIPELINE_ERROR/i.test(errMsg);
     if (activeHls && !isDecodeErr) return;
@@ -2322,24 +2452,27 @@ for (const deck of videoDecks) {
       decodeRetryKey = currentKey;
       const retryKey = currentKey;
       const retryMediaUrl = state.current.mediaUrl;
-      const retryPos =
+      const rawPos =
         Number.isFinite(video.currentTime) && video.currentTime > 0.5
           ? video.currentTime
           : Math.max(0, Number(state?.playback?.position) || 0);
+      const retryPos = rawPos > 2 ? rawPos - 1 : 0;
+      mediaFallbackGuardUntil = Date.now() + 1200;
       clearVideoMedia(getStandbyDeck());
       clearVideoMedia(video);
-      mediaFallbackGuardUntil = Date.now() + 800;
       setTimeout(() => {
         if (
           currentKey !== retryKey ||
           !state?.current ||
+          state.current.playbackError ||
           getCurrentKeyFor(state.current) !== retryKey
         ) {
           return;
         }
+        currentLoadStartedAt = Date.now();
         resumeAt = retryPos;
         const sep = String(retryMediaUrl || "").includes("?") ? "&" : "?";
-        const retryUrl = `${retryMediaUrl}${sep}decode_retry=1&t=${Date.now()}`;
+        const retryUrl = `${retryMediaUrl}${sep}decode_retry=1&refresh=1&t=${Date.now()}`;
         mediaFallbackGuardUntil = 0;
         getDeckRuntime(video).mediaUrl = retryMediaUrl;
         video.src = retryUrl;
