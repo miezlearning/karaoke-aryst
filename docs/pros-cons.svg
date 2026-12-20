@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="title desc">
+  <title id="title">Kelebihan dan Kekurangan Karist</title>
+  <desc id="desc">Perbandingan ringkas kelebihan dan kekurangan Karist sebelum pemasangan lokal.</desc>
+  <style>
+    .font { font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace; }
+  </style>
+
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="450" height="400" rx="14" />
+    </clipPath>
+  </defs>
+
+  <!-- Outer frame -->
+  <rect x="0" y="0" width="960" height="440" rx="18" fill="#0B0E12" />
+
+  <!-- Left card: Kelebihan -->
+  <g transform="translate(20, 20)">
+    <g clip-path="url(#cardClip)">
+      <rect x="0" y="0" width="450" height="400" fill="#12161D" />
+      <rect x="0" y="0" width="450" height="5" fill="#C8F526" />
+    </g>
+    <rect x="0" y="0" width="450" height="400" rx="14" fill="none" stroke="#262E3A" stroke-width="1.25" />
+
+    <!-- Header -->
+    <rect x="24" y="24" width="98" height="24" rx="12" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.45" stroke-width="1" />
+    <text x="73" y="40" text-anchor="middle" class="mono" font-size="11" font-weight="700" letter-spacing="0.06em" fill="#C8F526">KELEBIHAN</text>
+    <text x="136" y="40" class="font" font-size="13" fill="#9AA4B2">Alasan pakai Karist</text>
+
+    <line x1="24" y1="62" x2="426" y2="62" stroke="#222A35" stroke-width="1" />
+
+    <!-- Item 1 -->
+    <g transform="translate(24, 82)">
+      <circle cx="12" cy="14" r="11" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.5" stroke-width="1.2" />
+      <path d="M7.5 14.3 L10.6 17.4 L16.7 10.9" fill="none" stroke="#C8F526" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Ringan di PC RAM 4 GB</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Mode LOW_MEM_HOST otomatis, batas heap Node 384 MB</text>
+    </g>
+
+    <!-- Item 2 -->
+    <g transform="translate(24, 144)">
+      <circle cx="12" cy="14" r="11" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.5" stroke-width="1.2" />
+      <path d="M7.5 14.3 L10.6 17.4 L16.7 10.9" fill="none" stroke="#C8F526" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Nol dependensi npm</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Server node:http murni, folder tinggal salin via flashdisk</text>
+    </g>
+
+    <!-- Item 3 -->
+    <g transform="translate(24, 206)">
+      <circle cx="12" cy="14" r="11" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.5" stroke-width="1.2" />
+      <path d="M7.5 14.3 L10.6 17.4 L16.7 10.9" fill="none" stroke="#C8F526" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Tiga layar sinkron lewat LAN</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Operator, Layar TV, dan halaman tamu /pilih realtime</text>
+    </g>
+
+    <!-- Item 4 -->
+    <g transform="translate(24, 268)">
+      <circle cx="12" cy="14" r="11" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.5" stroke-width="1.2" />
+      <path d="M7.5 14.3 L10.6 17.4 L16.7 10.9" fill="none" stroke="#C8F526" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Ramah operator lansia</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Mode teks besar, PWA tablet, peringatan meja duplikat</text>
+    </g>
+
+    <!-- Item 5 -->
+    <g transform="translate(24, 330)">
+      <circle cx="12" cy="14" r="11" fill="#1E2912" stroke="#C8F526" stroke-opacity="0.5" stroke-width="1.2" />
+      <path d="M7.5 14.3 L10.6 17.4 L16.7 10.9" fill="none" stroke="#C8F526" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Tahan gangguan pemutaran</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Error video menahan panggung, bisa coba ulang atau ganti lagu</text>
+    </g>
+  </g>
+
+  <!-- Right card: Kekurangan -->
+  <g transform="translate(490, 20)">
+    <g clip-path="url(#cardClip)">
+      <rect x="0" y="0" width="450" height="400" fill="#12161D" />
+      <rect x="0" y="0" width="450" height="5" fill="#F59E0B" />
+    </g>
+    <rect x="0" y="0" width="450" height="400" rx="14" fill="none" stroke="#262E3A" stroke-width="1.25" />
+
+    <!-- Header -->
+    <rect x="24" y="24" width="108" height="24" rx="12" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1" />
+    <text x="78" y="40" text-anchor="middle" class="mono" font-size="11" font-weight="700" letter-spacing="0.06em" fill="#F59E0B">KEKURANGAN</text>
+    <text x="146" y="40" class="font" font-size="13" fill="#9AA4B2">Perlu diketahui dulu</text>
+
+    <line x1="24" y1="62" x2="426" y2="62" stroke="#222A35" stroke-width="1" />
+
+    <!-- Item 1 -->
+    <g transform="translate(24, 82)">
+      <circle cx="12" cy="14" r="11" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.2" />
+      <line x1="12" y1="9" x2="12" y2="14.6" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" />
+      <circle cx="12" cy="18.6" r="1.2" fill="#F59E0B" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Bergantung YouTube dan yt-dlp</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Perubahan format YouTube bisa butuh update yt-dlp</text>
+    </g>
+
+    <!-- Item 2 -->
+    <g transform="translate(24, 144)">
+      <circle cx="12" cy="14" r="11" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.2" />
+      <line x1="12" y1="9" x2="12" y2="14.6" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" />
+      <circle cx="12" cy="18.6" r="1.2" fill="#F59E0B" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Bukan lisensi pertunjukan</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Pemakaian komersial tetap butuh izin konten venue</text>
+    </g>
+
+    <!-- Item 3 -->
+    <g transform="translate(24, 206)">
+      <circle cx="12" cy="14" r="11" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.2" />
+      <line x1="12" y1="9" x2="12" y2="14.6" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" />
+      <circle cx="12" cy="18.6" r="1.2" fill="#F59E0B" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Wajib server lokal menyala</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Tidak bisa di-host di Vercel atau GitHub Pages</text>
+    </g>
+
+    <!-- Item 4 -->
+    <g transform="translate(24, 268)">
+      <circle cx="12" cy="14" r="11" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.2" />
+      <line x1="12" y1="9" x2="12" y2="14.6" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" />
+      <circle cx="12" cy="18.6" r="1.2" fill="#F59E0B" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Skrip otomatis khusus Windows</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Di macOS atau Linux perlu jalankan manual lewat terminal</text>
+    </g>
+
+    <!-- Item 5 -->
+    <g transform="translate(24, 330)">
+      <circle cx="12" cy="14" r="11" fill="#2B2111" stroke="#F59E0B" stroke-opacity="0.5" stroke-width="1.2" />
+      <line x1="12" y1="9" x2="12" y2="14.6" stroke="#F59E0B" stroke-width="2" stroke-linecap="round" />
+      <circle cx="12" cy="18.6" r="1.2" fill="#F59E0B" />
+      <text x="36" y="13" class="font" font-size="14.5" font-weight="600" fill="#F1F5F9">Satu jendela /display terlihat</text>
+      <text x="36" y="32" class="font" font-size="12.5" fill="#9AA4B2">Tab TV yang tertutup di belakang menahan playback Chromium</text>
+    </g>
+  </g>
+</svg>
