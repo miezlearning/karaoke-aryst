@@ -4264,7 +4264,7 @@ function initNativePlayerIfRequested() {
   if (REQUESTED_PLAYER_MODE !== "mpv") return;
   const found = findMpvBinary(TOOLS_DIR, DATA_DIR);
   const check = found
-    ? verifyMpvBinary(found.exe)
+    ? verifyMpvBinary(found.exe, TOOLS_DIR)
     : { ok: false, error: "mpv.exe tidak ditemukan di tools\\mpv\\ maupun PATH." };
   if (!check.ok) {
     activePlayerMode = "browser";
@@ -4277,6 +4277,7 @@ function initNativePlayerIfRequested() {
   nativePlayerNotice = null;
   nativePlayer = createNativePlayer({
     exe: found.exe,
+    toolsDir: TOOLS_DIR,
     port: PORT,
     internalToken: INTERNAL_NATIVE_TOKEN,
     log: (line) => console.warn(line),
@@ -6833,7 +6834,7 @@ async function handleRequest(request, response) {
         });
       }
       const found = findMpvBinary(TOOLS_DIR, DATA_DIR);
-      const check = found ? verifyMpvBinary(found.exe) : { ok: false };
+      const check = found ? verifyMpvBinary(found.exe, TOOLS_DIR) : { ok: false };
       if (!check.ok || !nativePlayer) {
         return sendJson(response, 200, {
           ok: true,

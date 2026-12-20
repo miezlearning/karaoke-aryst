@@ -291,10 +291,202 @@ function Install-PortableBrowser {
   Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Get-PeArch($filePath) {
+  if (-not (Test-NonEmptyFile $filePath)) { return $null }
+  $fs = $null
+  $br = $null
+  try {
+    $fs = [System.IO.File]::OpenRead($filePath)
+    $br = New-Object System.IO.BinaryReader($fs)
+    if ($fs.Length -lt 0x40) { return $null }
+    $fs.Position = 0x3C
+    $peOffset = $br.ReadInt32()
+    if ($peOffset -lt 0 -or ($peOffset + 6) -gt $fs.Length) { return $null }
+    $fs.Position = $peOffset
+    $sig = $br.ReadUInt32()
+    if ($sig -ne 0x00004550) { return $null }
+    $machine = $br.ReadUInt16()
+    if ($machine -eq 0x8664) { return "x64" }
+    if ($machine -eq 0x014C) { return "x86" }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    if ($br) { $br.Close() }
+    if ($fs) { $fs.Close() }
+  }
+}
+
+function Find-SystemVulkanDll($arch) {
+  $sysRoot = if ($env:SystemRoot) { $env:SystemRoot } else { "C:\Windows" }
+  $candidates = @()
+  if ([Environment]::Is64BitOperatingSystem) {
+    if ($arch -eq "x64") {
+      if (-not [Environment]::Is64BitProcess) {
+        $candidates += (Join-Path $sysRoot "Sysnative\vulkan-1.dll")
+      }
+      $candidates += (Join-Path $sysRoot "System32\vulkan-1.dll")
+    } elseif ($arch -eq "x86") {
+      $candidates += (Join-Path $sysRoot "SysWOW64\vulkan-1.dll")
+    }
+  } else {
+    $candidates += (Join-Path $sysRoot "System32\vulkan-1.dll")
+  }
+  foreach ($cand in $candidates) {
+    if ((Test-NonEmptyFile $cand) -and ((Get-PeArch $cand) -eq $arch)) {
+      return $cand
+    }
+  }
+  return $null
+}
+
+function Find-BundledVulkanDll($arch) {
+  $candidates = @(
+    (Join-Path $root "tools\mpv\vulkan-1.dll"),
+    (Join-Path $root "tools\browser\vulkan-1.dll")
+  )
+  foreach ($cand in $candidates) {
+    if ((Test-NonEmptyFile $cand) -and ((Get-PeArch $cand) -eq $arch)) {
+      return $cand
+    }
+  }
+  return $null
+}
+
+function Test-VulkanDllAvailable($mpvExe) {
+  $arch = Get-PeArch $mpvExe
+  if (-not $arch) {
+    $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
+  }
+  $mpvDir = Split-Path -Parent $mpvExe
+  if ($mpvDir) {
+    $localDll = Join-Path $mpvDir "vulkan-1.dll"
+    if ((Test-NonEmptyFile $localDll) -and ((Get-PeArch $localDll) -eq $arch)) {
+      return $true
+    }
+  }
+  if (Find-SystemVulkanDll $arch) { return $true }
+  foreach ($entry in ($env:Path -split ";")) {
+    if (-not $entry) { continue }
+    $trimmed = $entry.Trim()
+    if (-not $trimmed) { continue }
+    $pathDll = Join-Path $trimmed "vulkan-1.dll"
+    if ((Test-NonEmptyFile $pathDll) -and ((Get-PeArch $pathDll) -eq $arch)) {
+      return $true
+    }
+  }
+  return $false
+}
+
+function Ensure-MpvVulkanDll($mpvDir) {
+  if (-not $mpvDir -or -not (Test-Path -LiteralPath $mpvDir)) {
+    throw "Folder mpv tidak ditemukan: $mpvDir"
+  }
+  $mpvExe = Join-Path $mpvDir "mpv.exe"
+  $arch = Get-PeArch $mpvExe
+  if (-not $arch) {
+    $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
+  }
+  $targetDll = Join-Path $mpvDir "vulkan-1.dll"
+  if ((Test-NonEmptyFile $targetDll) -and ((Get-PeArch $targetDll) -eq $arch)) {
+    return $true
+  }
+
+  # Sumber 1 (offline): salinan vulkan-1.dll dari browser ringan portabel
+  $browserDll = Join-Path $root "tools\browser\vulkan-1.dll"
+  if ((Test-NonEmptyFile $browserDll) -and ((Get-PeArch $browserDll) -eq $arch)) {
+    Copy-Item -LiteralPath $browserDll -Destination $targetDll -Force
+    if (-not $Quiet) {
+      Write-Host "Menyalin vulkan-1.dll ($arch) dari tools\browser\ ke tools\mpv\..." -ForegroundColor Green
+    }
+    return $true
+  }
+
+  # Sumber 2 (offline): salinan vulkan-1.dll dari Windows agar folder portable siap disalin ke PC lain
+  $sysDll = Find-SystemVulkanDll $arch
+  if ($sysDll) {
+    Copy-Item -LiteralPath $sysDll -Destination $targetDll -Force
+    if (-not $Quiet) {
+      Write-Host "Menyalin vulkan-1.dll ($arch) dari sistem ke tools\mpv\ untuk portabilitas..." -ForegroundColor Green
+    }
+    return $true
+  }
+
+  # Sumber 3 (online): LunarG / Khronos Vulkan Runtime Components resmi (tanpa admin)
+  if (-not $Quiet) {
+    Write-Host "Mengunduh komponen resmi vulkan-1.dll ($arch) dari LunarG..." -ForegroundColor Cyan
+  }
+  $zipPath = Join-Path $env:TEMP "karist-vulkan-rt.zip"
+  $zip = $null
+  try {
+    $downloaded = $false
+    try {
+      Download-File "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip" $zipPath
+      $downloaded = $true
+    } catch {
+      $downloaded = $false
+    }
+    if (-not $downloaded) {
+      $prevProgress = $ProgressPreference
+      $ProgressPreference = "SilentlyContinue"
+      try {
+        $ver = (Invoke-RestMethod -Uri "https://vulkan.lunarg.com/sdk/latest/windows.txt").ToString().Trim()
+      } finally {
+        $ProgressPreference = $prevProgress
+      }
+      if (-not $ver) {
+        throw "Tidak dapat menentukan versi terbaru Vulkan Runtime dari LunarG."
+      }
+      Download-File "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkan-runtime-components.zip" $zipPath
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    $pattern = "(^|[\\/])$arch[\\/]vulkan-1\.dll$"
+    $entry = $zip.Entries | Where-Object { $_.FullName -match $pattern } | Select-Object -First 1
+    if (-not $entry) {
+      throw "File $arch/vulkan-1.dll tidak ditemukan di dalam arsip Vulkan Runtime LunarG."
+    }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $targetDll, $true)
+  } finally {
+    if ($zip) { $zip.Dispose() }
+    Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+  }
+
+  if (-not (Test-NonEmptyFile $targetDll) -or ((Get-PeArch $targetDll) -ne $arch)) {
+    throw "vulkan-1.dll gagal disiapkan atau arsitektur tidak cocok ($arch)."
+  }
+  if (-not $Quiet) {
+    Write-Host "vulkan-1.dll ($arch) berhasil dipasang di $targetDll." -ForegroundColor Green
+  }
+  return $true
+}
+
 function Test-MpvWorks($exePath) {
   if (-not (Test-NonEmptyFile $exePath)) { return $false }
-  & cmd /c "`"$exePath`" --no-config --version >nul 2>nul"
-  return ($LASTEXITCODE -eq 0)
+  $arch = Get-PeArch $exePath
+  if (-not $arch) {
+    $arch = if ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x86" }
+  }
+  $prevPath = $env:Path
+  $tempPathAdded = $false
+  if (-not (Test-VulkanDllAvailable $exePath)) {
+    $bundled = Find-BundledVulkanDll $arch
+    if (-not $bundled) {
+      return $false
+    }
+    $bundledDir = Split-Path -Parent $bundled
+    $env:Path = "$bundledDir;$prevPath"
+    $tempPathAdded = $true
+  }
+  try {
+    & cmd /c "`"$exePath`" --no-config --version >nul 2>nul"
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    if ($tempPathAdded) {
+      $env:Path = $prevPath
+    }
+  }
 }
 
 function Save-MpvPathCache($exePath) {
@@ -506,9 +698,14 @@ function Install-PortableMpv {
     if (Test-Path -LiteralPath $targetDir) { Remove-Item -LiteralPath $targetDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
     Copy-Item (Join-Path $mpvExe.DirectoryName "*") $targetDir -Recurse -Force
+    Ensure-MpvVulkanDll $targetDir | Out-Null
     $installedExe = Join-Path $targetDir "mpv.exe"
     if (-not (Test-MpvWorks $installedExe)) {
       throw "mpv.exe gagal dijalankan setelah ekstraksi."
+    }
+    $staleCache = Join-Path $root "data\.mpv-path"
+    if (Test-Path -LiteralPath $staleCache) {
+      Remove-Item -LiteralPath $staleCache -Force -ErrorAction SilentlyContinue
     }
   } finally {
     Remove-Item -LiteralPath $archiveDest -Force -ErrorAction SilentlyContinue
@@ -572,15 +769,39 @@ $mpvExeFound = Find-MpvExe
 $hasMpv = [bool]($mpvExeFound -and (Test-MpvWorks $mpvExeFound))
 
 if ($MpvOnly) {
+  $localMpvDir = Join-Path $root "tools\mpv"
+  $localMpvExe = Join-Path $localMpvDir "mpv.exe"
   if ($hasMpv -and -not $ForceMpv) {
+    if ([string]::Equals($mpvExeFound, $localMpvExe, [System.StringComparison]::OrdinalIgnoreCase)) {
+      try {
+        Ensure-MpvVulkanDll $localMpvDir | Out-Null
+      } catch {
+        # Tidak menghalangi jika vulkan-1.dll sudah ada di sistem.
+      }
+    }
     Save-MpvPathCache $mpvExeFound
     Write-Step "Native Player (mpv) sudah tersedia di PC ini: $mpvExeFound (tidak perlu mengunduh ulang)."
     exit 0
   }
+  if (-not $ForceMpv -and (Test-NonEmptyFile $localMpvExe) -and (-not (Test-VulkanDllAvailable $localMpvExe))) {
+    try {
+      Write-Step "Melengkapi vulkan-1.dll untuk Native Player (mpv)..."
+      Ensure-MpvVulkanDll $localMpvDir | Out-Null
+      if (Test-MpvWorks $localMpvExe) {
+        $staleCache = Join-Path $root "data\.mpv-path"
+        if (Test-Path -LiteralPath $staleCache) {
+          Remove-Item -LiteralPath $staleCache -Force -ErrorAction SilentlyContinue
+        }
+        Write-Step "Native Player (mpv) siap di $localMpvExe"
+        exit 0
+      }
+    } catch {
+      Write-Host "Gagal melengkapi vulkan-1.dll ($($_.Exception.Message)). Mencoba unduh ulang mpv portabel..." -ForegroundColor Yellow
+    }
+  }
   try {
     Install-PortableMpv
-    $installedMpv = Join-Path $root "tools\mpv\mpv.exe"
-    Write-Step "Native Player (mpv) siap di $installedMpv"
+    Write-Step "Native Player (mpv) siap di $localMpvExe"
     exit 0
   } catch {
     Write-Host "Gagal menyiapkan Native Player (mpv): $($_.Exception.Message)" -ForegroundColor Yellow

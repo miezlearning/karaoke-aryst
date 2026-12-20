@@ -164,6 +164,37 @@ goto choose_mode
 
 :select_native_player
 if "%HAS_MPV%"=="0" goto native_missing
+set "HAS_VULKAN=0"
+for %%D in ("%MPV_EXE%") do if exist "%%~dpDvulkan-1.dll" set "HAS_VULKAN=1"
+if exist "%SystemRoot%\System32\vulkan-1.dll" set "HAS_VULKAN=1"
+if "%HAS_VULKAN%"=="1" goto verify_selected_mpv
+if /i "%MPV_EXE%"=="%~dp0tools\mpv\mpv.exe" goto repair_local_mpv_vulkan
+if exist "%~dp0tools\mpv\vulkan-1.dll" (
+  set "PATH=%~dp0tools\mpv;%PATH%"
+  goto verify_selected_mpv
+)
+if exist "%~dp0tools\browser\vulkan-1.dll" (
+  set "PATH=%~dp0tools\browser;%PATH%"
+  goto verify_selected_mpv
+)
+echo.
+echo [INFO] Komponen vulkan-1.dll belum ada di PC ini. Menyiapkan Native Player portabel + vulkan-1.dll...
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" -MpvOnly
+if errorlevel 1 goto native_broken
+call :find_mpv
+if "%HAS_MPV%"=="0" goto native_broken
+goto verify_selected_mpv
+
+:repair_local_mpv_vulkan
+echo.
+echo [INFO] Komponen vulkan-1.dll belum ada di PC ini. Menyiapkan otomatis untuk mpv...
+powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" -MpvOnly
+if errorlevel 1 goto native_broken
+call :find_mpv
+if "%HAS_MPV%"=="0" goto native_broken
+goto verify_selected_mpv
+
+:verify_selected_mpv
 "%MPV_EXE%" --no-config --version >nul 2>nul
 if errorlevel 1 goto native_broken
 goto choose_native_mode
@@ -192,9 +223,9 @@ echo.
 echo ------------------------------------------------------------
 echo  [PERHATIAN] File mpv.exe ditemukan tetapi gagal dijalankan:
 echo              %MPV_EXE%
-echo  File mungkin rusak atau diblokir antivirus.
+echo  File mungkin rusak, diblokir antivirus, atau PC belum memiliki vulkan-1.dll.
 echo.
-echo  [U] Unduh ulang mpv portabel (~33 MB)
+echo  [U] Unduh ulang mpv portabel + vulkan-1.dll (~33 MB)
 echo  [L] Pilih lokasi mpv.exe lain secara manual
 echo  [B] Pakai mode Browser saja (aman)
 echo  [M] Kembali ke menu pilihan pemutar
@@ -215,6 +246,23 @@ if not defined PICKED_MPV (
   echo [INFO] Pemilihan file dibatalkan.
   goto choose_player
 )
+set "PICK_HAS_VULKAN=0"
+for %%D in ("%PICKED_MPV%") do if exist "%%~dpDvulkan-1.dll" set "PICK_HAS_VULKAN=1"
+if exist "%SystemRoot%\System32\vulkan-1.dll" set "PICK_HAS_VULKAN=1"
+if "%PICK_HAS_VULKAN%"=="1" goto verify_picked_mpv
+if exist "%~dp0tools\mpv\vulkan-1.dll" (
+  set "PATH=%~dp0tools\mpv;%PATH%"
+  goto verify_picked_mpv
+)
+if exist "%~dp0tools\browser\vulkan-1.dll" (
+  set "PATH=%~dp0tools\browser;%PATH%"
+  goto verify_picked_mpv
+)
+echo [GAGAL] Komponen vulkan-1.dll belum ada di PC ini sehingga mpv.exe tidak dapat dijalankan.
+echo         Pilih opsi [U] untuk memasang mpv portabel beserta vulkan-1.dll otomatis.
+goto choose_player
+
+:verify_picked_mpv
 "%PICKED_MPV%" --no-config --version >nul 2>nul
 if errorlevel 1 (
   echo [GAGAL] File yang dipilih gagal dijalankan sebagai mpv: %PICKED_MPV%

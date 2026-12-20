@@ -111,24 +111,24 @@ export function findMpvBinary(toolsDir, dataDir = null) {
 
   // 1. Path tersimpan di data\.mpv-path
   const saved = readSavedMpvPath(dataDir);
-  if (saved && verifyMpvBinary(saved).ok) {
+  if (saved && verifyMpvBinary(saved, toolsDir).ok) {
     return { exe: saved, source: "saved" };
   }
 
   // 2. Folder portabel tools\mpv\ dan subfolder langsung tools\*\mpv.exe
   if (toolsDir) {
     const portable = path.join(toolsDir, "mpv", exeName);
-    if (isNonEmptyFile(portable) && verifyMpvBinary(portable).ok) {
+    if (isNonEmptyFile(portable) && verifyMpvBinary(portable, toolsDir).ok) {
       return { exe: portable, source: "portable" };
     }
     const inTools = scanForMpvExe(toolsDir, 2, exeName);
-    if (inTools && verifyMpvBinary(inTools).ok) {
+    if (inTools && verifyMpvBinary(inTools, toolsDir).ok) {
       return { exe: inTools, source: "portable" };
     }
   }
 
   const rememberAndReturn = (exe, source) => {
-    if (!verifyMpvBinary(exe).ok) return null;
+    if (!verifyMpvBinary(exe, toolsDir).ok) return null;
     saveMpvPath(dataDir, exe);
     return { exe, source };
   };
@@ -220,15 +220,114 @@ export function findMpvBinary(toolsDir, dataDir = null) {
   return null;
 }
 
-export function verifyMpvBinary(exePath) {
+function getPeArch(filePath) {
+  if (!isNonEmptyFile(filePath)) return null;
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const header = Buffer.alloc(64);
+    if (fs.readSync(fd, header, 0, 64, 0) < 64) return null;
+    const peOffset = header.readInt32LE(0x3c);
+    if (peOffset < 0) return null;
+    const pe = Buffer.alloc(6);
+    if (fs.readSync(fd, pe, 0, 6, peOffset) < 6) return null;
+    if (pe.readUInt32LE(0) !== 0x00004550) return null;
+    const machine = pe.readUInt16LE(4);
+    if (machine === 0x8664) return "x64";
+    if (machine === 0x014c) return "x86";
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
+}
+
+function getEnvPathInfo(env) {
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") || "PATH";
+  return { key: pathKey, value: String(env[pathKey] || "") };
+}
+
+function resolveMpvVulkanEnv(exePath, toolsDir = null) {
+  if (process.platform !== "win32") {
+    return { ok: true, env: process.env };
+  }
+
+  const osIs64 =
+    process.arch === "x64" ||
+    process.arch === "arm64" ||
+    Boolean(process.env.PROCESSOR_ARCHITEW6432);
+  const arch = getPeArch(exePath) || (osIs64 ? "x64" : "x86");
+  const matchesArch = (dllPath) => isNonEmptyFile(dllPath) && getPeArch(dllPath) === arch;
+
+  // 1. Folder yang sama dengan mpv.exe
+  if (matchesArch(path.join(path.dirname(exePath), "vulkan-1.dll"))) {
+    return { ok: true, env: process.env };
+  }
+
+  // 2. Folder sistem Windows
+  const sysRoot = process.env.SystemRoot || "C:\\Windows";
+  const sysCandidates = [];
+  if (osIs64) {
+    if (arch === "x64") {
+      if (process.arch === "ia32") {
+        sysCandidates.push(path.join(sysRoot, "Sysnative", "vulkan-1.dll"));
+      }
+      sysCandidates.push(path.join(sysRoot, "System32", "vulkan-1.dll"));
+    } else if (arch === "x86") {
+      sysCandidates.push(path.join(sysRoot, "SysWOW64", "vulkan-1.dll"));
+    }
+  } else {
+    sysCandidates.push(path.join(sysRoot, "System32", "vulkan-1.dll"));
+  }
+  if (sysCandidates.some(matchesArch)) {
+    return { ok: true, env: process.env };
+  }
+
+  // 3. Direktori yang sudah ada di PATH
+  const pathInfo = getEnvPathInfo(process.env);
+  for (const entry of pathInfo.value.split(";")) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    if (matchesArch(path.join(trimmed, "vulkan-1.dll"))) {
+      return { ok: true, env: process.env };
+    }
+  }
+
+  // 4. Salinan portabel di tools\mpv atau tools\browser
+  const baseTools = toolsDir || path.join(process.cwd(), "tools");
+  const bundledDirs = [path.join(baseTools, "mpv"), path.join(baseTools, "browser")];
+  for (const dllDir of bundledDirs) {
+    if (matchesArch(path.join(dllDir, "vulkan-1.dll"))) {
+      const nextEnv = { ...process.env };
+      nextEnv[pathInfo.key] = pathInfo.value ? `${dllDir};${pathInfo.value}` : dllDir;
+      return { ok: true, env: nextEnv };
+    }
+  }
+
+  return {
+    ok: false,
+    error:
+      "Komponen vulkan-1.dll belum ada di PC ini. Jalankan Mulai-Karist.bat lalu pilih Native Player mpv untuk memasang vulkan-1.dll otomatis.",
+  };
+}
+
+export function verifyMpvBinary(exePath, toolsDir = null) {
   if (!isNonEmptyFile(exePath)) {
     return { ok: false, error: `File mpv tidak ditemukan atau kosong: ${exePath || "-"}` };
+  }
+  const vk = resolveMpvVulkanEnv(exePath, toolsDir);
+  if (!vk.ok) {
+    return { ok: false, error: vk.error };
   }
   try {
     const out = execFileSync(exePath, ["--no-config", "--version"], {
       windowsHide: true,
       encoding: "utf8",
       timeout: 4000,
+      env: vk.env,
     });
     const firstLine = String(out || "").split(/\r?\n/).find(Boolean)?.trim() || "mpv";
     return { ok: true, version: firstLine };
@@ -240,6 +339,7 @@ export function verifyMpvBinary(exePath) {
 
 export function createNativePlayer({
   exe,
+  toolsDir = null,
   port,
   internalToken,
   onConnected,
@@ -657,10 +757,17 @@ export function createNativePlayer({
       ...extraArgs,
     ];
 
+    const vk = resolveMpvVulkanEnv(exe, toolsDir);
+    if (!vk.ok) {
+      log?.(`[native-player] ${vk.error}`);
+      return false;
+    }
+
     try {
       const spawned = spawn(exe, args, {
         stdio: ["ignore", "ignore", "ignore"],
         windowsHide: false,
+        env: vk.env,
       });
       child = spawned;
       spawned.once("exit", (code) => {
