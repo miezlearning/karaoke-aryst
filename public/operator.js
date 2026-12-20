@@ -1028,10 +1028,13 @@ function cleanSearchSeedFromTitle(title) {
 }
 
 function playerStatusText(playback) {
+  const isNative = playback?.playerMode === "mpv";
   if (!playback?.displayConnected) {
     return {
       warning: true,
-      text: "Layar TV belum aktif. Tekan Aktifkan Layar",
+      text: isNative
+        ? "Native Player (mpv) belum aktif. Tekan Aktifkan Layar"
+        : "Layar TV belum aktif. Tekan Aktifkan Layar",
     };
   }
   const playbackErr = playback.error || latest?.current?.playbackError;
@@ -1049,9 +1052,15 @@ function playerStatusText(playback) {
     return { warning: true, text: "Suara layar TV belum aktif. Tekan Aktifkan Layar" };
   }
   if (!playback.displayPlaying) {
-    return { warning: false, text: "Menyiapkan video di layar TV" };
+    return {
+      warning: false,
+      text: isNative ? "Menyiapkan video di Native Player (mpv)" : "Menyiapkan video di layar TV",
+    };
   }
-  return { warning: false, text: "Video sedang diputar di layar TV" };
+  return {
+    warning: false,
+    text: isNative ? "Video sedang diputar di Native Player (mpv)" : "Video sedang diputar di layar TV",
+  };
 }
 
 function getDisplayHealth(state) {
