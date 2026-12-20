@@ -1,104 +1,118 @@
-<div align="center">
-  <img src="public/karist-logo.svg" alt="Logo Karist" width="56" height="56" />
-  <h1>Karist</h1>
-  <p><strong>Satu PC biasa, jadi sistem karaoke lokal tanpa ribet.</strong></p>
-  <p>Atur antrian dari tablet, putar musik latar otomatis saat panggung kosong, tampilkan karaoke di TV terpisah, dan biarkan tamu ikut pilih lagu lewat Wi-Fi LAN. Nol dependensi npm, teruji di Windows RAM 4 GB.</p>
-  <p>
-    <a href="#preview">Preview</a> ·
-    <a href="#fitur-utama">Fitur Utama</a> ·
-    <a href="#panduan-pakai">Panduan Pakai</a> ·
-    <a href="#kelebihan--kekurangan">Kelebihan &amp; Kekurangan</a> ·
-    <a href="#kebutuhan">Kebutuhan</a> ·
-    <a href="#cara-pasang">Cara Pasang</a> ·
-    <a href="#referensi">Referensi</a>
-  </p>
-</div>
+# Karist
+
+Aplikasi karaoke lokal berbasis Node.js (nol dependensi npm) untuk mengatur antrian dari tablet, memutar musik latar saat panggung kosong, menampilkan video di layar TV, dan menerima permintaan lagu tamu lewat Wi-Fi LAN.
+
+## Daftar Isi
+
+- [Preview](#preview)
+- [Fitur Utama](#fitur-utama)
+- [Browser vs Native Player (`mpv`)](#browser-vs-native-player-mpv)
+- [Cara Pakai](#cara-pakai)
+- [Kelebihan dan Kekurangan](#kelebihan-dan-kekurangan)
+- [Kebutuhan Sistem](#kebutuhan-sistem)
+- [Cara Pasang dan Menjalankan](#cara-pasang-dan-menjalankan)
+- [Referensi](#referensi)
 
 ## Preview
 
 <p align="center">
-  <img src="docs/preview.gif" alt="Demo singkat Karist: panel operator, musik latar vinyl di TV, hitung mundur panggung, dan rekap meja" width="880" />
+  <img src="docs/preview.gif" alt="Demo singkat Karist" width="880" />
 </p>
 
 | Panel Operator (`/`) | Layar TV Musik Latar (`/display`) |
 | :---: | :---: |
-| <img src="docs/preview-operator.png" alt="Panel operator Karist saat lagu sedang diputar" width="440" /> | <img src="docs/preview-bgm-tv.png" alt="Layar TV Karist saat musik latar diputar dengan tampilan piringan vinyl" width="440" /> |
+| <img src="docs/preview-operator.png" alt="Panel operator Karist" width="440" /> | <img src="docs/preview-bgm-tv.png" alt="Layar TV saat musik latar diputar" width="440" /> |
 | **Hitung Mundur Panggung (`/display`)** | **Pilih Lagu Tamu (`/pilih`)** |
-| <img src="docs/preview-display.png" alt="Hitung mundur giliran di layar TV Karist" width="440" /> | <img src="docs/preview-pilih.png" alt="Halaman pilih lagu untuk tamu lewat browser HP atau tablet" width="440" /> |
+| <img src="docs/preview-display.png" alt="Hitung mundur giliran di layar TV" width="440" /> | <img src="docs/preview-pilih.png" alt="Halaman pilih lagu tamu" width="440" /> |
 
 ## Fitur Utama
 
-| Bagian | Yang tersedia |
+| Bagian | Keterangan |
 | :--- | :--- |
-| Antrian & panggung | Satu tiket per meja (1 sampai 2 lagu), pindah urutan, ganti lagu kapan saja tanpa mengubah nomor, skip lagu/meja, bel panggilan ke TV, dan hitung mundur yang baru mulai setelah Layar TV aktif. |
-| Musik latar (BGM) | Diputar otomatis di TV saat panggung kosong dengan tampilan piringan vinyl, dijeda otomatis saat ada antrian karaoke, dan berlanjut lagi setelah panggung kosong. Mendukung stream audio panjang hingga 6 jam dengan chunked `&range=` agar loading dan seek tetap cepat, ditambah crossfade halus antar lagu. |
-| Pencarian & `/pilih` | Cari lagu langsung dari panel operator (termasuk filter nada pria/wanita) dan cerminkan hasil pencarian ke layar TV. Tamu di Wi-Fi yang sama bisa ikut membuat tiket atau memperbaiki lagu lewat `/pilih`. |
-| Rekap meja & pisah tamu | Mengelompokkan lagu per meja lengkap dengan filter, salin teks, dan ekspor PNG. Saat meja yang sama sudah tercatat di Rekap Meja, Karist memberi peringatan agar operator bisa memisahkan tamu baru dari tamu lama. |
-| Tahan gangguan | Jika pemutaran error, panggung ditahan (tidak langsung meloncat ke lagu berikutnya) dengan pilihan Coba Putar Lagi, Cari Versi Lain, atau Lewati. Segmen ekor rusak pada HLS YouTube dipangkas otomatis agar video tidak macet di `00:00`. |
-| Ramah lansia & PC hemat | Mode teks besar, tombol besar, PWA tablet dengan sesi login 30 hari, penjaga tombol Back browser, dan mode `LOW_MEM_HOST` otomatis untuk PC RAM 6 GB ke bawah. |
+| Antrian dan panggung | Satu tiket per meja (1 sampai 2 lagu), pindah urutan, ganti lagu tanpa mengubah nomor, skip lagu atau meja, bel panggilan ke TV, dan hitung mundur yang baru mulai setelah layar TV siap. |
+| Musik latar (BGM) | Diputar otomatis saat panggung kosong, dijeda saat ada antrian karaoke, lalu berlanjut kembali setelah antrian selesai. Mendukung audio panjang hingga 6 jam dengan pembacaan bertahap (`&range=`) agar loading dan seek cepat. |
+| Pencarian dan `/pilih` | Cari lagu dari panel operator (termasuk filter nada pria/wanita) dan tampilkan hasilnya di layar TV. Tamu di jaringan yang sama bisa ikut membuat tiket lewat `/pilih`. |
+| Rekap meja dan pisah tamu | Mengelompokkan lagu per meja lengkap dengan filter, salin teks, dan ekspor PNG. Jika meja masih tercatat di rekap, aplikasi mengingatkan operator untuk memisahkan tamu lama dan tamu baru. |
+| Pemulihan error | Saat video gagal diputar, antrian ditahan agar operator bisa memilih Coba Putar Lagi, Cari Versi Lain, atau Lewati. Segmen ekor rusak pada HLS YouTube dipangkas otomatis agar video tidak berhenti di `00:00`. |
+| Mode ringan PC 4 GB | Tersedia preset `480p Ringan`, deteksi otomatis `LOW_MEM_HOST` untuk PC RAM 6 GB ke bawah, pembatas proses `yt-dlp`, dan opsi pemutar TV berbasis `mpv`. |
 
-## Panduan Pakai
+## Browser vs Native Player (`mpv`)
 
-### 1. Membuat tiket & memisahkan tamu baru di meja yang sama
+Karist menyediakan dua pilihan pemutar untuk layar TV yang bisa dipilih saat membuka `Mulai-Karist.bat`.
 
-<p align="center">
-  <img src="docs/tutor-antrian.gif" alt="Tutorial membuat tiket dan memisahkan catatan tamu baru di meja yang sudah tercatat" width="820" />
-</p>
+| Aspek | Browser (`/display`) | Native Player (`mpv`) |
+| :--- | :--- | :--- |
+| Pemakaian RAM | Sekitar 510 sampai 600 MB | Sekitar 175 sampai 290 MB (tergantung build dan resolusi) |
+| Tampilan | Lengkap: piringan vinyl dengan cover lagu, blur latar, dan transisi web | Overlay vektor ringan: hitung mundur melingkar, layar idle dengan piringan vektor, ticker bawah, bel panggilan, hasil pencarian, dan kartu error |
+| Aktivasi suara | Terkadang perlu klik **Aktifkan Layar** karena kebijakan autoplay browser | Langsung siap begitu jendela `mpv` terbuka |
+| Lokasi layar TV | Bisa dibuka di perangkat lain lewat jaringan LAN (`/display`) | Tampil langsung di PC server (sambung HDMI ke TV) |
+| Transisi lagu | Mendukung crossfade antar lagu | Berpindah langsung tanpa crossfade |
+| Kebutuhan file | Pakai Chromium portabel opsional atau Edge/Chrome bawaan | Pakai `mpv.exe` yang sudah ada di PC (dicek otomatis di `tools\mpv`, `PATH`, Registry, `Downloads`, `Desktop`, `Documents`, dan folder `*mpv*`) atau unduh portabel sekitar 33 MB |
 
-1. Pilih nomor meja di panel kiri. Meja bertitik menandakan sudah ada riwayat lagu di Rekap Meja, dan ringkasan terakhirnya langsung muncul di bawah grid meja.
-2. Masukkan judul lagu (klik **Cari Lagu**) atau tempel tautan YouTube untuk Lagu 1 (dan Lagu 2 jika perlu), lalu klik **Terbitkan Tiket**.
-3. Jika meja tersebut belum ditutup, dialog konfirmasi akan menanyakan apakah pemesan masih **tamu yang sama** (gabung catatan) atau sudah **tamu baru** (tutup catatan lama, buka catatan baru).
+Saat memakai `mpv` yang sudah ada di PC, Karist menjalankannya dengan `--no-config` supaya konfigurasi atau shader eksternal tidak membuat berat atau bentrok dengan tampilan Karist. Jika `mpv.exe` tidak ditemukan atau gagal dijalankan, `Mulai-Karist.bat` mencegah mode `mpv` berjalan dan menyediakan pilihan unduh, pilih lokasi manual, atau kembali ke mode Browser.
 
-### 2. Menyalakan Musik Latar (BGM) saat panggung kosong
+## Cara Pakai
 
-<p align="center">
-  <img src="docs/tutor-bgm.gif" alt="Tutorial mengatur musik latar di Karist: putar saat panggung kosong, tampilan vinyl di TV, dan jeda otomatis saat ada antrian" width="820" />
-</p>
-
-1. Klik tombol **Musik Latar** di kanan atas panel operator, lalu tambahkan lagu atau kompilasi instrumental (hingga 6 jam) lewat judul pencarian atau tautan YouTube.
-2. Saat tidak ada antrian karaoke dan Layar TV aktif, tekan **Putar** untuk memutar musik latar lengkap dengan tampilan piringan vinyl di TV. Anda bisa atur volume, geser posisi lagu, atau pindah track langsung dari dialog ini.
-3. Begitu ada tiket karaoke masuk, musik latar otomatis dijeda dengan transisi mengecil halus dan statusnya berubah menjadi menunggu antrian. Setelah semua tiket selesai, musik latar menyala kembali.
-
-## Kelebihan & Kekurangan
+### 1. Membuat tiket dan memisahkan tamu baru di meja yang sama
 
 <p align="center">
-  <img src="docs/pros-cons.svg" alt="Perbandingan kelebihan dan kekurangan Karist" width="900" />
+  <img src="docs/tutor-antrian.gif" alt="Tutorial membuat tiket dan memisahkan tamu baru" width="820" />
 </p>
 
-> [!WARNING]
-> Mengambil stream langsung dari YouTube melanggar Terms of Service YouTube, dan format player bisa berubah sewaktu-waktu. Karist juga bukan lisensi pertunjukan publik, jadi untuk pemakaian komersial tetap sesuaikan izin konten dengan aturan tempat Anda.
+1. Pilih nomor meja di panel kiri. Meja bertitik menandakan sudah ada riwayat lagu di Rekap Meja, dan ringkasannya muncul di bawah daftar meja.
+2. Cari lagu lewat tombol **Cari Lagu** atau tempel tautan YouTube untuk Lagu 1 (dan Lagu 2 jika perlu), lalu klik **Terbitkan Tiket**.
+3. Jika meja tersebut belum ditutup, dialog konfirmasi akan menanyakan apakah pemesan masih **tamu yang sama** (gabung catatan) atau **tamu baru** (tutup catatan lama, buka catatan baru).
 
-## Kebutuhan
+### 2. Memutar musik latar saat panggung kosong
+
+<p align="center">
+  <img src="docs/tutor-bgm.gif" alt="Tutorial mengatur musik latar di Karist" width="820" />
+</p>
+
+1. Klik tombol **Musik Latar** di panel operator, lalu tambahkan lagu atau kompilasi instrumental (hingga 6 jam) lewat pencarian judul atau tautan YouTube.
+2. Saat tidak ada antrian karaoke dan layar TV aktif, tekan **Putar**. Volume, posisi lagu, dan perpindahan track diatur langsung dari dialog ini.
+3. Ketika tiket karaoke masuk, musik latar otomatis dijeda dan baru berlanjut setelah seluruh tiket selesai.
+
+## Kelebihan dan Kekurangan
+
+<p align="center">
+  <img src="docs/pros-cons.svg" alt="Kelebihan dan kekurangan Karist" width="900" />
+</p>
+
+Catatan: mengambil stream langsung dari YouTube melanggar Terms of Service YouTube, dan format player bisa berubah sewaktu-waktu. Karist juga bukan lisensi pertunjukan publik, sehingga penggunaan komersial tetap perlu menyesuaikan aturan konten yang berlaku.
+
+## Kebutuhan Sistem
 
 | Komponen | Minimum | Saran |
 | :--- | :--- | :--- |
-| Sistem | Windows 10/11 64-bit | PC khusus dengan output HDMI ke TV |
-| RAM & ruang | 4 GB RAM, 5 GB kosong | 8 GB RAM, SSD 20 GB kosong |
-| Jaringan | Wi-Fi lokal 10 Mbps+ | Kabel LAN ke PC server, Wi-Fi 5 GHz untuk tablet & tamu |
-| Audio & mic | Speaker/mixer via kabel | AUX 3.5 mm atau USB audio (hindari Bluetooth bila pakai mic) |
-| Browser TV | Edge atau Chrome yang sudah ada | Ungoogled Chromium portabel (opsional, hemat RAM) |
+| Sistem operasi | Windows 10/11 64-bit | PC khusus dengan output HDMI ke TV |
+| RAM dan penyimpanan | 4 GB RAM, 5 GB kosong | 8 GB RAM, SSD 20 GB kosong |
+| Jaringan | Wi-Fi lokal 10 Mbps+ | Kabel LAN ke PC server, Wi-Fi 5 GHz untuk tablet dan tamu |
+| Audio | Speaker atau mixer kabel | AUX 3.5 mm atau USB audio |
+| Pemutar TV | Edge/Chrome yang ada atau `mpv.exe` | `mpv` untuk PC RAM 4 GB, Chromium portabel untuk tampilan web lengkap |
 
-Di PC dengan RAM 6 GB atau kurang, mode `LOW_MEM_HOST` aktif otomatis: resolusi dikunci ke 720p H.264, cache latar dimatikan, dan batas heap Node dijaga di 384 MB.
+Pada PC dengan RAM 6 GB ke bawah, mode `LOW_MEM_HOST` aktif otomatis: resolusi dikunci ke `720p` (tersedia juga pilihan `480p Ringan` di Pengaturan), unduh cache latar dinonaktifkan, batas heap Node disetel ke `384 MB`, dan proses `yt-dlp` dibatasi 1 proses aktif sekaligus.
 
-## Cara Pasang
+## Cara Pasang dan Menjalankan
 
-### Windows (cara cepat lewat `.bat`)
+### Windows (lewat skrip `.bat`)
 
 1. Unduh repo lewat **Code -> Download ZIP** (atau `git clone`), lalu ekstrak ke folder pendek seperti `C:\Karist`.
-2. Jalankan **`1-setup.bat`** sekali saja. Skrip mengecek dulu komponen yang sudah ada (`[ADA]` / `[BELUM ADA]`), lalu menyiapkan Node.js portabel, `ffmpeg`, dan `yt-dlp.exe` ke folder `tools\`. Browser ringan portabel bersifat opsional dan akan ditanyakan dulu sebelum diunduh.
-3. Setiap mulai acara, buka **`Mulai-Karist.bat`** dan pilih mode:
-   - `[1] Server saja`: paling ringan untuk PC RAM 4 GB saat operator memakai tablet.
-   - `[2] Server + Panel Operator`: buka server dan panel operator di PC yang sama.
-   - `[3] Server + Layar TV`: buka server dan jendela `/display` untuk layar TV.
-4. Buka alamat sesuai perangkat:
+2. Jalankan **`1-setup.bat`** sekali. Skrip memeriksa komponen yang sudah ada, lalu memasang Node.js portabel, `ffmpeg`, dan `yt-dlp.exe` ke folder `tools\`. Browser ringan portabel dan `mpv` bersifat opsional dan tidak diunduh otomatis tanpa konfirmasi.
+3. Setiap mulai acara, buka **`Mulai-Karist.bat`**:
+   - Tahap 1: pilih pemutar TV (`[1] Browser / Layar TV Web` atau `[2] Native Player mpv`). Jika `mpv` belum terdeteksi, tersedia pilihan unduh otomatis, pilih file manual, atau lanjut memakai Browser.
+   - Tahap 2: pilih mode jalan (Server saja untuk operator di tablet, Server + Panel Operator di PC, atau Server + Layar TV).
+4. Alamat akses:
    - Operator di PC: `http://localhost:3000`
-   - Layar TV di PC: `http://localhost:3000/display`
-   - Tamu / tablet di Wi-Fi yang sama: `http://<IP-LAN-PC>:3000/pilih` (atau `/` untuk operator)
-5. Untuk melihat kode akses perangkat baru, jalankan **`Lihat-Kode-Akses.bat`**. Untuk memperbarui aplikasi tanpa menyentuh `data/`, `cache/`, dan `tools/`, jalankan **`3-update.bat`**.
+   - Layar TV (mode Browser): `http://localhost:3000/display`
+   - Tamu atau tablet di Wi-Fi yang sama: `http://<IP-LAN-PC>:3000/pilih` (atau `/` untuk operator)
+5. Skrip pendukung:
+   - **`Lihat-Kode-Akses.bat`**: menampilkan kode akses sekali pakai untuk perangkat baru.
+   - **`3-update.bat`**: memperbarui aplikasi tanpa menghapus `data/`, `cache/`, dan `tools/`.
 
-### Pasang manual (sudah ada Node.js / macOS / Linux)
+### Manual (Node.js 20+ sudah terpasang)
 
-Pastikan sudah ada Node.js 20+, `ffmpeg`, dan `yt-dlp` di komputer Anda:
+Pastikan `ffmpeg` dan `yt-dlp` sudah tersedia (`mpv` opsional):
 
 ```bash
 git clone https://github.com/miezlearning/karaoke-aryst.git
@@ -106,15 +120,15 @@ cd karaoke-aryst
 node --max-old-space-size=384 server.js
 ```
 
-Dua hal singkat saat pertama kali jalan:
+Catatan awal:
 
-- Perangkat baru perlu aktivasi lisensi offline dan kode akses operator dari `data/kode-akses.txt`.
-- Kalau tablet atau HP tamu tidak bisa membuka server, izinkan port `3000` (TCP inbound) di Windows Firewall untuk jaringan Private.
+- Perangkat baru memerlukan aktivasi lisensi offline dan kode akses dari `data/kode-akses.txt`.
+- Jika tablet atau HP tamu tidak bisa membuka server, izinkan port `3000` (TCP inbound) di Windows Firewall untuk jaringan Private.
 
 ## Referensi
 
 <details>
-<summary>Pintasan keyboard &amp; environment variable</summary>
+<summary>Pintasan keyboard dan environment variable</summary>
 
 Pintasan berlaku saat kursor tidak berada di kolom input:
 
@@ -127,7 +141,10 @@ Pintasan berlaku saat kursor tidak berada di kolom input:
 | Variable | Default | Fungsi |
 | :--- | :--- | :--- |
 | `PORT` | `3000` | Port server HTTP |
-| `MAX_HEIGHT` | `1080` (`720` di `LOW_MEM_HOST`) | Batas tinggi resolusi video |
+| `KARIST_PLAYER` | `browser` | Mode pemutar TV (`browser` atau `mpv`) |
+| `MPV_PATH` | Otomatis | Override path file `mpv.exe` |
+| `KARIST_LOW_MEM` | Otomatis (`<= 6 GB`) | Set ke `1` untuk memaksa mode hemat RAM |
+| `MAX_HEIGHT` | `1080` (`720` di `LOW_MEM_HOST`) | Batas tinggi resolusi video (`480`, `720`, atau `1080`) |
 | `MAX_SONG_SECONDS` | `600` | Batas durasi lagu karaoke (detik) |
 | `TABLES` | `1-12` | Daftar meja, misalnya `1-8,VIP 1,Outdoor` |
 | `YTDLP_PATH` | `tools/yt-dlp.exe` | Path binary `yt-dlp` |
@@ -136,11 +153,12 @@ Pintasan berlaku saat kursor tidak berada di kolom input:
 </details>
 
 <details>
-<summary>Catatan lapangan &amp; troubleshooting</summary>
+<summary>Catatan troubleshooting</summary>
 
-- Buka satu jendela `/display` saja dan biarkan terlihat di layar TV. Tab yang tertutup di belakang membuat Chromium menahan playback.
-- Jika hitungan mundur tidak mulai atau TV belum berbunyi, tekan tombol **Aktifkan Layar** di panel operator atau klik langsung di jendela `/display`.
-- Bila lagu sering gagal dimuat setelah YouTube berubah, perbarui `yt-dlp` lewat `scripts\setup-ytdlp.ps1`.
-- Untuk mengosongkan cache media tanpa mengulang setup, pakai tombol bersihkan cache di menu Pengaturan operator.
+- Pada mode Browser, buka satu jendela `/display` saja dan biarkan terlihat di layar TV agar playback tidak ditahan oleh Chromium.
+- Jika hitung mundur belum mulai atau suara TV belum keluar pada mode Browser, tekan **Aktifkan Layar** di panel operator atau klik sekali di jendela `/display`.
+- Jika `mpv.exe` sudah pernah diunduh tapi lokasinya tidak standar, pilih opsi **`[L]`** di `Mulai-Karist.bat` untuk menunjuk file tersebut secara manual (tersimpan di `data\.mpv-path`).
+- Jika lagu sering gagal dimuat setelah perubahan dari YouTube, perbarui `yt-dlp` lewat `scripts\setup-ytdlp.ps1`.
+- Untuk mengosongkan cache media tanpa mengulang setup, gunakan tombol bersihkan cache di menu Pengaturan operator.
 
 </details>
