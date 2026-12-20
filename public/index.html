@@ -216,6 +216,10 @@
                   role="group"
                   aria-labelledby="table-label"
                 ></div>
+                <p id="table-picker-legend" class="table-picker-legend" hidden>
+                  <span class="table-recap-dot" aria-hidden="true"></span>
+                  <span>Meja bertitik sudah tercatat di Rekap Meja</span>
+                </p>
                 <button class="table-custom-toggle" type="button" id="table-custom-toggle">
                   Nama Meja Lain
                 </button>
@@ -228,6 +232,13 @@
                   placeholder="Contoh: VIP 2 atau Teras"
                   hidden
                 />
+                <div
+                  id="table-recap-notice"
+                  class="table-recap-notice"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></div>
               </div>
               <div class="field">
                 <label for="song1">2. Lagu 1 <span class="label-required">(wajib)</span></label>
@@ -745,6 +756,45 @@
       <div class="dialog-actions">
         <button class="btn ghost" type="button" id="confirm-cancel">Batal</button>
         <button class="btn primary" type="button" id="confirm-ok">Ya, Lanjutkan</button>
+      </div>
+    </dialog>
+
+    <dialog
+      id="table-recap-dialog"
+      class="table-recap-dialog"
+      aria-labelledby="table-recap-dialog-title"
+      aria-describedby="table-recap-dialog-desc"
+    >
+      <div class="dialog-body table-recap-dialog-body">
+        <div class="confirm-head">
+          <span class="table-recap-dialog-icon" aria-hidden="true">
+            <svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="5.5" cy="5.2" r="2.2"/>
+              <path d="M2 12.8c.4-2.1 1.8-3.3 3.5-3.3s3.1 1.2 3.5 3.3"/>
+              <circle cx="11.2" cy="5.6" r="1.8"/>
+              <path d="M10.4 9.7c1.6.2 2.8 1.3 3.2 3.1"/>
+            </svg>
+          </span>
+          <div class="confirm-copy">
+            <h2 id="table-recap-dialog-title">Meja sudah ada di Rekap Meja</h2>
+            <p class="confirm-message" id="table-recap-dialog-desc"></p>
+          </div>
+        </div>
+        <div id="table-recap-dialog-summary" class="table-recap-summary"></div>
+        <div id="table-recap-dialog-choices" class="table-recap-dialog-choices">
+          <button class="table-recap-action-btn is-new-guest" type="button" id="table-recap-new-btn">
+            <strong>Tamu baru, pisahkan catatan</strong>
+            <span>Tutup catatan tamu sebelumnya, lalu buka catatan baru</span>
+          </button>
+          <button class="table-recap-action-btn is-same-guest" type="button" id="table-recap-same-btn">
+            <strong>Masih tamu sama, gabung catatan</strong>
+            <span>Tambahkan lagu ini ke catatan meja yang sekarang</span>
+          </button>
+        </div>
+        <p id="table-recap-dialog-hint" class="table-recap-dialog-hint" hidden></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" type="button" id="table-recap-cancel-btn">Batal, ganti meja</button>
       </div>
     </dialog>
 
