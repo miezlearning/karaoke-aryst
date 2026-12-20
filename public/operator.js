@@ -112,7 +112,17 @@ const els = {
   thumbDialogMeta: document.querySelector("#thumb-dialog-meta"),
   thumbDialogClose: document.querySelector("#thumb-dialog-close"),
   tablePicker: document.querySelector("#table-picker"),
+  tablePickerLegend: document.querySelector("#table-picker-legend"),
   tableCustomToggle: document.querySelector("#table-custom-toggle"),
+  tableRecapNotice: document.querySelector("#table-recap-notice"),
+  tableRecapDialog: document.querySelector("#table-recap-dialog"),
+  tableRecapDialogTitle: document.querySelector("#table-recap-dialog-title"),
+  tableRecapDialogDesc: document.querySelector("#table-recap-dialog-desc"),
+  tableRecapDialogSummary: document.querySelector("#table-recap-dialog-summary"),
+  tableRecapNewBtn: document.querySelector("#table-recap-new-btn"),
+  tableRecapSameBtn: document.querySelector("#table-recap-same-btn"),
+  tableRecapDialogHint: document.querySelector("#table-recap-dialog-hint"),
+  tableRecapCancelBtn: document.querySelector("#table-recap-cancel-btn"),
   pitchPicker: document.querySelector("#pitch-picker"),
   authGate: document.querySelector("#auth-gate"),
   gateLicenseView: document.querySelector("#gate-license-view"),
@@ -196,12 +206,14 @@ const EVENT_LABEL = {
   "slot.played": "Lagu selesai",
   "slot.skipped": "Lagu dilewati",
   "slot.failed_playback": "Video gagal diputar",
+  "slot.playback_retry": "Memutar ulang lagu",
   "slot.replace_requested": "Permintaan ganti lagu",
   "slot.replaced": "Lagu diganti",
   "slot.replace_retry": "Mencoba ulang ganti lagu",
   "slot.replace_failed": "Ganti lagu gagal",
   "slot.removed": "Lagu dihapus dari antrian",
   "queue.wait_timeout": "Menunggu lagu terlalu lama",
+  "recap.table_closed": "Sesi meja ditutup",
   "server.recovered": "Server dipulihkan",
 };
 
@@ -221,6 +233,8 @@ let lastSearchKey = "";
 let mirrorSyncToken = 0;
 let previewResult = null;
 let selectedTable = "";
+let tableRecapDecision = null;
+let tableRecapDialogResolve = null;
 let hasConnectedOnce = false;
 let mirrorPreferred = true;
 try {
@@ -285,8 +299,9 @@ function setLive(on) {
 }
 
 function toast(message, isError = false) {
+  const err = typeof isError === "object" && isError !== null ? Boolean(isError.error) : Boolean(isError);
   els.toast.textContent = message;
-  els.toast.classList.toggle("error", isError);
+  els.toast.classList.toggle("error", err);
   els.toast.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => els.toast.classList.remove("show"), 4200);
@@ -455,6 +470,249 @@ function paintTableSelection(table) {
   }
 }
 
+function normalizeTableKeyClient(label) {
+  return String(label || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function findOpenTableRecap(label, state = latest) {
+  const key = normalizeTableKeyClient(label);
+  if (!key) return null;
+  const groups = Array.isArray(state?.tableRecap) ? state.tableRecap : [];
+  return groups.find((group) => !group.closed && normalizeTableKeyClient(group.label) === key) || null;
+}
+
+function getLastRecapSong(group) {
+  const songs = Array.isArray(group?.songs) ? group.songs : [];
+  return songs.length ? songs[songs.length - 1] : null;
+}
+
+function formatRelativeMinutes(iso) {
+  if (!iso) return "";
+  const timeMs = new Date(iso).getTime();
+  if (!Number.isFinite(timeMs)) return "";
+  const diffMin = Math.max(0, Math.round((Date.now() - timeMs) / 60_000));
+  if (diffMin < 1) return "baru saja";
+  if (diffMin < 60) return `${diffMin} menit lalu`;
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `${hours} jam ${mins} menit lalu` : `${hours} jam lalu`;
+}
+
+function updateTablePickerBadges(state = latest) {
+  if (!els.tablePicker) return;
+  let anyRecap = false;
+  for (const button of els.tablePicker.querySelectorAll(".table-choice")) {
+    const table = button.dataset.table || "";
+    const group = findOpenTableRecap(table, state);
+    const hasRecap = Boolean(group);
+    const hasActive = Boolean(group && group.activeCount > 0);
+    if (hasRecap) anyRecap = true;
+    button.classList.toggle("has-recap", hasRecap);
+    button.classList.toggle("has-recap-active", hasActive);
+    let dot = button.querySelector(".table-recap-dot");
+    if (hasRecap) {
+      if (!dot) {
+        dot = document.createElement("span");
+        dot.className = "table-recap-dot";
+        dot.setAttribute("aria-hidden", "true");
+        button.append(dot);
+      }
+      const desc = hasActive
+        ? `${table} (ada di Rekap Meja, ${group.activeCount} lagu aktif)`
+        : `${table} (ada di Rekap Meja, ${group.playedCount || group.totalSongs} lagu tercatat)`;
+      button.title = desc;
+      button.setAttribute("aria-label", desc);
+    } else {
+      if (dot) dot.remove();
+      button.title = table;
+      button.removeAttribute("aria-label");
+    }
+  }
+  if (els.tablePickerLegend) {
+    els.tablePickerLegend.hidden = !anyRecap;
+  }
+}
+
+function updateTableRecapNotice(state = latest) {
+  if (!els.tableRecapNotice) return;
+  const label = els.label.value.trim();
+  const group = findOpenTableRecap(label, state);
+  if (!label || !group) {
+    els.tableRecapNotice.hidden = true;
+    els.tableRecapNotice.innerHTML = "";
+    return;
+  }
+  if (group.activeCount > 0 && tableRecapDecision === "new") {
+    tableRecapDecision = null;
+  }
+  const guestTag = formatRecapGuestTag(group);
+  const headText = `${group.label} sudah ada di Rekap Meja${guestTag ? ` · ${guestTag}` : ""}`;
+  const hasActive = group.activeCount > 0;
+  const lastSong = getLastRecapSong(group);
+  const timeAt = lastSong?.at || group.lastAt;
+  const clock = formatClockTime(timeAt);
+  const rel = formatRelativeMinutes(timeAt);
+  const timeLabel = clock ? (rel ? `${clock} · ${rel}` : clock) : "";
+  const countParts = [];
+  if (group.playedCount > 0) countParts.push(`${group.playedCount} selesai`);
+  if (group.activeCount > 0) countParts.push(`${group.activeCount} aktif`);
+  if (!countParts.length && group.totalSongs > 0) countParts.push(`${group.totalSongs} tercatat`);
+  const countsText = countParts.join(" · ");
+
+  const metaHtml = lastSong?.title
+    ? `
+      <div class="table-recap-notice-meta">
+        ${lastSong.ticketNumber != null ? `<span class="table-recap-ticket-num">#${padNumber(lastSong.ticketNumber)}</span>` : ""}
+        <span class="table-recap-notice-song">${escapeHtml(lastSong.title)}</span>
+        ${timeLabel ? `<span class="table-recap-time">${escapeHtml(timeLabel)}</span>` : ""}
+      </div>
+      ${countsText ? `<p class="table-recap-notice-counts">${escapeHtml(countsText)}</p>` : ""}
+    `
+    : `<p class="table-recap-notice-counts">${escapeHtml(countsText || "Sudah pernah tercatat")}</p>`;
+
+  let bodyHtml = "";
+  if (hasActive) {
+    bodyHtml = `
+      <p class="table-recap-notice-note">${escapeHtml(group.label)} masih punya ${group.activeCount} lagu di antrian aktif. Selesaikan atau batalkan tiket lama dulu jika sudah beda orang.</p>
+    `;
+  } else {
+    const feedback =
+      tableRecapDecision === "new"
+        ? "Catatan lama ditutup otomatis, tiket ini mulai catatan tamu baru"
+        : tableRecapDecision === "same"
+          ? `Masuk ke catatan ${group.label} yang sekarang`
+          : "";
+    bodyHtml = `
+      <p class="table-recap-notice-prompt">Masih tamu yang sama, atau sudah tamu baru?</p>
+      <div class="table-recap-notice-actions" role="group" aria-label="Pilih status tamu ${escapeHtml(group.label)}">
+        <button class="table-recap-choice${tableRecapDecision === "same" ? " is-selected" : ""}" type="button" data-table-decision="same" aria-pressed="${tableRecapDecision === "same"}">Tamu sama</button>
+        <button class="table-recap-choice${tableRecapDecision === "new" ? " is-selected" : ""}" type="button" data-table-decision="new" aria-pressed="${tableRecapDecision === "new"}">Tamu baru, pisahkan</button>
+      </div>
+      ${feedback ? `<p class="table-recap-notice-feedback">${escapeHtml(feedback)}</p>` : ""}
+    `;
+  }
+
+  const stateBadge = hasActive
+    ? '<span class="table-recap-state is-active">Antrian aktif</span>'
+    : '<span class="table-recap-state">Belum ditutup</span>';
+
+  els.tableRecapNotice.hidden = false;
+  els.tableRecapNotice.classList.toggle("is-active-queue", hasActive);
+  els.tableRecapNotice.innerHTML = `
+    <div class="table-recap-notice-head">
+      <strong>${escapeHtml(headText)}</strong>
+      ${stateBadge}
+    </div>
+    ${metaHtml}
+    ${bodyHtml}
+  `;
+}
+
+function resolveTableRecapDialog(choice) {
+  const resolve = tableRecapDialogResolve;
+  tableRecapDialogResolve = null;
+  if (els.tableRecapDialog?.open) els.tableRecapDialog.close();
+  if (resolve) resolve(choice || "cancel");
+}
+
+function openTableRecapDialog(group) {
+  if (!els.tableRecapDialog || !group) return Promise.resolve("same");
+  if (tableRecapDialogResolve) resolveTableRecapDialog("cancel");
+
+  const hasActive = group.activeCount > 0;
+  const guestTag = formatRecapGuestTag(group);
+  const lastSong = getLastRecapSong(group);
+  const timeAt = lastSong?.at || group.lastAt;
+  const clock = formatClockTime(timeAt);
+  const rel = formatRelativeMinutes(timeAt);
+  const timeLabel = clock ? (rel ? `${clock} · ${rel}` : clock) : "";
+  const statsParts = [
+    `${group.playedCount} selesai`,
+    `${group.ticketCount} tiket`,
+  ];
+  if (hasActive) statsParts.push(`${group.activeCount} aktif`);
+
+  if (els.tableRecapDialogTitle) {
+    els.tableRecapDialogTitle.textContent = `${group.label} sudah ada di Rekap Meja`;
+  }
+  if (els.tableRecapDialogDesc) {
+    els.tableRecapDialogDesc.textContent = hasActive
+      ? `${group.label} masih punya ${group.activeCount} lagu di antrian aktif. Pastikan tiket ini memang untuk tamu yang sama.`
+      : "Apakah pemesan ini masih tamu yang sama, atau sudah ganti tamu baru?";
+  }
+  if (els.tableRecapDialogSummary) {
+    els.tableRecapDialogSummary.innerHTML = `
+      <div class="table-recap-summary-head">
+        <strong>${escapeHtml(group.label)}</strong>
+        ${guestTag ? `<span class="recap-guest-tag">${escapeHtml(guestTag)}</span>` : ""}
+        <span class="table-recap-summary-stats">${escapeHtml(statsParts.join(" · "))}</span>
+      </div>
+      ${lastSong?.title ? `
+        <div class="table-recap-summary-song-row">
+          ${lastSong.ticketNumber != null ? `<span class="table-recap-ticket-num">#${padNumber(lastSong.ticketNumber)}</span>` : ""}
+          <span class="table-recap-summary-song">${escapeHtml(lastSong.title)}</span>
+          ${timeLabel ? `<span class="table-recap-time">${escapeHtml(timeLabel)}</span>` : ""}
+        </div>
+      ` : ""}
+    `;
+  }
+  if (els.tableRecapNewBtn) {
+    els.tableRecapNewBtn.hidden = hasActive;
+    const sub = els.tableRecapNewBtn.querySelector("span");
+    if (sub) sub.textContent = `Tutup catatan lama, lalu buka catatan baru untuk ${group.label}`;
+  }
+  if (els.tableRecapSameBtn) {
+    const title = els.tableRecapSameBtn.querySelector("strong");
+    const sub = els.tableRecapSameBtn.querySelector("span");
+    if (hasActive) {
+      if (title) title.textContent = "Benar, masih tamu sama";
+      if (sub) sub.textContent = `Tambahkan ke catatan ${group.label} yang sedang aktif`;
+    } else {
+      if (title) title.textContent = "Masih tamu sama, gabung catatan";
+      if (sub) sub.textContent = `Tambahkan lagu ini ke catatan ${group.label} yang sekarang`;
+    }
+  }
+  if (els.tableRecapDialogHint) {
+    els.tableRecapDialogHint.hidden = !hasActive;
+    els.tableRecapDialogHint.textContent =
+      "Jika sudah beda orang, pilih Batal, ganti meja lalu selesaikan atau batalkan tiket lama di Antrian Aktif.";
+  }
+
+  return new Promise((resolve) => {
+    tableRecapDialogResolve = resolve;
+    els.tableRecapDialog.showModal();
+    if (!hasActive && els.tableRecapNewBtn) {
+      els.tableRecapNewBtn.focus();
+    } else {
+      els.tableRecapCancelBtn?.focus();
+    }
+  });
+}
+
+if (els.tableRecapNotice) {
+  els.tableRecapNotice.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-table-decision]");
+    if (!btn) return;
+    const choice = btn.dataset.tableDecision;
+    if (choice !== "same" && choice !== "new") return;
+    tableRecapDecision = choice;
+    updateTableRecapNotice(latest);
+  });
+}
+
+if (els.tableRecapDialog) {
+  els.tableRecapNewBtn?.addEventListener("click", () => resolveTableRecapDialog("new"));
+  els.tableRecapSameBtn?.addEventListener("click", () => resolveTableRecapDialog("same"));
+  els.tableRecapCancelBtn?.addEventListener("click", () => resolveTableRecapDialog("cancel"));
+  els.tableRecapDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    resolveTableRecapDialog("cancel");
+  });
+  els.tableRecapDialog.addEventListener("click", (event) => {
+    if (event.target === els.tableRecapDialog) resolveTableRecapDialog("cancel");
+  });
+}
+
 function renderTablePicker(tables) {
   els.tablePicker.replaceChildren();
   for (const table of tables) {
@@ -462,42 +720,59 @@ function renderTablePicker(tables) {
     button.type = "button";
     button.className = "table-choice";
     button.dataset.table = table;
-    button.textContent = table;
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "table-choice-label";
+    labelSpan.textContent = table;
+    button.append(labelSpan);
     button.title = table;
     button.setAttribute("aria-pressed", "false");
     button.addEventListener("click", () => selectTable(table));
     els.tablePicker.append(button);
   }
   paintTableSelection(selectedTable);
+  updateTablePickerBadges(latest);
 }
 
 function selectTable(table) {
   selectedTable = table;
+  tableRecapDecision = null;
   els.label.value = table;
   els.label.hidden = true;
   els.tableCustomToggle.textContent = "Nama Meja Lain";
   paintTableSelection(table);
+  updateTableRecapNotice(latest);
 }
 
 function resetTablePicker() {
   selectedTable = "";
+  tableRecapDecision = null;
   els.label.value = "";
   els.label.hidden = true;
   els.tableCustomToggle.textContent = "Nama Meja Lain";
   paintTableSelection("");
+  updateTableRecapNotice(latest);
 }
 
 function toggleCustomTable() {
   if (els.label.hidden) {
     selectedTable = "";
+    tableRecapDecision = null;
     paintTableSelection("");
     els.label.hidden = false;
     els.label.value = "";
     els.tableCustomToggle.textContent = "Kembali ke Daftar Meja";
+    updateTableRecapNotice(latest);
     els.label.focus();
     return;
   }
   resetTablePicker();
+}
+
+if (els.label) {
+  els.label.addEventListener("input", () => {
+    tableRecapDecision = null;
+    updateTableRecapNotice(latest);
+  });
 }
 
 async function loadTables() {
@@ -642,6 +917,7 @@ function connect() {
         latest.playback = playback;
         updatePlayerUI(playback);
         updateDisplayActivateUI(latest);
+        if (!latest.current) renderNow(latest);
       }
     } catch {
       // Frame rusak; laporan playback berikutnya akan menyusul.
@@ -727,11 +1003,43 @@ function nextUpText(state) {
   return `Berikutnya: <strong>${padNumber(up.ticket.number)} · ${escapeHtml(up.ticket.label)}</strong>: ${escapeHtml(up.slot.title || "...")}`;
 }
 
+function friendlyPlaybackError(raw) {
+  const text = String(raw || "").trim();
+  if (/PIPELINE_ERROR|DECODE/i.test(text)) {
+    return "Format video ini gagal diputar di layar TV. Tekan Coba Putar Lagi lewat jalur cadangan, atau pilih Cari Versi Lain.";
+  }
+  if (/stalled|waktu muat/i.test(text)) {
+    return "Video terlalu lama dimuat atau koneksi sempat tersendat. Tekan Coba Putar Lagi untuk memuat ulang.";
+  }
+  if (/403|forbidden|network|502|503|504/i.test(text)) {
+    return "Sumber video menolak atau terputus sementara. Tekan Coba Putar Lagi atau pilih Cari Versi Lain.";
+  }
+  return "Video terganggu saat diputar sehingga antrian ditahan. Tekan Coba Putar Lagi atau pilih Cari Versi Lain.";
+}
+
+function cleanSearchSeedFromTitle(title) {
+  return String(title || "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*(karaoke|official|lyrics?|lirik|hd|4k|audio|video|version|versi)[^)]*\)/gi, " ")
+    .replace(/\|.*$/, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
 function playerStatusText(playback) {
   if (!playback?.displayConnected) {
     return {
       warning: true,
       text: "Layar TV belum aktif. Tekan Aktifkan Layar",
+    };
+  }
+  const playbackErr = playback.error || latest?.current?.playbackError;
+  if (playbackErr) {
+    return {
+      warning: true,
+      error: true,
+      text: "Video gagal diputar. Antrian ditahan sampai Anda memilih Coba Putar Lagi atau Lewati Lagu",
     };
   }
   if (playback.paused) {
@@ -812,15 +1120,24 @@ function updatePlayerUI(playback) {
   const artState = card.querySelector("[data-art-state]");
   const duration = Number(latest?.current?.duration) || 0;
   const position = Math.max(0, Number(playback.position) || 0);
+  const playbackError = playback.error || latest?.current?.playbackError || "";
+  const hasError = Boolean(playbackError);
   const isPlaying = Boolean(
-    playback.displayConnected && !playback.paused && !playback.displayBlocked && playback.displayPlaying
+    !hasError && playback.displayConnected && !playback.paused && !playback.displayBlocked && playback.displayPlaying
   );
 
   card.classList.toggle("is-playing", isPlaying);
-  card.classList.toggle("is-paused", Boolean(playback.paused));
+  card.classList.toggle("is-paused", Boolean(playback.paused) && !hasError);
+  card.classList.toggle("is-error", hasError);
 
   if (artState) {
-    artState.textContent = playback.paused ? "Dijeda" : isPlaying ? "Diputar" : "Menyiapkan";
+    artState.textContent = hasError
+      ? "Gagal Diputar"
+      : playback.paused
+        ? "Dijeda"
+        : isPlaying
+          ? "Diputar"
+          : "Menyiapkan";
   }
 
   if (seek && duration > 0) {
@@ -839,8 +1156,20 @@ function updatePlayerUI(playback) {
     pauseBtn.setAttribute("aria-pressed", String(Boolean(playback.paused)));
   }
   for (const btn of card.querySelectorAll("[data-player-control]")) {
-    btn.disabled = !playback.displayConnected;
-    btn.title = playback.displayConnected ? "" : "Layar TV tidak terhubung";
+    const isScrubControl =
+      btn.hasAttribute("data-player-seek") ||
+      btn.hasAttribute("data-player-back") ||
+      btn.hasAttribute("data-player-forward");
+    if (!playback.displayConnected) {
+      btn.disabled = true;
+      btn.title = "Layar TV tidak terhubung";
+    } else if (hasError && isScrubControl) {
+      btn.disabled = true;
+      btn.title = "Tekan Coba Putar Lagi terlebih dahulu";
+    } else {
+      btn.disabled = false;
+      btn.title = "";
+    }
   }
   if (volume && !volumeInteracting) {
     volume.value = String(playback.volume ?? 100);
@@ -879,7 +1208,7 @@ async function postPlayback(action, body = {}, successMessage = "") {
 function seekRelative(delta) {
   const playback = latest?.playback;
   const duration = Number(latest?.current?.duration) || 0;
-  if (!playback || !latest?.current) return;
+  if (!playback || !latest?.current || latest.current.playbackError || playback.error) return;
   const target = Math.max(0, Math.min(duration || Number.MAX_SAFE_INTEGER, (Number(playback.position) || 0) + delta));
   void postPlayback("seek", { position: target });
 }
@@ -1189,6 +1518,8 @@ function renderBgmSettings(state, { forceList = false } = {}) {
 
 function render(state) {
   syncDynamicTables(state);
+  updateTablePickerBadges(state);
+  updateTableRecapNotice(state);
   renderDisplayPrefs(state);
   renderSettings(state);
   updateDisplayActivateUI(state);
@@ -1222,8 +1553,10 @@ function renderNow(state) {
   const current = state.current;
   const intro = !current ? state.intro : null;
   const upcoming = getUpcomingSlot(state);
+  const { connected: tvConnected, blocked: tvBlocked } = getDisplayHealth(state);
+  const tvReady = tvConnected && !tvBlocked;
   if (els.playNext) {
-    const showStart = !current && !intro && Boolean(upcoming);
+    const showStart = !current && !intro && Boolean(upcoming) && tvReady;
     els.playNext.hidden = !showStart;
     els.playNext.disabled = !showStart || !upcoming?.ready;
     if (showStart && upcoming) {
@@ -1354,8 +1687,8 @@ function renderNow(state) {
       `;
     }
 
-    const { connected: tvConnected, blocked: tvBlocked } = getDisplayHealth(state);
-    const idleKey = `idle:${playingBgm?.id || ""}|${playingBgm?.title || ""}|${tracks.length}|${readyTracks.length}|${bgm.pausedByQueue ? 1 : 0}|${Number(bgm.position) > 1 ? 1 : 0}|${bgm.enabled ? 1 : 0}|${tvConnected ? 1 : 0}|${tvBlocked ? 1 : 0}`;
+    const upcomingState = upcoming ? (upcoming.ready ? "ready" : "prep") : "none";
+    const idleKey = `idle:${playingBgm?.id || ""}|${playingBgm?.title || ""}|${tracks.length}|${readyTracks.length}|${bgm.pausedByQueue ? 1 : 0}|${Number(bgm.position) > 1 ? 1 : 0}|${bgm.enabled ? 1 : 0}|${tvConnected ? 1 : 0}|${tvBlocked ? 1 : 0}|${upcomingState}`;
     if (nowCardKey === idleKey && els.nowCard.querySelector(".now-empty-stack")) {
       return;
     }
@@ -1368,14 +1701,22 @@ function renderNow(state) {
         </div>
       `
       : "";
+    const idleTitle = upcoming && !tvReady
+      ? (upcoming.ready ? "Lagu siap · Menunggu Layar TV" : "Menyiapkan lagu · Menunggu Layar TV")
+      : "Belum ada lagu diputar";
+    const idleSub = upcoming && !tvReady
+      ? (!tvConnected
+          ? "Hitungan mundur dan lagu baru dimulai setelah Layar TV terhubung"
+          : "Aktifkan suara Layar TV agar hitungan mundur dapat dimulai")
+      : "Buat tiket di panel kiri. Lagu diputar otomatis setelah siap";
 
     els.nowCard.innerHTML = `
       <div class="now-empty-stack">
         <div class="now-empty">
           <div class="now-empty-art" aria-hidden="true">${ICONS.play}</div>
           <div class="now-empty-copy">
-            <strong>Belum Ada Lagu Diputar</strong>
-            <span>Buat tiket di panel kiri. Lagu diputar otomatis setelah siap</span>
+            <strong>${idleTitle}</strong>
+            <span>${idleSub}</span>
           </div>
         </div>
         ${tvAlertHtml}
@@ -1389,7 +1730,8 @@ function renderNow(state) {
     .find((ticket) => ticket.id === current.ticketId)
     ?.slots?.find((slot) => slot.slotNo === current.slotNo);
   const replacing = currentSlot?.pending || null;
-  const key = `${current.ticketId}:${current.slotNo}:${current.videoId}${
+  const playbackError = current.playbackError || "";
+  const key = `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt || ""}:${playbackError}${
     replacing ? `:pending:${replacing.videoId || replacing.title || ""}` : ""
   }`;
   if (key === nowCardKey && els.nowCard.querySelector(".now-active")) {
@@ -1434,6 +1776,19 @@ function renderNow(state) {
               <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
             </div>
           </div>
+          ${playbackError ? `
+          <div class="now-error-box" role="alert">
+            <div class="now-error-copy">
+              <strong>Video gagal diputar · Antrian ditahan</strong>
+              <p>${escapeHtml(friendlyPlaybackError(playbackError))}</p>
+            </div>
+            <div class="now-error-actions">
+              <button class="btn primary small" type="button" data-player-retry>${ICONS.restart}<span>Coba Putar Lagi</span></button>
+              <button class="btn small deck-btn" type="button" data-action="replace-search" data-ticket="${current.ticketId}" data-slot="${current.slotNo}"${replacing ? " disabled" : ""}>${ICONS.search}<span>Cari Versi Lain</span></button>
+              <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
+            </div>
+          </div>
+          ` : ""}
           ${replacing ? '<p class="replace-note">Lagu pengganti sedang disiapkan. Lagu ini tetap diputar sampai pengganti siap, lalu langsung diganti.</p>' : ""}
           <div class="player-scrubber">
             <input class="custom-slider" type="range" min="0" max="${Math.max(0, Math.floor(current.duration || 0))}" step="1" value="0"
@@ -1503,6 +1858,13 @@ function slotStatusText(ticket, slot) {
   return SLOT_STATUS[slot.status] || slot.status;
 }
 
+function canRetrySlot(ticket, slot) {
+  if (!["waiting", "playing"].includes(ticket.status)) return false;
+  if (slot.status !== "failed") return false;
+  if (slot.pending) return false;
+  return Boolean(slot.videoId);
+}
+
 function canReplace(ticket, slot) {
   if (["done", "no_show", "void"].includes(ticket.status)) return false;
   if (["played", "skipped", "removed"].includes(slot.status)) return false;
@@ -1531,6 +1893,9 @@ function renderSlot(ticket, slot) {
     status,
   ].filter(Boolean).join(" · ");
   const error = slot.pending?.error || slot.error || slot.lastError;
+  const retryButton = canRetrySlot(ticket, slot)
+    ? `<button class="btn small primary" type="button" data-action="retry-slot" data-ticket="${ticket.id}" data-slot="${slot.slotNo}">Coba Lagi</button>`
+    : "";
   const replaceButton = canReplace(ticket, slot)
     ? `<button class="btn small ghost" type="button" data-action="replace" data-ticket="${ticket.id}" data-slot="${slot.slotNo}">Ganti</button>`
     : "";
@@ -1549,7 +1914,7 @@ function renderSlot(ticket, slot) {
         </div>
         ${error ? `<div class="slot-meta slot-error">${escapeHtml(error)}</div>` : ""}
       </div>
-      <div class="slot-actions">${replaceButton}${removeButton}</div>
+      <div class="slot-actions">${retryButton}${replaceButton}${removeButton}</div>
     </div>
   `;
 }
@@ -2253,6 +2618,10 @@ function renderRecapCardHtml(group) {
           const meta = [`#${padNumber(song.ticketNumber)}`, time || null, dur || null]
             .filter(Boolean)
             .join(" · ");
+          const replayBtn =
+            !group.closed && song.videoId
+              ? `<button class="recap-link-btn recap-replay-btn" type="button" data-replay-video="${escapeHtml(song.videoId)}" data-replay-label="${escapeHtml(group.label)}" data-replay-title="${escapeHtml(song.title)}" data-replay-status="${escapeHtml(song.status)}" title="Putar ulang ${escapeHtml(song.title)} untuk ${escapeHtml(group.label)}">Putar Lagi</button>`
+              : "";
           return `
             <li class="recap-song-row">
               <span class="recap-song-num">${String(idx + 1).padStart(2, "0")}</span>
@@ -2260,10 +2629,13 @@ function renderRecapCardHtml(group) {
                 <span class="recap-song-title">${escapeHtml(song.title)}</span>
                 <span class="recap-song-meta">${escapeHtml(meta)}</span>
               </div>
-              <span class="recap-status ${st.cls}">
-                <span class="recap-status-dot" aria-hidden="true"></span>
-                <span>${escapeHtml(st.text)}</span>
-              </span>
+              <div class="recap-song-end">
+                <span class="recap-status ${st.cls}">
+                  <span class="recap-status-dot" aria-hidden="true"></span>
+                  <span>${escapeHtml(st.text)}</span>
+                </span>
+                ${replayBtn}
+              </div>
             </li>
           `;
         })
@@ -2654,6 +3026,40 @@ if (els.historyList) {
       return;
     }
 
+    const replayBtn = event.target.closest("[data-replay-video]");
+    if (replayBtn && latest) {
+      const videoId = replayBtn.dataset.replayVideo || "";
+      const label = replayBtn.dataset.replayLabel || "";
+      const title = replayBtn.dataset.replayTitle || "lagu ini";
+      const status = replayBtn.dataset.replayStatus || "";
+      if (!videoId || !label) return;
+      const isPriority = status === "failed" || status === "skipped";
+      const ok = await openConfirm({
+        title: "Putar ulang lagu ini?",
+        message: isPriority
+          ? `"${title}" untuk ${label} akan masuk ke antrian paling depan.`
+          : `"${title}" akan masuk lagi ke antrian untuk ${label}.`,
+        confirmLabel: "Ya, Putar Lagi",
+        cancelLabel: "Batal",
+      });
+      if (!ok) return;
+      replayBtn.disabled = true;
+      try {
+        await post("/api/tickets", { label, songs: [videoId], priority: isPriority });
+        toast(
+          isPriority
+            ? `${label}: lagu masuk ke antrian paling depan`
+            : `${label}: lagu masuk kembali ke antrian`,
+        );
+        activateTab("queue");
+      } catch (error) {
+        toast(error?.message || "Gagal memasukkan ulang lagu.", true);
+      } finally {
+        if (replayBtn.isConnected) replayBtn.disabled = false;
+      }
+      return;
+    }
+
     const closeBtn = event.target.closest("[data-close-recap-table]");
     if (closeBtn && latest) {
       const label = closeBtn.dataset.closeRecapTable || "";
@@ -2740,7 +3146,7 @@ function renderEvents(state) {
   els.eventList.innerHTML = html;
 }
 
-function openReplace(ticketId, slotNo) {
+function openReplace(ticketId, slotNo, { prefillQuery = "", autoSearch = false } = {}) {
   const ticket = latest?.queue.find((item) => item.id === ticketId)
     || latest?.history.find((item) => item.id === ticketId);
   if (!ticket) return;
@@ -2754,9 +3160,13 @@ function openReplace(ticketId, slotNo) {
     (isPlaying
       ? " · Sedang diputar. Lagu lama tetap jalan sampai pengganti siap, lalu langsung diganti tanpa pindah nomor antrian."
       : "");
-  els.replaceUrl.value = "";
+  els.replaceUrl.value = prefillQuery || "";
   delete els.replaceUrl.dataset.videoId;
   els.replaceDialog.showModal();
+  if (autoSearch) {
+    openSearch("replace");
+    return;
+  }
   els.replaceUrl.focus();
 }
 
@@ -4507,13 +4917,39 @@ els.form.addEventListener("submit", async (event) => {
     return;
   }
 
+  let startNewTableSession = false;
+  const openRecap = findOpenTableRecap(label);
+  if (openRecap) {
+    if (openRecap.activeCount === 0 && tableRecapDecision === "new") {
+      startNewTableSession = true;
+    } else if (tableRecapDecision === "same") {
+      startNewTableSession = false;
+    } else {
+      const choice = await openTableRecapDialog(openRecap);
+      if (choice === "cancel") {
+        if (els.label.hidden) {
+          els.tablePicker.querySelector(".table-choice.is-selected, .table-choice")?.focus();
+        } else {
+          els.label.focus();
+        }
+        return;
+      }
+      startNewTableSession = choice === "new";
+    }
+  }
+
   els.issueButton.disabled = true;
   els.issueButton.textContent = "Mengirim...";
   try {
-    await post("/api/tickets", { label, songs });
+    const res = await post("/api/tickets", { label, songs, startNewTableSession });
+    tableRecapDecision = null;
     els.form.reset();
     els.song1.focus();
-    toast("Tiket diterbitkan. Lagu sedang disiapkan.");
+    toast(
+      res?.separatedPreviousSession
+        ? `Catatan lama ${label} dipisahkan. Tiket tamu baru diterbitkan.`
+        : `Tiket ${label} diterbitkan`,
+    );
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -4612,6 +5048,17 @@ els.nowCard.addEventListener("click", (event) => {
     confirmRestart();
     return;
   }
+  const retryBtn = event.target.closest("[data-player-retry]");
+  if (retryBtn) {
+    retryBtn.disabled = true;
+    void post("/api/play/retry", {})
+      .then(() => toast("Memuat ulang lagu di layar TV"))
+      .catch((error) => toast(error.message, true))
+      .finally(() => {
+        if (retryBtn.isConnected) retryBtn.disabled = false;
+      });
+    return;
+  }
   if (event.target.closest("[data-player-vol-down]")) {
     stepTvVolume(-10);
     return;
@@ -4665,7 +5112,7 @@ els.nowCard.addEventListener("change", (event) => {
     scrubbing = true;
     void postPlayback("seek", { position: pos }).finally(() => {
       scrubbing = false;
-      if (latest) updatePlayerUI(latest);
+      if (latest?.playback) updatePlayerUI(latest.playback);
     });
     return;
   }
@@ -4708,6 +5155,33 @@ document.addEventListener("click", async (event) => {
   try {
     if (action === "replace") {
       openReplace(ticketId, Number(button.dataset.slot));
+      return;
+    }
+
+    if (action === "replace-search") {
+      const slotNo = Number(button.dataset.slot);
+      const currentTitle =
+        latest?.current?.ticketId === ticketId && latest.current.slotNo === slotNo
+          ? latest.current.title
+          : latest?.queue
+              ?.find((item) => item.id === ticketId)
+              ?.slots?.find((item) => item.slotNo === slotNo)?.title;
+      openReplace(ticketId, slotNo, {
+        prefillQuery: cleanSearchSeedFromTitle(currentTitle),
+        autoSearch: true,
+      });
+      return;
+    }
+
+    if (action === "retry-slot") {
+      const slotNo = Number(button.dataset.slot);
+      button.disabled = true;
+      try {
+        await post(`/api/tickets/${encodeURIComponent(ticketId)}/slots/${encodeURIComponent(slotNo)}/retry`, {});
+        toast("Menyiapkan ulang lagu");
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
       return;
     }
 
