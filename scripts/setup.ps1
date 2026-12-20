@@ -14,6 +14,9 @@ param(
   [switch]$SkipBrowser,
   [switch]$InstallBrowser,
   [switch]$BrowserOnly,
+  [switch]$MpvOnly,
+  [switch]$InstallMpv,
+  [switch]$ForceMpv,
   [switch]$Quiet
 )
 
@@ -287,6 +290,118 @@ function Install-PortableBrowser {
   Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Find-MpvExe {
+  $localMpv = Join-Path $root "tools\mpv\mpv.exe"
+  if (Test-NonEmptyFile $localMpv) { return $localMpv }
+  $cmd = Get-Command mpv -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source -and (Test-NonEmptyFile $cmd.Source)) { return $cmd.Source }
+  return $null
+}
+
+function Test-MpvWorks($exePath) {
+  if (-not (Test-NonEmptyFile $exePath)) { return $false }
+  & cmd /c "`"$exePath`" --version >nul 2>nul"
+  return ($LASTEXITCODE -eq 0)
+}
+
+function Expand-7zArchive($archivePath, $destDir) {
+  if (Test-Path -LiteralPath $destDir) { Remove-Item -LiteralPath $destDir -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+
+  $sevenZ = Get-Command 7z -ErrorAction SilentlyContinue
+  if ($sevenZ) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+      & $sevenZ.Source x "-o$destDir" -y $archivePath | Out-Null
+      if ($LASTEXITCODE -eq 0) { return }
+    } finally {
+      $ErrorActionPreference = $prev
+    }
+  }
+
+  $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+  if ($tar) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+      & $tar.Source -xf $archivePath -C $destDir
+      if ($LASTEXITCODE -eq 0) { return }
+    } finally {
+      $ErrorActionPreference = $prev
+    }
+  }
+
+  $sevenZr = Join-Path $env:TEMP "karist-7zr.exe"
+  if (-not (Test-NonEmptyFile $sevenZr)) {
+    Write-Host "Mengunduh alat ekstraksi ringan (7zr.exe)..." -ForegroundColor Cyan
+    Download-File "https://www.7-zip.org/a/7zr.exe" $sevenZr
+  }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $sevenZr x "-o$destDir" -y $archivePath | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      throw "Gagal mengekstrak arsip 7z (exit code $LASTEXITCODE)."
+    }
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Install-PortableMpv {
+  Write-Step "Menyiapkan Native Player portabel (mpv ke tools\mpv\)..."
+  $prevProgress = $ProgressPreference
+  $ProgressPreference = "SilentlyContinue"
+  try {
+    $release = Invoke-RestMethod `
+      -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" `
+      -Headers @{ "User-Agent" = "Karist-Setup" }
+  } finally {
+    $ProgressPreference = $prevProgress
+  }
+
+  $is64 = [Environment]::Is64BitOperatingSystem
+  $asset = $null
+  if ($is64) {
+    $asset = $release.assets | Where-Object { $_.name -match '^mpv-x86_64-(?!v3).*\.7z$' } | Select-Object -First 1
+    if (-not $asset) {
+      $asset = $release.assets | Where-Object { $_.name -match '^mpv-x86_64-.*\.7z$' } | Select-Object -First 1
+    }
+  } else {
+    $asset = $release.assets | Where-Object { $_.name -match '^mpv-i686-.*\.7z$' } | Select-Object -First 1
+  }
+  if (-not $asset -or -not $asset.browser_download_url) {
+    throw "Arsip mpv Windows tidak ditemukan di GitHub Releases (shinchiro/mpv-winbuild-cmake)."
+  }
+
+  $archiveDest = Join-Path $env:TEMP $asset.name
+  $extractDir = Join-Path $env:TEMP "karist-mpv-extract"
+  $targetDir = Join-Path $root "tools\mpv"
+  $sizeMb = [math]::Round($asset.size / 1MB, 1)
+  Write-Host "Mengunduh $($asset.name) (~$sizeMb MB)..."
+
+  try {
+    Download-File $asset.browser_download_url $archiveDest
+    Write-Host "Mengekstrak mpv ke tools\mpv\..."
+    Expand-7zArchive $archiveDest $extractDir
+    $mpvExe = Get-ChildItem -LiteralPath $extractDir -Recurse -Filter "mpv.exe" | Select-Object -First 1
+    if (-not $mpvExe) {
+      throw "mpv.exe tidak ditemukan di dalam arsip yang diunduh."
+    }
+    if (Test-Path -LiteralPath $targetDir) { Remove-Item -LiteralPath $targetDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+    Copy-Item (Join-Path $mpvExe.DirectoryName "*") $targetDir -Recurse -Force
+    $installedExe = Join-Path $targetDir "mpv.exe"
+    if (-not (Test-MpvWorks $installedExe)) {
+      throw "mpv.exe gagal dijalankan setelah ekstraksi."
+    }
+  } finally {
+    Remove-Item -LiteralPath $archiveDest -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Test-NpmDepsInstalled {
   $pkgPath = Join-Path $root "package.json"
   if (-not (Test-Path $pkgPath)) { return $true }
@@ -330,6 +445,24 @@ $hasYtdlp = Test-NonEmptyFile $ytdlpExe
 $localBrowserExe = Join-Path $root "tools\browser\chrome.exe"
 $hasBrowser = Test-NonEmptyFile $localBrowserExe
 $sysBrowser = Find-SystemChromium
+$mpvExeFound = Find-MpvExe
+$hasMpv = [bool]($mpvExeFound -and (Test-MpvWorks $mpvExeFound))
+
+if ($MpvOnly) {
+  if ($hasMpv -and -not $ForceMpv) {
+    Write-Step "Native Player (mpv) sudah tersedia: $mpvExeFound"
+    exit 0
+  }
+  try {
+    Install-PortableMpv
+    $installedMpv = Join-Path $root "tools\mpv\mpv.exe"
+    Write-Step "Native Player (mpv) siap di $installedMpv"
+    exit 0
+  } catch {
+    Write-Host "Gagal menyiapkan Native Player (mpv): $($_.Exception.Message)" -ForegroundColor Yellow
+    exit 1
+  }
+}
 
 if ($BrowserOnly) {
   if ($hasBrowser) {
@@ -375,7 +508,8 @@ if (-not $Quiet) {
     @{ Name = "Node.js"; Ok = $hasNode; Skip = $false; Optional = $false; Detail = $nodeDetail },
     @{ Name = "ffmpeg"; Ok = $hasFfmpeg; Skip = $false; Optional = $false; Detail = $ffmpegDetail },
     @{ Name = "yt-dlp.exe"; Ok = $hasYtdlp; Skip = $false; Optional = $false; Detail = $(if ($hasYtdlp) { "tools\yt-dlp.exe" } else { "" }) },
-    @{ Name = "Browser ringan portabel (Ungoogled Chromium)"; Ok = $hasBrowser; Skip = [bool]$SkipBrowser; Optional = $true; Detail = $browserDetail }
+    @{ Name = "Browser ringan portabel (Ungoogled Chromium)"; Ok = $hasBrowser; Skip = [bool]$SkipBrowser; Optional = $true; Detail = $browserDetail },
+    @{ Name = "Native Player mpv (opsional, hemat RAM)"; Ok = $hasMpv; Skip = (-not [bool]$InstallMpv); Optional = $true; Detail = $(if ($hasMpv) { $mpvExeFound } else { "opsional, khusus PC RAM kecil" }) }
   )
   foreach ($item in $items) {
     $suffix = if ($item.Detail) { " ($($item.Detail))" } else { "" }
@@ -490,6 +624,17 @@ if ($hasBrowser) {
     } else {
       Write-Host "Browser ringan portabel tidak diunduh (bisa dipasang kapan saja lewat 1-setup.bat)." -ForegroundColor Yellow
     }
+  }
+}
+
+# 4b. Native Player mpv (opsional, hanya dipasang jika diminta lewat -InstallMpv atau -MpvOnly)
+if ($InstallMpv -and (-not $hasMpv -or $ForceMpv)) {
+  try {
+    Install-PortableMpv
+    $hasMpv = $true
+    Write-Step "Native Player (mpv) terpasang di tools\mpv\."
+  } catch {
+    Write-Host "Gagal mengunduh Native Player (mpv): $($_.Exception.Message). Mode Browser tetap bisa dipakai." -ForegroundColor Yellow
   }
 }
 
