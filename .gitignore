@@ -6,6 +6,7 @@ tools/*.exe
 tools/ffmpeg/
 tools/node/
 tools/browser/
+tools/mpv/
 tools/test.mp4
 *.log
 .DS_Store
