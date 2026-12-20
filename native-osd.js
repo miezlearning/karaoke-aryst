@@ -349,17 +349,15 @@ export function buildIntroOverlay(intro) {
     assText(1824, 70, 6, formatClock(), { size: 30, color: C_MUTED, bold: false }),
     assRect(96, 124, 1728, 1, C_HAIRLINE, "00"),
 
-    // Left asymmetric callout column
-    assText(112, 272, 4, kicker, { size: 30, color: C_MUTED, bold: false }),
-    // Quiet ticket chip beside giant table label
-    assRoundedRect(112, 344, 168, 80, 14, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-    assText(196, 384, 5, numStr, { size: 46, color: C_TEXT, bold: true }),
-    assText(312, 384, 4, labelStr, { size: 112, color: C_TEXT, bold: true }),
+    // Left asymmetric callout column (clear 3-step typographic hierarchy, zero pills)
+    assText(112, 244, 4, kicker, { size: 28, color: C_MUTED, bold: false }),
+    assText(112, 344, 4, labelStr, { size: 132, color: C_TEXT, bold: true }),
+    assText(112, 448, 4, `Antrian #${numStr}`, { size: 48, color: C_TEXT, alpha: "24", bold: false }),
     // Quiet divider
-    assRect(112, 504, 880, 1, C_HAIRLINE, "00"),
+    assRect(112, 520, 880, 1, C_HAIRLINE, "00"),
     // Song title + calm cue
-    assText(112, 608, 4, titleLines, { size: 54, color: C_TEXT, bold: true }),
-    assText(112, 744, 4, "Silakan menuju ke mic, lagu segera dimulai", { size: 28, color: C_MUTED, bold: false }),
+    assText(112, 624, 4, titleLines, { size: 54, color: C_TEXT, bold: true }),
+    assText(112, 756, 4, "Silakan menuju ke mic, lagu segera dimulai", { size: 28, color: C_MUTED, bold: false }),
 
     // Right focal moment: matte circular plinth + single electric-lime countdown arc
     assCircle(1488, 560, 240, C_SURFACE, "00", C_HAIRLINE, 1),
@@ -394,10 +392,9 @@ export function buildIdleOverlay({ bgm, nextUp, queueCount = 0, tick = 0 } = {})
   if (nextUp) {
     lines.push(
       assText(112, 676, 4, "Antrian berikutnya", { size: 24, color: C_DIM, bold: false }),
-      assRoundedRect(112, 720, 112, 56, 10, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-      assText(168, 748, 5, padTicket(nextUp.number), { size: 30, color: C_TEXT, bold: true }),
-      assText(248, 748, 4, truncate(nextUp.label || "Meja", 20), { size: 42, color: C_TEXT, bold: true }),
-      assText(112, 824, 4, truncate(nextUp.title || "Menyiapkan lagu berikutnya", 44), { size: 28, color: C_MUTED, bold: false }),
+      assText(112, 740, 4, truncate(nextUp.label || "Meja", 20), { size: 48, color: C_TEXT, bold: true }),
+      assText(112, 796, 4, `Antrian #${padTicket(nextUp.number)}`, { size: 32, color: C_MUTED, bold: false }),
+      assText(112, 852, 4, truncate(nextUp.title || "Menyiapkan lagu berikutnya", 44), { size: 26, color: C_DIM, bold: false }),
     );
   } else {
     lines.push(
