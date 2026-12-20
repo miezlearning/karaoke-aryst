@@ -1,7 +1,17 @@
 import fs from "node:fs";
-import path from "node:path";
 import net from "node:net";
+import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
+import {
+  buildBellOverlay,
+  buildDockOverlay,
+  buildErrorOverlay,
+  buildIdleOverlay,
+  buildIntroOverlay,
+  buildPauseOverlay,
+  buildSearchOverlay,
+  ensureChimeWav,
+} from "./native-osd.js";
 
 function isNonEmptyFile(filePath) {
   if (!filePath) return false;
@@ -12,7 +22,83 @@ function isNonEmptyFile(filePath) {
   }
 }
 
-export function findMpvBinary(toolsDir) {
+const MPV_SCAN_SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".cache",
+  "temp",
+  "$recycle.bin",
+  "windows",
+  "microsoft",
+  "google",
+  "chromium",
+  "bravesoftware",
+  "mozilla",
+  "npm-cache",
+  "cache",
+  "system volume information",
+]);
+
+function readSavedMpvPath(dataDir) {
+  if (!dataDir) return null;
+  const file = path.join(dataDir, ".mpv-path");
+  try {
+    if (!fs.existsSync(file)) return null;
+    const line = String(fs.readFileSync(file, "utf8"))
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find(Boolean);
+    return line && isNonEmptyFile(line) ? line : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveMpvPath(dataDir, exePath) {
+  if (!dataDir || !exePath) return;
+  try {
+    if (!fs.existsSync(dataDir)) return;
+    fs.writeFileSync(path.join(dataDir, ".mpv-path"), `${exePath}\n`, "utf8");
+  } catch {
+    // Abaikan jika folder data tidak bisa ditulis.
+  }
+}
+
+function scanForMpvExe(rootDir, maxDepth = 4, exeName = "mpv.exe") {
+  if (!rootDir) return null;
+  try {
+    if (!fs.existsSync(rootDir)) return null;
+  } catch {
+    return null;
+  }
+  const targetLower = exeName.toLowerCase();
+  const stack = [{ dir: rootDir, depth: 0 }];
+  while (stack.length) {
+    const { dir, depth } = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const name = entry.name;
+      const full = path.join(dir, name);
+      if (entry.isFile() && name.toLowerCase() === targetLower && isNonEmptyFile(full)) {
+        return full;
+      }
+    }
+    if (depth >= maxDepth) continue;
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (MPV_SCAN_SKIP_DIRS.has(entry.name.toLowerCase())) continue;
+      stack.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
+    }
+  }
+  return null;
+}
+
+export function findMpvBinary(toolsDir, dataDir = null) {
   const envPath = String(process.env.MPV_PATH || "").trim();
   if (envPath) {
     if (isNonEmptyFile(envPath)) {
@@ -22,16 +108,35 @@ export function findMpvBinary(toolsDir) {
   }
 
   const exeName = process.platform === "win32" ? "mpv.exe" : "mpv";
+
+  // 1. Path tersimpan di data\.mpv-path
+  const saved = readSavedMpvPath(dataDir);
+  if (saved && verifyMpvBinary(saved).ok) {
+    return { exe: saved, source: "saved" };
+  }
+
+  // 2. Folder portabel tools\mpv\ dan subfolder langsung tools\*\mpv.exe
   if (toolsDir) {
     const portable = path.join(toolsDir, "mpv", exeName);
-    if (isNonEmptyFile(portable)) {
+    if (isNonEmptyFile(portable) && verifyMpvBinary(portable).ok) {
       return { exe: portable, source: "portable" };
+    }
+    const inTools = scanForMpvExe(toolsDir, 2, exeName);
+    if (inTools && verifyMpvBinary(inTools).ok) {
+      return { exe: inTools, source: "portable" };
     }
   }
 
+  const rememberAndReturn = (exe, source) => {
+    if (!verifyMpvBinary(exe).ok) return null;
+    saveMpvPath(dataDir, exe);
+    return { exe, source };
+  };
+
+  // 3. PATH sistem (where / which)
   try {
     const cmd = process.platform === "win32" ? "where" : "which";
-    const out = execFileSync(cmd, [process.platform === "win32" ? "mpv" : "mpv"], {
+    const out = execFileSync(cmd, ["mpv"], {
       windowsHide: true,
       encoding: "utf8",
       timeout: 3000,
@@ -41,11 +146,77 @@ export function findMpvBinary(toolsDir) {
       .map((line) => line.trim())
       .find(Boolean);
     if (first && isNonEmptyFile(first)) {
-      return { exe: first, source: "path" };
+      const hit = rememberAndReturn(first, "path");
+      if (hit) return hit;
     }
   } catch {
     // mpv tidak ditemukan di PATH.
   }
+
+  if (process.platform !== "win32") return null;
+
+  const userProfile = process.env.USERPROFILE || "";
+  const localAppData = process.env.LOCALAPPDATA || "";
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
+  const pf86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+
+  // 4. Cek lokasi instalasi umum secara instan
+  const directCandidates = [
+    "C:\\mpv\\mpv.exe",
+    "D:\\mpv\\mpv.exe",
+    "E:\\mpv\\mpv.exe",
+    path.join(pf, "mpv", "mpv.exe"),
+    path.join(pf86, "mpv", "mpv.exe"),
+    path.join(pf, "mpv.net", "mpv.exe"),
+    localAppData ? path.join(localAppData, "Programs", "mpv", "mpv.exe") : "",
+    localAppData ? path.join(localAppData, "mpv", "mpv.exe") : "",
+    userProfile ? path.join(userProfile, "scoop", "shims", "mpv.exe") : "",
+    userProfile ? path.join(userProfile, "scoop", "apps", "mpv", "current", "mpv.exe") : "",
+    "C:\\ProgramData\\chocolatey\\bin\\mpv.exe",
+  ].filter(Boolean);
+
+  for (const candidate of directCandidates) {
+    if (isNonEmptyFile(candidate)) {
+      const hit = rememberAndReturn(candidate, "detected");
+      if (hit) return hit;
+    }
+  }
+
+  // 5. Pindai cepat folder pengguna (Downloads, Desktop, Documents, WinGet, Programs)
+  const scanRoots = [
+    userProfile ? path.join(userProfile, "Downloads") : "",
+    userProfile ? path.join(userProfile, "Desktop") : "",
+    userProfile ? path.join(userProfile, "Documents") : "",
+    localAppData ? path.join(localAppData, "Programs") : "",
+    localAppData ? path.join(localAppData, "Microsoft", "WinGet", "Packages") : "",
+  ].filter(Boolean);
+
+  for (const root of scanRoots) {
+    const found = scanForMpvExe(root, 4, exeName);
+    if (found) {
+      const hit = rememberAndReturn(found, "detected");
+      if (hit) return hit;
+    }
+  }
+
+  // 6. Cek subfolder bertema *mpv* di Program Files dan root drive
+  for (const parent of [pf, pf86, "C:\\", "D:\\", "E:\\"]) {
+    let entries;
+    try {
+      entries = fs.readdirSync(parent, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/mpv/i.test(entry.name)) continue;
+      const found = scanForMpvExe(path.join(parent, entry.name), 3, exeName);
+      if (found) {
+        const hit = rememberAndReturn(found, "detected");
+        if (hit) return hit;
+      }
+    }
+  }
+
   return null;
 }
 
@@ -54,7 +225,7 @@ export function verifyMpvBinary(exePath) {
     return { ok: false, error: `File mpv tidak ditemukan atau kosong: ${exePath || "-"}` };
   }
   try {
-    const out = execFileSync(exePath, ["--version"], {
+    const out = execFileSync(exePath, ["--no-config", "--version"], {
       windowsHide: true,
       encoding: "utf8",
       timeout: 4000,
@@ -101,12 +272,38 @@ export function createNativePlayer({
   let lastPaused = null;
   let lastProgressSentAt = 0;
   let lastBgmProgressSentAt = 0;
+
   let introTimer = null;
+  let idleTimer = null;
+  let bellTimer = null;
+  let idleTick = 0;
+  let lastSnapshot = null;
+  let lastNextUpKey = "";
+  let nextUpChangedAt = 0;
+  let currentLivePos = 0;
+  let bgmLivePos = 0;
+
+  const overlayCache = new Map();
+  const pendingReplies = new Map();
 
   function clearIntroTimer() {
     if (introTimer) {
       clearInterval(introTimer);
       introTimer = null;
+    }
+  }
+
+  function clearIdleTimer() {
+    if (idleTimer) {
+      clearInterval(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function clearBellTimer() {
+    if (bellTimer) {
+      clearTimeout(bellTimer);
+      bellTimer = null;
     }
   }
 
@@ -121,13 +318,72 @@ export function createNativePlayer({
     }
   }
 
-  function showOsd(text, ms = 4000) {
-    if (!text) return;
-    sendCommand(["show-text", String(text), Math.max(500, Math.round(ms))]);
+  function sendCommandAsync(command, timeoutMs = 4000) {
+    if (!connected || !socket || socket.destroyed) {
+      return Promise.reject(new Error("mpv belum terhubung"));
+    }
+    const id = reqSeq++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingReplies.delete(id);
+        reject(new Error("mpv IPC timeout"));
+      }, timeoutMs);
+      pendingReplies.set(id, { resolve, reject, timer });
+      try {
+        socket.write(JSON.stringify({ command, request_id: id }) + "\n");
+      } catch (err) {
+        clearTimeout(timer);
+        pendingReplies.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  function setOverlay(id, assData, z = 0) {
+    if (!connected) return;
+    if (!assData) {
+      clearOverlay(id);
+      return;
+    }
+    if (overlayCache.get(id) === assData) return;
+    overlayCache.set(id, assData);
+    sendCommand({
+      name: "osd-overlay",
+      id,
+      format: "ass-events",
+      data: assData,
+      res_x: 1920,
+      res_y: 1080,
+      z,
+    });
+  }
+
+  function clearOverlay(id) {
+    if (!connected) return;
+    if (!overlayCache.has(id)) return;
+    overlayCache.delete(id);
+    sendCommand({
+      name: "osd-overlay",
+      id,
+      format: "none",
+      data: "",
+    });
+  }
+
+  function clearAllTimersAndCache() {
+    clearIntroTimer();
+    clearIdleTimer();
+    clearBellTimer();
+    overlayCache.clear();
+    for (const [id, entry] of pendingReplies) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error("mpv terputus"));
+      pendingReplies.delete(id);
+    }
   }
 
   function resetPlaybackState() {
-    clearIntroTimer();
+    clearAllTimersAndCache();
     activeMode = "idle";
     activeKey = "";
     activeMeta = null;
@@ -137,10 +393,94 @@ export function createNativePlayer({
     lastVolume = null;
     lastMuted = null;
     lastPaused = null;
+    lastSnapshot = null;
+    currentLivePos = 0;
+    bgmLivePos = 0;
+  }
+
+  function shouldShowDock(snap) {
+    const current = snap?.current;
+    if (!current || current.playbackError) return false;
+    const mode = snap?.settings?.tickerMode || "smart";
+    if (mode === "off") return false;
+    if (mode === "always") return true;
+    const duration = Math.max(0, Number(current.duration) || 0);
+    const pos = Math.max(0, Number(currentLivePos) || Number(snap?.playback?.position) || 0);
+    if (snap?.playback?.paused) return true;
+    if (pos <= 15) return true;
+    if (duration > 0 && duration - pos <= 25) return true;
+    if (nextUpChangedAt > 0 && Date.now() - nextUpChangedAt <= 10_000) return true;
+    return false;
+  }
+
+  function updateDockLayer(snap) {
+    if (shouldShowDock(snap)) {
+      const dockAss = buildDockOverlay({
+        current: snap.current,
+        playback: { ...(snap.playback || {}), position: currentLivePos },
+        nextUp: snap.nextUp || null,
+      });
+      setOverlay(2, dockAss, 20);
+    } else {
+      clearOverlay(2);
+    }
+  }
+
+  function startIdleLoop() {
+    if (idleTimer) return;
+    const draw = () => {
+      if (!connected || !lastSnapshot) return;
+      if (lastSnapshot.intro || lastSnapshot.current) {
+        clearIdleTimer();
+        return;
+      }
+      idleTick += 1;
+      const bgmWithPos = lastSnapshot.bgm
+        ? { ...lastSnapshot.bgm, position: bgmLivePos }
+        : null;
+      setOverlay(
+        1,
+        buildIdleOverlay({
+          bgm: bgmWithPos,
+          nextUp: lastSnapshot.nextUp || null,
+          queueCount: lastSnapshot.queueCount || 0,
+          tick: idleTick,
+        }),
+        10,
+      );
+    };
+    draw();
+    idleTimer = setInterval(draw, 500);
+  }
+
+  function startIntroLoop(intro) {
+    clearIdleTimer();
+    clearIntroTimer();
+    const draw = () => {
+      if (!connected || !lastSnapshot?.intro || lastSnapshot.current) {
+        clearIntroTimer();
+        return;
+      }
+      setOverlay(1, buildIntroOverlay(lastSnapshot.intro), 10);
+    };
+    setOverlay(1, buildIntroOverlay(intro), 10);
+    introTimer = setInterval(draw, 150);
   }
 
   function handleMessage(msg) {
     if (!msg || typeof msg !== "object") return;
+
+    if (msg.request_id && pendingReplies.has(msg.request_id)) {
+      const entry = pendingReplies.get(msg.request_id);
+      pendingReplies.delete(msg.request_id);
+      clearTimeout(entry.timer);
+      if (msg.error && msg.error !== "success") {
+        entry.reject(new Error(String(msg.error)));
+      } else {
+        entry.resolve(msg.data);
+      }
+      return;
+    }
 
     if (msg.event === "end-file") {
       const reason = String(msg.reason || "");
@@ -152,6 +492,10 @@ export function createNativePlayer({
 
       const mode = activeMode;
       const meta = activeMeta ? { ...activeMeta } : null;
+      if (mode === "intro") {
+        // Selesai memutar efek suara chime intro; abaikan agar tidak memicu end-file lagu.
+        return;
+      }
       if (reason === "eof") {
         if (mode === "karaoke" && meta) {
           activeMode = "idle";
@@ -186,12 +530,21 @@ export function createNativePlayer({
       const pos = Number(msg.data);
       if (!Number.isFinite(pos) || pos < 0) return;
       const now = Date.now();
-      if (activeMode === "karaoke" && activeMeta && now - lastProgressSentAt >= 800) {
-        lastProgressSentAt = now;
-        onProgress?.({ ...activeMeta }, pos);
-      } else if (activeMode === "bgm" && activeMeta && now - lastBgmProgressSentAt >= 1200) {
-        lastBgmProgressSentAt = now;
-        onBgmProgress?.({ ...activeMeta }, pos);
+      if (activeMode === "karaoke" && activeMeta) {
+        currentLivePos = pos;
+        if (lastSnapshot?.current) {
+          updateDockLayer(lastSnapshot);
+        }
+        if (now - lastProgressSentAt >= 800) {
+          lastProgressSentAt = now;
+          onProgress?.({ ...activeMeta }, pos);
+        }
+      } else if (activeMode === "bgm" && activeMeta) {
+        bgmLivePos = pos;
+        if (now - lastBgmProgressSentAt >= 1200) {
+          lastBgmProgressSentAt = now;
+          onBgmProgress?.({ ...activeMeta }, pos);
+        }
       }
     }
   }
@@ -199,7 +552,6 @@ export function createNativePlayer({
   function handleDisconnected(code) {
     const wasConnected = connected;
     connected = false;
-    clearIntroTimer();
     if (socket) {
       try { socket.destroy(); } catch {}
       socket = null;
@@ -229,7 +581,6 @@ export function createNativePlayer({
         sendCommand(["observe_property", 2, "pause"]);
         sendCommand(["observe_property", 3, "duration"]);
         sendCommand(["observe_property", 4, "core-idle"]);
-        showOsd("Karist Native Player (mpv) siap", 2500);
         onConnected?.();
       });
       sock.on("data", (chunk) => {
@@ -276,14 +627,14 @@ export function createNativePlayer({
     const extraRaw = String(process.env.KARIST_MPV_EXTRA_ARGS || "").trim();
     const extraArgs = extraRaw ? extraRaw.split(/\s+/).filter(Boolean) : [];
     const args = [
+      "--no-config",
       "--idle=yes",
       "--force-window=yes",
       ...(process.env.KARIST_MPV_WINDOWED === "1" ? [] : ["--fs"]),
       "--keep-open=no",
       "--osc=no",
-      "--osd-level=1",
-      "--osd-font-size=38",
-      "--osd-duration=4000",
+      "--osd-bar=no",
+      "--osd-level=0",
       "--title=Karist - Layar TV (Native Player mpv)",
       `--input-ipc-server=${pipePath}`,
       "--cache=yes",
@@ -342,36 +693,60 @@ export function createNativePlayer({
     sendCommand(["stop"]);
   }
 
-  function syncState({ current, intro, bgm, playback } = {}) {
+  function syncState(snapshot = {}) {
     if (!connected) return;
+    lastSnapshot = snapshot;
+    const { current, intro, bgm, playback, searchMirror, settings } = snapshot;
 
+    const nextUpKey = snapshot.nextUp ? `${snapshot.nextUp.number}:${snapshot.nextUp.label}:${snapshot.nextUp.title}` : "";
+    if (nextUpKey && nextUpKey !== lastNextUpKey) {
+      lastNextUpKey = nextUpKey;
+      nextUpChangedAt = Date.now();
+    } else if (!nextUpKey) {
+      lastNextUpKey = "";
+    }
+
+    // Layer 3: Search mirror overlay (works on both idle & active video)
+    if (searchMirror?.active) {
+      setOverlay(3, buildSearchOverlay(searchMirror, Boolean(current && !current.playbackError)), 30);
+    } else {
+      clearOverlay(3);
+    }
+
+    // 1. Intro countdown screen
     if (intro && !current) {
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
+      clearOverlay(2);
       const introKey = `intro:${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
       if (activeKey !== introKey) {
-        clearIntroTimer();
-        if (activeMode === "karaoke" || activeMode === "bgm") issueStop();
+        if (activeMode === "karaoke" || activeMode === "bgm") {
+          issueStop();
+        }
         activeMode = "intro";
         activeKey = introKey;
         activeMeta = null;
         lastSeekId = -1;
         lastPaused = null;
-        const renderIntroOsd = () => {
-          const leftSec = Math.max(0, Math.ceil((Number(intro.endsAt) - Date.now()) / 1000));
-          const num = String(intro.number || 0).padStart(3, "0");
-          showOsd(`Bersiap #${num} · ${intro.label || ""}\n${intro.title || ""} (${leftSec} dtk)`, 1500);
-        };
-        renderIntroOsd();
-        introTimer = setInterval(renderIntroOsd, 1000);
+        startIntroLoop(intro);
+        if (settings?.chimeEnabled !== false) {
+          const chimeFile = ensureChimeWav();
+          if (chimeFile) {
+            sendCommand(["loadfile", chimeFile, "replace"]);
+            sendCommand(["set_property", "pause", false]);
+          }
+        }
       }
       return;
     }
 
+    // 2. Active karaoke song
     if (current) {
       clearIntroTimer();
+      clearIdleTimer();
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
       if (current.playbackError) {
+        clearOverlay(2);
         const errKey = `err:${current.ticketId}:${current.slotNo}:${current.startedAt}:${current.retryCount || 0}`;
         if (activeKey !== errKey) {
           if (activeMode === "karaoke" || activeMode === "bgm") issueStop();
@@ -379,8 +754,8 @@ export function createNativePlayer({
           activeKey = errKey;
           activeMeta = null;
           lastPaused = true;
-          showOsd("Pemutaran bermasalah - menunggu tindakan Operator", 8000);
         }
+        setOverlay(1, buildErrorOverlay(current.playbackError, current), 10);
         return;
       }
 
@@ -405,13 +780,12 @@ export function createNativePlayer({
           startedAt: current.startedAt,
           loadSeq: activeLoadSeq,
         };
+        currentLivePos = Math.max(0, Number(playback?.position) || 0);
         lastSeekId = seekId;
         lastPaused = paused;
         lastProgressSentAt = 0;
         sendCommand(["loadfile", target, "replace"]);
         sendCommand(["set_property", "pause", paused]);
-        const num = String(current.number || 0).padStart(3, "0");
-        showOsd(`#${num} ${current.label || ""} · ${current.title || ""}`, 5000);
       } else {
         if (paused !== lastPaused) {
           lastPaused = paused;
@@ -420,14 +794,24 @@ export function createNativePlayer({
         if (seekId !== lastSeekId) {
           lastSeekId = seekId;
           const pos = Math.max(0, Number(playback?.position) || 0);
+          currentLivePos = pos;
           sendCommand(["seek", pos, "absolute"]);
         }
       }
+
+      if (paused) {
+        setOverlay(1, buildPauseOverlay(), 10);
+      } else {
+        clearOverlay(1);
+      }
+      updateDockLayer(snapshot);
       return;
     }
 
+    // 3. Idle with background music
+    clearIntroTimer();
+    clearOverlay(2);
     if (bgm?.playingTrack) {
-      clearIntroTimer();
       applyVolume(bgm.volume ?? 35, playback?.muted ?? false);
       const track = bgm.playingTrack;
       const bgmKey = `bgm:${track.id}:${bgm.transitionSeq || 0}`;
@@ -448,21 +832,25 @@ export function createNativePlayer({
           transitionSeq: bgm.transitionSeq || 0,
           loadSeq: activeLoadSeq,
         };
+        bgmLivePos = Math.max(0, Number(bgm.position) || 0);
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
         sendCommand(["loadfile", target, "replace"]);
         sendCommand(["set_property", "pause", false]);
-        showOsd(`Musik Latar · ${track.title || ""}`, 4000);
       } else if (bgmSeekId !== lastBgmSeekId) {
         lastBgmSeekId = bgmSeekId;
         const pos = Math.max(0, Number(bgm.position) || 0);
+        bgmLivePos = pos;
         sendCommand(["seek", pos, "absolute"]);
+      } else if (Math.abs((Number(bgm.position) || 0) - bgmLivePos) > 2) {
+        bgmLivePos = Math.max(0, Number(bgm.position) || 0);
       }
+      startIdleLoop();
       return;
     }
 
-    clearIntroTimer();
+    // 4. Plain idle screen
     if (activeMode !== "idle" || activeKey !== "") {
       if (activeMode === "karaoke" || activeMode === "bgm") {
         issueStop();
@@ -471,18 +859,31 @@ export function createNativePlayer({
       activeKey = "";
       activeMeta = null;
       lastPaused = null;
-      showOsd("Karist Siap · Menunggu Antrian", 3000);
     }
+    startIdleLoop();
   }
 
-  function showBell(text) {
+  function showBell(bell) {
     if (!connected) return;
-    showOsd(text || "Panggilan antrian!", 3500);
+    const payload =
+      typeof bell === "string"
+        ? { number: null, label: "Panggilan Operator", message: bell }
+        : bell;
+    clearBellTimer();
+    setOverlay(4, buildBellOverlay(payload), 40);
+    bellTimer = setTimeout(() => {
+      bellTimer = null;
+      clearOverlay(4);
+    }, 4500);
+  }
+
+  async function takeScreenshot(destPath) {
+    return sendCommandAsync(["screenshot-to-file", destPath, "window"], 6000);
   }
 
   function shutdown() {
     shuttingDown = true;
-    clearIntroTimer();
+    clearAllTimersAndCache();
     if (connected) {
       sendCommand(["quit"]);
     }
@@ -506,6 +907,7 @@ export function createNativePlayer({
     launch,
     syncState,
     showBell,
+    takeScreenshot,
     shutdown,
     isConnected: () => connected,
   };
