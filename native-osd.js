@@ -2,17 +2,24 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// Karist warm-charcoal palette in ASS BGR format (&HBBGGRR&)
-export const C_BG = "&H100E0C&"; // #0c0e10
-export const C_SURFACE = "&H181513&"; // #131518
-export const C_SURFACE_2 = "&H221E1B&"; // #1b1e22
-export const C_HAIRLINE = "&H2E2925&"; // #25292e
-export const C_HAIRLINE_STRONG = "&H3E3832&"; // #32383e
-export const C_TEXT = "&HF5F3F1&"; // #f1f3f5
-export const C_MUTED = "&HAEA59C&"; // #9ca5ae
-export const C_DIM = "&H766E67&"; // #676e76
-export const C_ACCENT = "&H26F5C8&"; // #c8f526 electric lime (one focal moment per screen)
-export const C_ACCENT_INK = "&H100E0C&"; // #0c0e10
+// Karist dark TV palette in ASS BGR format (&HBBGGRR&) matching public/style.css
+export const C_BG = "&H110F0D&"; // #0d0f11
+export const C_VINYL = "&H100D0B&"; // #0b0d10
+export const C_GROOVE = "&H27201C&"; // #1c2027
+export const C_PLATTER = "&H1E1916&"; // #16191e
+export const C_PLATTER_RIM = "&H3A312B&"; // #2b313a
+export const C_SURFACE = "&H1B1816&"; // #16181b
+export const C_SURFACE_2 = "&H25211E&"; // #1e2125
+export const C_HAIRLINE = "&H2F2A26&"; // #262a2f
+export const C_HAIRLINE_STRONG = "&H403A34&"; // #343a40
+export const C_TEXT = "&HFAF6F3&"; // #f3f6fa
+export const C_TEXT_2 = "&HDFD6CF&"; // #cfd6df
+export const C_MUTED = "&HA79E95&"; // #959ea7
+export const C_DIM = "&H787068&"; // #687078
+export const C_SILVER = "&HA3958C&"; // #8c95a3
+export const C_SILVER_HI = "&HE6DDD7&"; // #d7dde6
+export const C_ACCENT = "&H26F5C8&"; // #c8f526 electric lime
+export const C_ACCENT_INK = "&H110F0D&"; // #0d0f11
 export const C_DANGER = "&H5A5CE0&"; // #e05c5a
 
 const CANVAS_W = 1920;
@@ -179,6 +186,19 @@ export function assRingArc(cx, cy, rOuter, rInner, progress, color, alpha = "00"
   return assShape(pathStr, color, alpha);
 }
 
+export function assRingSegment(cx, cy, rOuter, rInner, startDeg, sweepDeg, color, alpha = "00", steps = 20) {
+  const start = (startDeg * Math.PI) / 180;
+  const end = ((startDeg + sweepDeg) * Math.PI) / 180;
+  const ptsOuter = [];
+  const ptsInner = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const a = start + ((end - start) * i) / steps;
+    ptsOuter.push(`${r(cx + Math.cos(a) * rOuter)} ${r(cy + Math.sin(a) * rOuter)}`);
+    ptsInner.push(`${r(cx + Math.cos(a) * rInner)} ${r(cy + Math.sin(a) * rInner)}`);
+  }
+  return assShape(`m ${ptsOuter[0]} l ${ptsOuter.slice(1).join(" ")} ${ptsInner.reverse().join(" ")}`, color, alpha);
+}
+
 export function assLine(x1, y1, x2, y2, thickness, color, alpha = "00") {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -209,70 +229,76 @@ export function assText(x, y, align, text, opts = {}) {
 }
 
 // Karist vector K mark matching public/display.html SVG logo
-export function assKaristMark(x, y, size = 32, opts = {}) {
+export function assKaristMark(x, y, size = 38, opts = {}) {
   const s = size / 16;
   const stemColor = opts.stemColor || C_ACCENT;
   const armColor = opts.armColor || C_TEXT;
   const dotColor = opts.dotColor || C_ACCENT;
   return [
-    // Vertical rounded lime stem
     assRoundedRect(x + 2.2 * s, y + 2.2 * s, 2.5 * s, 11.6 * s, 1.25 * s, stemColor, "00"),
-    // Upper angled K arm
     assLine(x + 6.4 * s, y + 8 * s, x + 12.6 * s, y + 2.8 * s, 2.2 * s, armColor, "00"),
-    // Lower angled K arm
     assLine(x + 6.4 * s, y + 8 * s, x + 12.8 * s, y + 13.2 * s, 2.2 * s, armColor, "00"),
-    // Signature right dot
     assCircle(x + 13.3 * s, y + 8 * s, 1.45 * s, dotColor, "00"),
   ];
 }
 
 export function assKaristBrand(x, y) {
   return [
-    ...assKaristMark(x, y, 36),
-    assText(x + 48, y + 18, 4, "Karist", { size: 32, color: C_TEXT, bold: true }),
+    ...assKaristMark(x, y, 42),
+    assText(x + 56, y + 21, 4, "Karist", { size: 42, color: C_TEXT, bold: true }),
   ];
 }
 
-// Flat-studio vector turntable disc replacing heavy blurred thumbnail + bitmap vinyl
+// Large floating pure-vector vinyl turntable mirroring Browser /display (docs/preview-bgm-tv.png)
 export function assStudioDisc(cx, cy, { playing = false } = {}) {
   const lines = [
-    // Outer matte plinth / platter
-    assCircle(cx, cy, 180, C_BG, "00", C_HAIRLINE_STRONG, 2),
-    // Subtle concentric vinyl groove rings (1px crisp vector)
-    assRingArc(cx, cy, 158, 156.5, 1, C_HAIRLINE, "00", 72),
-    assRingArc(cx, cy, 134, 132.5, 1, C_HAIRLINE, "00", 72),
-    assRingArc(cx, cy, 110, 108.5, 1, C_HAIRLINE, "00", 72),
-    assRingArc(cx, cy, 86, 84.5, 1, C_HAIRLINE, "00", 64),
-    // Matte studio sheen quadrant (ultra-subtle single neutral tone step)
-    assRingArc(cx, cy, 168, 72, 0.14, C_TEXT, "F4", 24),
-    // Center matte label
-    assCircle(cx, cy, 62, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-    // Mini Karist mark inside label
-    ...assKaristMark(cx - 24, cy - 24, 48, {
-      stemColor: playing ? C_ACCENT : C_MUTED,
-      armColor: C_TEXT,
-      dotColor: playing ? C_ACCENT : C_DIM,
-    }),
-    // Spindle dot
-    assCircle(cx, cy, 6, C_BG, "00", C_HAIRLINE_STRONG, 1),
+    // Outer platter & dark rim
+    assCircle(cx, cy, 272, C_PLATTER, "00", C_PLATTER_RIM, 2),
+    assCircle(cx, cy, 256, C_VINYL, "00", C_GROOVE, 1),
+    // Subtle opposing specular sheen wedges
+    assRingSegment(cx, cy, 250, 106, -125, 42, C_TEXT, "F3", 20),
+    assRingSegment(cx, cy, 250, 106, 55, 42, C_TEXT, "F5", 20),
+    // Fine concentric vinyl groove rings
+    assRingArc(cx, cy, 244, 242.8, 1, C_GROOVE, "00", 80),
+    assRingArc(cx, cy, 230, 228.8, 1, C_GROOVE, "00", 80),
+    assRingArc(cx, cy, 216, 214.8, 1, C_GROOVE, "00", 76),
+    assRingArc(cx, cy, 202, 200.8, 1, C_GROOVE, "00", 76),
+    assRingArc(cx, cy, 188, 186.8, 1, C_GROOVE, "00", 72),
+    assRingArc(cx, cy, 174, 172.8, 1, C_GROOVE, "00", 72),
+    assRingArc(cx, cy, 160, 158.8, 1, C_GROOVE, "00", 68),
+    assRingArc(cx, cy, 146, 144.8, 1, C_GROOVE, "00", 68),
+    assRingArc(cx, cy, 132, 130.8, 1, C_GROOVE, "00", 64),
+    assRingArc(cx, cy, 118, 116.8, 1, C_GROOVE, "00", 60),
+    // Dark matte center label + layered metallic silver spindle matching Browser vinyl
+    assCircle(cx, cy, 104, C_SURFACE, "00", C_PLATTER_RIM, 2),
+    assRingArc(cx, cy, 98, 96.8, 1, C_HAIRLINE_STRONG, "00", 56),
+    assCircle(cx, cy, 22, C_SILVER, "00", C_PLATTER_RIM, 1),
+    assCircle(cx, cy, 13, C_SILVER_HI, "00"),
   ];
 
-  // Minimalist studio tonearm (angled onto record when playing, parked when idle)
-  const pivotX = cx + 178;
-  const pivotY = cy - 148;
-  const elbowX = playing ? cx + 148 : cx + 196;
-  const elbowY = playing ? cy - 24 : cy - 12;
-  const tipX = playing ? cx + 106 : cx + 188;
-  const tipY = playing ? cy + 30 : cy + 56;
+  // Metallic silver tonearm mirroring Browser SVG
+  const pivotX = cx + 252;
+  const pivotY = cy - 210;
+  const elbowX = playing ? cx + 216 : cx + 266;
+  const elbowY = playing ? cy - 22 : cy - 8;
+  const tipX = playing ? cx + 168 : cx + 254;
+  const tipY = playing ? cy + 46 : cy + 78;
 
   lines.push(
-    assCircle(pivotX, pivotY, 22, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 2),
-    assCircle(pivotX, pivotY, 8, C_DIM, "00"),
-    assLine(pivotX, pivotY, elbowX, elbowY, 5, C_MUTED, "00"),
-    assLine(elbowX, elbowY, tipX, tipY, 5, C_MUTED, "00"),
-    // Headshell cartridge + tiny accent stylus indicator
-    assLine(elbowX + (tipX - elbowX) * 0.72, elbowY + (tipY - elbowY) * 0.72, tipX, tipY, 12, C_SURFACE_2, "00"),
-    assCircle(tipX, tipY, 4, playing ? C_ACCENT : C_DIM, "00"),
+    assCircle(pivotX, pivotY, 34, C_PLATTER, "00", C_HAIRLINE_STRONG, 2),
+    assCircle(pivotX, pivotY, 13, C_SILVER, "00"),
+    assLine(pivotX, pivotY, elbowX, elbowY, 9, C_SILVER_HI, "00"),
+    assLine(elbowX, elbowY, tipX, tipY, 9, C_SILVER_HI, "00"),
+    assLine(
+      elbowX + (tipX - elbowX) * 0.68,
+      elbowY + (tipY - elbowY) * 0.68,
+      tipX,
+      tipY,
+      20,
+      C_PLATTER_RIM,
+      "00",
+    ),
+    assCircle(tipX - (playing ? 4 : 0), tipY + 2, 5, playing ? C_ACCENT : C_DIM, "00"),
   );
 
   return lines;
@@ -330,123 +356,111 @@ export function ensureChimeWav() {
   }
 }
 
+// Mirrors docs/preview-display.png: centered Antrian Berikutnya, giant lime 004, Meja 3, hairline, ring + title
 export function buildIntroOverlay(intro) {
   if (!intro) return "";
   const totalMs = Math.max(1000, (Number(intro.totalSec) || 8) * 1000);
   const remainingMs = Math.max(0, Number(intro.endsAt) - Date.now());
   const progress = Math.max(0, Math.min(1, remainingMs / totalMs));
   const leftSec = Math.max(0, Math.ceil(remainingMs / 1000));
-  const kicker = intro.sameTicket ? "Lagu berikutnya" : "Antrian berikutnya";
   const numStr = padTicket(intro.number);
-  const labelStr = truncate(intro.label || "Meja", 18);
-  const titleLines = wrapLines(intro.title || "Menyiapkan lagu", 28, 2);
+  const labelStr = truncate(intro.label || "Meja", 22);
 
-  const lines = [
-    // Full-bleed calm dark stage
+  if (intro.sameTicket) {
+    const titleLines = wrapLines(intro.title || "Menyiapkan Lagu", 34, 2);
+    return [
+      assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
+      assText(CANVAS_W / 2, 236, 5, "Lagu Berikutnya", { size: 48, color: C_ACCENT, bold: false }),
+      assText(CANVAS_W / 2, 312, 5, `${numStr}  ·  ${labelStr}`, { size: 40, color: C_TEXT_2, bold: false }),
+      assText(CANVAS_W / 2, 488, 5, titleLines, { size: 78, color: C_TEXT, bold: true, shadow: 2 }),
+      assRect(96, 680, 1728, 1, C_HAIRLINE, "00"),
+      assRingArc(616, 836, 70, 63, 1, C_HAIRLINE_STRONG, "00", 64),
+      assRingArc(616, 836, 70, 63, progress, C_TEXT_2, "00", 64),
+      assText(616, 822, 5, String(leftSec), { size: 54, color: C_TEXT, bold: true }),
+      assText(616, 868, 5, "Detik", { size: 20, color: C_MUTED, bold: false }),
+      assText(736, 836, 4, "Tarik Napas Sebentar, Lagu ke-2 Segera Diputar", { size: 34, color: C_TEXT_2, bold: false }),
+    ].filter(Boolean).join("\n");
+  }
+
+  const titleOne = truncate(intro.title || "Menyiapkan Lagu", 38);
+  return [
     assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
-    // Quiet top bar
-    ...assKaristBrand(96, 52),
-    assText(1824, 70, 6, formatClock(), { size: 30, color: C_MUTED, bold: false }),
-    assRect(96, 124, 1728, 1, C_HAIRLINE, "00"),
-
-    // Left asymmetric callout column
-    assText(112, 272, 4, kicker, { size: 30, color: C_MUTED, bold: false }),
-    // Quiet ticket chip beside giant table label
-    assRoundedRect(112, 344, 168, 80, 14, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-    assText(196, 384, 5, numStr, { size: 46, color: C_TEXT, bold: true }),
-    assText(312, 384, 4, labelStr, { size: 112, color: C_TEXT, bold: true }),
-    // Quiet divider
-    assRect(112, 504, 880, 1, C_HAIRLINE, "00"),
-    // Song title + calm cue
-    assText(112, 608, 4, titleLines, { size: 54, color: C_TEXT, bold: true }),
-    assText(112, 744, 4, "Silakan menuju ke mic, lagu segera dimulai", { size: 28, color: C_MUTED, bold: false }),
-
-    // Right focal moment: matte circular plinth + single electric-lime countdown arc
-    assCircle(1488, 560, 240, C_SURFACE, "00", C_HAIRLINE, 1),
-    assRingArc(1488, 560, 192, 176, 1, C_HAIRLINE_STRONG, "00", 72),
-    assRingArc(1488, 560, 192, 176, progress, C_ACCENT, "00", 72),
-    assText(1488, 536, 5, String(leftSec), { size: 164, color: C_TEXT, bold: true }),
-    assText(1488, 636, 5, "detik", { size: 28, color: C_MUTED, bold: false }),
-  ].filter(Boolean);
-
-  return lines.join("\n");
+    assText(CANVAS_W / 2, 184, 5, "Antrian Berikutnya", { size: 76, color: C_TEXT_2, bold: false, shadow: 2 }),
+    assText(CANVAS_W / 2, 444, 5, numStr, { size: 420, color: C_ACCENT, bold: true, shadow: 3, spacing: 6 }),
+    assText(CANVAS_W / 2, 668, 5, labelStr, { size: 78, color: C_TEXT, bold: false, shadow: 2 }),
+    assRect(96, 756, 1728, 1, C_HAIRLINE, "00"),
+    // Bottom ring + title row mirroring Browser display
+    assRingArc(580, 894, 72, 65, 1, C_HAIRLINE_STRONG, "00", 64),
+    assRingArc(580, 894, 72, 65, progress, C_TEXT_2, "00", 64),
+    assText(580, 880, 5, String(leftSec), { size: 54, color: C_TEXT, bold: true }),
+    assText(580, 926, 5, "Detik", { size: 20, color: C_MUTED, bold: false }),
+    assText(696, 868, 4, titleOne, { size: 46, color: C_TEXT, bold: true }),
+    assText(696, 924, 4, "Silakan Menuju ke Mic, Lagu Segera Dimulai", { size: 28, color: C_MUTED, bold: false }),
+  ].filter(Boolean).join("\n");
 }
 
-export function buildIdleOverlay({ bgm, nextUp, queueCount = 0, tick = 0 } = {}) {
+// Mirrors docs/preview-bgm-tv.png: clean topbar, giant clock left + floating vector vinyl turntable right
+export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
   const now = new Date();
   const playingTrack = bgm?.playingTrack || null;
 
   const lines = [
-    // Full-bleed dark lounge canvas
     assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
-    // Quiet top bar
-    ...assKaristBrand(96, 52),
-    assText(1824, 70, 6, formatDateId(now), { size: 26, color: C_MUTED, bold: false }),
-    assRect(96, 124, 1728, 1, C_HAIRLINE, "00"),
+    // Top bar
+    ...assKaristBrand(84, 40),
+    assText(1836, 61, 6, formatDateId(now), { size: 34, color: C_TEXT_2, bold: false }),
+    assRect(0, 118, CANVAS_W, 1, C_HAIRLINE, "00"),
 
-    // Left editorial column
-    assText(112, 276, 4, formatClock(now), { size: 172, color: C_TEXT, bold: false }),
-    assText(112, 464, 4, "Silakan pilih lagu", { size: 54, color: C_TEXT, bold: true }),
-    assText(112, 532, 4, "Sebutkan judul lagu dan nomor meja ke operator", { size: 28, color: C_MUTED, bold: false }),
-    assRect(112, 616, 860, 1, C_HAIRLINE, "00"),
+    // Left column
+    assText(84, 304, 4, formatClock(now), { size: 196, color: C_TEXT, bold: true }),
+    assText(84, 514, 4, "Silakan Pilih Lagu", { size: 80, color: C_TEXT, bold: true }),
+    assText(84, 646, 4, "Sebutkan Judul Lagu dan\\NNomor Meja ke Operator", { size: 42, color: C_TEXT_2, bold: false }),
+    assRect(84, 774, 920, 1, C_HAIRLINE, "00"),
   ];
 
   if (nextUp) {
     lines.push(
-      assText(112, 676, 4, "Antrian berikutnya", { size: 24, color: C_DIM, bold: false }),
-      assRoundedRect(112, 720, 112, 56, 10, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-      assText(168, 748, 5, padTicket(nextUp.number), { size: 30, color: C_TEXT, bold: true }),
-      assText(248, 748, 4, truncate(nextUp.label || "Meja", 20), { size: 42, color: C_TEXT, bold: true }),
-      assText(112, 824, 4, truncate(nextUp.title || "Menyiapkan lagu berikutnya", 44), { size: 28, color: C_MUTED, bold: false }),
+      assRoundedRect(84, 818, 920, 96, 14, C_SURFACE, "00", C_HAIRLINE_STRONG, 1),
+      assText(120, 866, 4, padTicket(nextUp.number), { size: 44, color: C_ACCENT, bold: true }),
+      assText(236, 866, 4, truncate(nextUp.label || "Meja", 16), { size: 36, color: C_TEXT, bold: true }),
+      assText(456, 866, 4, truncate(nextUp.title || "Menyiapkan Lagu", 26), { size: 28, color: C_TEXT_2, bold: false }),
     );
   } else {
     lines.push(
-      assText(112, 680, 4, "Kuota giliran", { size: 24, color: C_DIM, bold: false }),
-      assText(420, 680, 4, "Maksimal 2 lagu per tiket", { size: 28, color: C_TEXT, bold: false }),
-      assRect(112, 732, 860, 1, C_HAIRLINE, "00"),
-      assText(112, 788, 4, "Panggilan panggung", { size: 24, color: C_DIM, bold: false }),
-      assText(420, 788, 4, "Nomor tampil otomatis di layar ini", { size: 28, color: C_TEXT, bold: false }),
+      assText(84, 836, 4, "Kuota Giliran", { size: 28, color: C_MUTED, bold: false }),
+      assText(436, 836, 4, "Maksimal 2 Lagu per Tiket", { size: 34, color: C_TEXT, bold: false }),
+      assText(84, 924, 4, "Panggilan Panggung", { size: 28, color: C_MUTED, bold: false }),
+      assText(436, 938, 4, "Nomor Dipanggil Otomatis di\\NLayar Ini", { size: 34, color: C_TEXT, bold: false }),
     );
   }
 
-  // Right visual moment: quiet studio surface holding flat vector turntable disc
-  const cardX = 1088;
-  const cardY = 192;
-  const cardW = 736;
-  const cardH = 768;
-  lines.push(
-    assRoundedRect(cardX, cardY, cardW, cardH, 24, C_SURFACE, "00", C_HAIRLINE, 1),
-    ...assStudioDisc(cardX + cardW / 2 - 12, cardY + 252, { playing: Boolean(playingTrack) }),
-    assRect(cardX + 56, cardY + 504, cardW - 112, 1, C_HAIRLINE, "00"),
-  );
+  // Right column: floating pure-vector vinyl turntable (no box card!)
+  const discCx = 1468;
+  const discCy = 492;
+  lines.push(...assStudioDisc(discCx, discCy, { playing: Boolean(playingTrack) }));
 
   if (playingTrack) {
     const duration = Math.max(0, Number(playingTrack.duration) || 0);
     const position = Math.max(0, Number(bgm?.position) || 0);
     const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
-    const titleLines = wrapLines(playingTrack.title || "Musik latar", 28, 2);
+    const titleLines = wrapLines(playingTrack.title || "Musik Latar", 30, 2);
 
-    lines.push(assText(cardX + 56, cardY + 548, 4, "Musik latar", { size: 22, color: C_MUTED, bold: false }));
-    // Subtle 4 tiny live level bars right-aligned with label
-    for (let i = 0; i < 4; i += 1) {
-      const wave = 0.5 + 0.5 * Math.sin(tick * 0.72 + i * 1.25);
-      const bh = Math.round(6 + wave * 16);
-      const bx = cardX + cardW - 56 - (4 - i) * 10;
-      lines.push(assRoundedRect(bx, cardY + 558 - bh, 5, bh, 2, C_ACCENT, "00"));
-    }
     lines.push(
-      assText(cardX + 56, cardY + 622, 4, titleLines, { size: 36, color: C_TEXT, bold: true }),
-      // Thin studio scrubber
-      assRoundedRect(cardX + 56, cardY + 696, cardW - 112, 4, 2, C_HAIRLINE_STRONG, "00"),
-      progress > 0.005 ? assRoundedRect(cardX + 56, cardY + 696, Math.max(8, Math.round((cardW - 112) * progress)), 4, 2, C_ACCENT, "00") : "",
-      assText(cardX + 56, cardY + 728, 4, formatSec(position), { size: 22, color: C_MUTED, bold: false }),
-      assText(cardX + cardW - 56, cardY + 728, 6, duration > 0 ? formatSec(duration) : "", { size: 22, color: C_DIM, bold: false }),
+      assText(discCx, 824, 5, "Musik Latar", { size: 28, color: C_MUTED, bold: false }),
+      assText(discCx, 908, 5, titleLines, { size: 42, color: C_TEXT, bold: true }),
+      assRoundedRect(discCx - 170, 992, 340, 4, 2, C_HAIRLINE_STRONG, "00"),
+      progress > 0.005 ? assRoundedRect(discCx - 170, 992, Math.max(8, Math.round(340 * progress)), 4, 2, C_ACCENT, "00") : "",
+      assText(discCx, 1020, 5, duration > 0 ? `${formatSec(position)} / ${formatSec(duration)}` : formatSec(position), {
+        size: 20,
+        color: C_DIM,
+        bold: false,
+      }),
     );
   } else {
-    const queueLine = queueCount > 0 ? `${queueCount} tiket dalam antrian` : "Daftar lagu yang diputar tampil di sini";
+    const sub = queueCount > 0 ? `${queueCount} Tiket dalam Antrian` : "Musik Latar Siap Diputar";
     lines.push(
-      assText(cardX + cardW / 2, cardY + 584, 5, "Panggung siap", { size: 36, color: C_TEXT, bold: true }),
-      assText(cardX + cardW / 2, cardY + 640, 5, queueLine, { size: 24, color: C_MUTED, bold: false }),
+      assText(discCx, 844, 5, "Panggung Siap", { size: 38, color: C_TEXT, bold: true }),
+      assText(discCx, 898, 5, sub, { size: 26, color: C_MUTED, bold: false }),
     );
   }
 
@@ -462,7 +476,7 @@ export function buildPauseOverlay() {
     assRoundedRect(x, y, w, h, 16, C_SURFACE, "12", C_HAIRLINE_STRONG, 1),
     assRoundedRect(x + 56, y + 36, 12, 40, 3, C_TEXT, "00"),
     assRoundedRect(x + 78, y + 36, 12, 40, 3, C_TEXT, "00"),
-    assText(x + 120, y + 56, 4, "Dijeda sementara", { size: 32, color: C_TEXT, bold: true }),
+    assText(x + 120, y + 56, 4, "Jeda Oleh Operator", { size: 32, color: C_TEXT, bold: true }),
   ].join("\n");
 }
 
@@ -473,14 +487,14 @@ export function buildErrorOverlay(message, current) {
   const h = 424;
   const songLabel = current
     ? `${padTicket(current.number)}  ·  ${truncate(current.label || "Meja", 18)}  ·  ${truncate(current.title || "", 38)}`
-    : "Pemutaran lagu";
+    : "Pemutaran Lagu";
   const errLines = wrapLines(message || "Terjadi kendala saat memutar video", 54, 2);
 
   return [
     assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "36"),
     assRoundedRect(x, y, w, h, 20, C_SURFACE, "0A", C_DANGER, 1),
     assCircle(x + 72, y + 76, 8, C_DANGER, "00"),
-    assText(x + 96, y + 76, 4, "Video belum dapat diputar", { size: 28, color: C_DANGER, bold: true }),
+    assText(x + 96, y + 76, 4, "Video Belum Dapat Diputar", { size: 28, color: C_DANGER, bold: true }),
     assText(x + 64, y + 148, 4, songLabel, { size: 36, color: C_TEXT, bold: true }),
     assText(x + 64, y + 228, 4, errLines, { size: 28, color: C_MUTED, bold: false }),
     assRect(x + 64, y + 312, w - 128, 1, C_HAIRLINE, "00"),
@@ -494,6 +508,7 @@ export function buildErrorOverlay(message, current) {
   ].join("\n");
 }
 
+// Mirrors Browser dock: lime 004 + white Meja 3 · Lagu title + next up + clock
 export function buildDockOverlay({ current, playback, nextUp } = {}) {
   if (!current) return "";
   const dockY = 972;
@@ -506,35 +521,27 @@ export function buildDockOverlay({ current, playback, nextUp } = {}) {
     assRect(0, dockY, CANVAS_W, dockH, C_BG, "14"),
     assRect(0, dockY, CANVAS_W, 1, C_HAIRLINE_STRONG, "00"),
     progress > 0.002 ? assRect(0, dockY, Math.max(6, Math.round(CANVAS_W * progress)), 3, C_ACCENT, "00") : "",
-    // Small lime play icon tile
-    assRoundedRect(48, dockY + 26, 56, 56, 12, C_SURFACE_2, "00", C_HAIRLINE_STRONG, 1),
-    assTriangle(70, dockY + 42, 70, dockY + 66, 89, dockY + 54, C_ACCENT, "00"),
-    // Now playing
-    assText(128, dockY + 38, 4, `Sekarang  ·  ${padTicket(current.number)}  ·  ${truncate(current.label || "Meja", 18)}`, {
-      size: 21,
-      color: C_MUTED,
-      bold: false,
-    }),
-    assText(128, dockY + 72, 4, truncate(current.title || "Lagu karaoke", 44), {
+    assRoundedRect(48, dockY + 26, 56, 56, 12, C_ACCENT, "00"),
+    assTriangle(70, dockY + 42, 70, dockY + 66, 89, dockY + 54, C_ACCENT_INK, "00"),
+    assText(128, dockY + 38, 4, `Sekarang  ·  ${padTicket(current.number)}`, { size: 22, color: C_ACCENT, bold: true }),
+    assText(298, dockY + 38, 4, truncate(current.label || "Meja", 18), { size: 22, color: C_TEXT_2, bold: false }),
+    assText(128, dockY + 72, 4, truncate(current.title || "Lagu Karaoke", 44), {
       size: 30,
       color: C_TEXT,
       bold: true,
     }),
-    // Quiet divider
     assRect(1144, dockY + 24, 1, 60, C_HAIRLINE_STRONG, "00"),
-    // Next up
     assText(1176, dockY + 38, 4, "Berikutnya", { size: 21, color: C_DIM, bold: false }),
     assText(
       1176,
       dockY + 72,
       4,
       nextUp
-        ? `${padTicket(nextUp.number)} ${truncate(nextUp.label || "Meja", 14)} · ${truncate(nextUp.title || "", 28)}`
+        ? `${padTicket(nextUp.number)}  ${truncate(nextUp.label || "Meja", 14)} · ${truncate(nextUp.title || "", 26)}`
         : "Belum ada antrian",
       { size: 26, color: nextUp ? C_TEXT : C_DIM, bold: Boolean(nextUp) },
     ),
-    // Clock
-    assText(1872, dockY + 54, 6, formatClock(), { size: 30, color: C_MUTED, bold: false }),
+    assText(1872, dockY + 54, 6, formatClock(), { size: 30, color: C_TEXT_2, bold: false }),
   ].filter(Boolean);
 
   return lines.join("\n");
@@ -551,13 +558,13 @@ export function buildSearchOverlay(searchMirror, hasVideo = false) {
 
   const lines = [
     assRoundedRect(x, y, w, h, 20, C_SURFACE, "0A", C_HAIRLINE_STRONG, 1),
-    assText(x + 40, y + 48, 4, "Hasil pencarian", { size: 22, color: C_MUTED, bold: false }),
-    assText(x + 40, y + 96, 4, truncate(searchMirror.query || "Pencarian lagu", hasVideo ? 26 : 44), {
+    assText(x + 40, y + 48, 4, "Pencarian Lagu", { size: 22, color: C_MUTED, bold: false }),
+    assText(x + 40, y + 96, 4, truncate(searchMirror.query || "Hasil Pencarian", hasVideo ? 26 : 44), {
       size: 40,
       color: C_TEXT,
       bold: true,
     }),
-    assText(x + 40, y + 144, 4, "Sebutkan nomor di kiri ke operator", { size: 24, color: C_DIM, bold: false }),
+    assText(x + 40, y + 144, 4, "Sebutkan Nomor di Kiri ke Operator", { size: 24, color: C_DIM, bold: false }),
     assRect(x + 40, y + 176, w - 80, 1, C_HAIRLINE, "00"),
   ];
 
@@ -573,7 +580,7 @@ export function buildSearchOverlay(searchMirror, hasVideo = false) {
     lines.push(assRoundedRect(x + 32, rowY, w - 64, rowH, 12, C_SURFACE_2, "00", C_HAIRLINE, 1));
     lines.push(assRoundedRect(x + 48, rowY + 20, 48, 48, 10, C_BG, "00", C_HAIRLINE_STRONG, 1));
     lines.push(assText(x + 72, rowY + 44, 5, String(i + 1), { size: 26, color: C_ACCENT, bold: true }));
-    lines.push(assText(x + 114, rowY + 44, 4, truncate(item.title || "Tanpa judul", titleMax), {
+    lines.push(assText(x + 114, rowY + 44, 4, truncate(item.title || "Tanpa Judul", titleMax), {
       size: 26,
       color: C_TEXT,
       bold: false,
@@ -591,22 +598,22 @@ export function buildSearchOverlay(searchMirror, hasVideo = false) {
   return lines.join("\n");
 }
 
+// Mirrors Browser bell banner: lime ticket number + white table name
 export function buildBellOverlay(bell) {
   if (!bell) return "";
   const x = 480;
   const y = 36;
   const w = 960;
-  const h = 144;
-  const numPart = bell.number != null ? `${padTicket(bell.number)}  ·  ` : "";
-  const labelPart = truncate(bell.label || "Panggilan operator", 24);
-  const msgPart = truncate(bell.message || "Silakan menuju ke mic", 54);
+  const h = 148;
+  const numPart = bell.number != null ? `${padTicket(bell.number)}  ` : "";
+  const labelPart = truncate(bell.label || "Panggilan Operator", 24);
+  const msgPart = truncate(bell.message || "Silakan Menuju ke Mic", 54);
   const bx = x + 68;
-  const by = y + 72;
+  const by = y + 74;
 
   return [
     assRoundedRect(x, y, w, h, 18, C_SURFACE, "0A", C_HAIRLINE_STRONG, 1),
-    assRoundedRect(x + 28, y + 32, 80, 80, 14, C_ACCENT, "00"),
-    // Vector bell silhouette
+    assRoundedRect(x + 28, y + 34, 80, 80, 14, C_ACCENT, "00"),
     assShape(
       `m ${bx} ${by - 18} ` +
       `b ${bx - 11} ${by - 18} ${bx - 15} ${by - 9} ${bx - 15} ${by + 2} ` +
@@ -616,8 +623,9 @@ export function buildBellOverlay(bell) {
       "00",
     ),
     assRoundedRect(bx - 5, by + 15, 10, 6, 3, C_ACCENT_INK, "00"),
-    assText(x + 132, y + 38, 4, "Panggilan giliran", { size: 22, color: C_MUTED, bold: false }),
-    assText(x + 132, y + 76, 4, `${numPart}${labelPart}`, { size: 38, color: C_TEXT, bold: true }),
-    assText(x + 132, y + 114, 4, msgPart, { size: 23, color: C_MUTED, bold: false }),
+    assText(x + 132, y + 38, 4, "Panggilan Giliran", { size: 22, color: C_MUTED, bold: false }),
+    assText(x + 132, y + 78, 4, numPart, { size: 42, color: C_ACCENT, bold: true }),
+    assText(x + (bell.number != null ? 228 : 132), y + 78, 4, labelPart, { size: 38, color: C_TEXT, bold: true }),
+    assText(x + 132, y + 118, 4, msgPart, { size: 23, color: C_TEXT_2, bold: false }),
   ].join("\n");
 }
