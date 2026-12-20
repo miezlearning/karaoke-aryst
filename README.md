@@ -51,6 +51,19 @@ Karist menyediakan dua pilihan pemutar untuk layar TV yang bisa dipilih saat mem
 
 Saat memakai `mpv` yang sudah ada di PC, Karist menjalankannya dengan `--no-config` supaya konfigurasi atau shader eksternal tidak membuat berat atau bentrok dengan tampilan Karist. Jika `mpv.exe` tidak ditemukan atau gagal dijalankan, `Mulai-Karist.bat` mencegah mode `mpv` berjalan dan menyediakan pilihan unduh, pilih lokasi manual, atau kembali ke mode Browser.
 
+### Perbandingan Tampilan
+
+| Browser (`/display`) | Native Player (`mpv`) |
+| :---: | :---: |
+| **Musik latar / layar idle** | **Musik latar / layar idle** |
+| <img src="docs/preview-bgm-tv.png" alt="Layar musik latar mode Browser" width="440" /> | <img src="docs/preview-mpv-bgm.png" alt="Layar musik latar mode Native Player mpv" width="440" /> |
+| **Hitung mundur giliran** | **Hitung mundur giliran** |
+| <img src="docs/preview-display.png" alt="Hitung mundur giliran mode Browser" width="440" /> | <img src="docs/preview-mpv-intro.png" alt="Hitung mundur giliran mode Native Player mpv" width="440" /> |
+
+| Video, Ticker Bawah, dan Bel Panggil (`mpv`) | Kartu Tahan Error (`mpv`) |
+| :---: | :---: |
+| <img src="docs/preview-mpv-playing.jpg" alt="Video aktif dengan ticker bawah dan bel panggilan di mpv" width="440" /> | <img src="docs/preview-mpv-error.jpg" alt="Kartu tahan error saat video gagal diputar di mpv" width="440" /> |
+
 ## Cara Pakai
 
 ### 1. Membuat tiket dan memisahkan tamu baru di meja yang sama
