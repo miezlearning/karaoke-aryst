@@ -5161,8 +5161,8 @@ body.display {
 
 .idle-queue-row {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  gap: clamp(16px, 2vw, 28px);
+  grid-template-columns: clamp(84px, 7.6vw, 132px) auto minmax(0, 1fr);
+  gap: clamp(18px, 2.2vw, 32px);
   align-items: center;
   padding: clamp(12px, 1.7vh, 22px) clamp(20px, 2.4vw, 32px);
   border: 1px solid var(--tv-line);
@@ -5179,25 +5179,23 @@ body.display {
 .idle-queue-num {
   color: var(--tv-text-2);
   font-family: var(--font-sans);
-  font-size: clamp(1.25rem, min(2.6vh, 1.75vw), 1.65rem);
-  font-weight: 500;
+  font-size: clamp(1.65rem, min(4vh, 2.6vw), 2.6rem);
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.015em;
-  text-shadow: none;
+  letter-spacing: 0.06em;
+  text-shadow: var(--tv-num-shadow);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+.idle-queue-row.is-next .idle-queue-num {
+  color: var(--tv-accent);
 }
 
 .idle-queue-table {
   color: var(--tv-text);
-  font-size: clamp(1.55rem, min(3.6vh, 2.4vw), 2.3rem);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.03em;
   white-space: nowrap;
-}
-
-.idle-queue-row.is-next .idle-queue-table {
-  color: var(--tv-accent);
 }
 
 .idle-queue-song {
@@ -5259,18 +5257,14 @@ body.display {
   }
 
   .idle-queue-row {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: 64px auto minmax(0, 1fr);
     gap: 12px;
     padding: 12px 16px;
     font-size: 1.15rem;
   }
 
   .idle-queue-num {
-    font-size: 0.95rem;
-  }
-
-  .idle-queue-table {
-    font-size: 1.3rem;
+    font-size: 1.35rem;
   }
 }
 
@@ -5394,27 +5388,23 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .screen-bell-number {
-  color: var(--tv-text);
+  color: var(--tv-accent);
   font-family: var(--font-sans);
-  font-size: clamp(1.45rem, 2.3vw, 2.15rem);
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: 0.01em;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-shadow: none;
+  font-size: clamp(2.1rem, 3.6vw, 3.5rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-shadow: var(--tv-num-shadow);
   font-variant-numeric: tabular-nums;
 }
 
 .screen-bell-label {
-  color: var(--tv-accent);
-  font-size: clamp(2.4rem, 4.2vw, 4rem);
+  color: var(--tv-text);
+  font-size: clamp(1.65rem, 2.8vw, 2.7rem);
   font-weight: 600;
-  line-height: 1.08;
-  letter-spacing: -0.02em;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
   word-spacing: 0.03em;
-  text-shadow: var(--tv-num-shadow);
 }
 
 .screen-bell-msg {
@@ -5473,12 +5463,13 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .intro-kicker {
-  font-size: clamp(22px, min(3.6vh, 2.6vw), 40px);
-  font-weight: 400;
-  line-height: 1.2;
-  letter-spacing: 0.01em;
-  text-shadow: none;
-  color: var(--tv-muted);
+  font-size: clamp(36px, min(7.5vh, 6.2vw), 104px);
+  font-weight: 500;
+  line-height: 1.14;
+  letter-spacing: 0.02em;
+  word-spacing: 0.04em;
+  text-shadow: var(--tv-text-shadow);
+  color: var(--tv-text-2);
   background: transparent;
   border: 0;
   padding: 0;
@@ -5499,7 +5490,7 @@ body.display:not(.has-current) .screen-bell {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(14px, 2.4vh, 28px);
+  gap: clamp(4px, 1vh, 12px);
 }
 
 .intro-callout[hidden] {
@@ -5508,29 +5499,23 @@ body.display:not(.has-current) .screen-bell {
 
 .intro-ticket-num {
   font-family: var(--font-sans);
-  font-size: clamp(34px, min(6.2vh, 4.6vw), 68px);
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: 0.01em;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-shadow: none;
-  color: var(--tv-text);
+  font-size: clamp(148px, min(38vh, 30vw), 520px);
+  font-weight: 600;
+  line-height: 0.9;
+  letter-spacing: 0.04em;
+  text-shadow: var(--tv-num-shadow);
+  color: var(--tv-accent);
   font-variant-numeric: tabular-nums;
 }
 
 .intro-ticket-label {
-  font-size: clamp(76px, min(19.5vh, 13.5vw), 220px);
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  word-spacing: 0.03em;
-  text-shadow: var(--tv-num-shadow);
-  color: var(--tv-accent);
-  text-align: center;
-  max-width: 92vw;
-  overflow-wrap: break-word;
+  font-size: clamp(32px, min(6.5vh, 5.5vw), 88px);
+  font-weight: 500;
+  line-height: 1.14;
+  letter-spacing: 0.02em;
+  word-spacing: 0.04em;
+  text-shadow: var(--tv-text-shadow);
+  color: var(--tv-text);
 }
 
 .intro-ticket {
@@ -5835,22 +5820,21 @@ body.display.has-dock[data-ticker-mode="smart"] .screen-pause {
 }
 
 .dock-now-num {
-  color: var(--tv-text-2);
+  color: var(--tv-accent);
   font-family: var(--font-sans);
-  font-size: clamp(1.2rem, 1.65vw, 1.55rem);
-  font-weight: 500;
+  font-size: clamp(1.4rem, 2vw, 1.95rem);
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.01em;
-  text-shadow: none;
+  letter-spacing: 0.05em;
+  text-shadow: var(--tv-text-shadow);
   font-variant-numeric: tabular-nums;
 }
 
 .dock-now-table {
-  color: var(--tv-accent);
-  font-size: clamp(1.5rem, 2.25vw, 2.15rem);
-  font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
+  color: var(--tv-text);
+  font-size: clamp(1.25rem, 1.8vw, 1.75rem);
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .dock-now-title {
@@ -5984,22 +5968,20 @@ body.display.has-dock[data-ticker-mode="smart"] .screen-pause {
 }
 
 .screen-ticker-num {
-  color: var(--tv-text-2);
+  color: var(--tv-text);
   font-family: var(--font-sans);
-  font-size: 0.94em;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+  font-weight: 600;
+  letter-spacing: 0.045em;
   font-variant-numeric: tabular-nums;
 }
 
-.dock-next.is-ending .screen-ticker-item:first-child .screen-ticker-label {
+.dock-next.is-ending .screen-ticker-item:first-child .screen-ticker-num {
   color: var(--tv-accent);
 }
 
 .screen-ticker-label {
   color: var(--tv-text);
-  font-size: 1.12em;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .screen-ticker-song {
