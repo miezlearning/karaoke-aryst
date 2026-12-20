@@ -5767,19 +5767,6 @@ body.display:not(.has-current) .screen-bell {
   display: none;
 }
 
-body.display[data-ticker-mode="smart"] .screen-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 8;
-  background: rgba(17, 18, 20, 0.94);
-}
-
-body.display.has-dock[data-ticker-mode="smart"] .screen-pause {
-  bottom: clamp(116px, 15vh, 156px);
-}
-
 .dock-now {
   flex: 0 1 42%;
   min-width: 280px;
