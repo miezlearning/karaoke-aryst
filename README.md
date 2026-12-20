@@ -2,9 +2,11 @@
   <img src="public/karist-logo.svg" alt="Logo Karist" width="56" height="56" />
   <h1>Karist</h1>
   <p><strong>Satu PC biasa, jadi sistem karaoke lokal tanpa ribet.</strong></p>
-  <p>Atur antrian dari tablet, tampilkan panggung di layar TV terpisah, dan biarkan tamu ikut pilih lagu lewat Wi-Fi LAN. Nol dependensi npm, teruji di Windows RAM 4 GB.</p>
+  <p>Atur antrian dari tablet, putar musik latar otomatis saat panggung kosong, tampilkan karaoke di TV terpisah, dan biarkan tamu ikut pilih lagu lewat Wi-Fi LAN. Nol dependensi npm, teruji di Windows RAM 4 GB.</p>
   <p>
     <a href="#preview">Preview</a> ·
+    <a href="#fitur-utama">Fitur Utama</a> ·
+    <a href="#panduan-pakai">Panduan Pakai</a> ·
     <a href="#kelebihan--kekurangan">Kelebihan &amp; Kekurangan</a> ·
     <a href="#kebutuhan">Kebutuhan</a> ·
     <a href="#cara-pasang">Cara Pasang</a> ·
@@ -15,14 +17,47 @@
 ## Preview
 
 <p align="center">
-  <img src="docs/preview.gif" alt="Demo singkat Karist: panel operator, peringatan meja duplikat, rekap meja, dan hitung mundur layar TV" width="880" />
+  <img src="docs/preview.gif" alt="Demo singkat Karist: panel operator, musik latar vinyl di TV, hitung mundur panggung, dan rekap meja" width="880" />
 </p>
 
-| Panel Operator (`/`) | Layar TV Panggung (`/display`) |
+| Panel Operator (`/`) | Layar TV Musik Latar (`/display`) |
 | :---: | :---: |
-| <img src="docs/preview-operator.png" alt="Tampilan panel operator Karist" width="440" /> | <img src="docs/preview-display.png" alt="Tampilan hitung mundur layar TV Karist" width="440" /> |
+| <img src="docs/preview-operator.png" alt="Panel operator Karist saat lagu sedang diputar" width="440" /> | <img src="docs/preview-bgm-tv.png" alt="Layar TV Karist saat musik latar diputar dengan tampilan piringan vinyl" width="440" /> |
+| **Hitung Mundur Panggung (`/display`)** | **Pilih Lagu Tamu (`/pilih`)** |
+| <img src="docs/preview-display.png" alt="Hitung mundur giliran di layar TV Karist" width="440" /> | <img src="docs/preview-pilih.png" alt="Halaman pilih lagu untuk tamu lewat browser HP atau tablet" width="440" /> |
 
-Tamu juga bisa mencari dan mengirim lagu sendiri dari browser HP lewat `http://<IP-LAN-PC>:3000/pilih`.
+## Fitur Utama
+
+| Bagian | Yang tersedia |
+| :--- | :--- |
+| Antrian & panggung | Satu tiket per meja (1 sampai 2 lagu), pindah urutan, ganti lagu kapan saja tanpa mengubah nomor, skip lagu/meja, bel panggilan ke TV, dan hitung mundur yang baru mulai setelah Layar TV aktif. |
+| Musik latar (BGM) | Diputar otomatis di TV saat panggung kosong dengan tampilan piringan vinyl, dijeda otomatis saat ada antrian karaoke, dan berlanjut lagi setelah panggung kosong. Mendukung stream audio panjang hingga 6 jam dengan chunked `&range=` agar loading dan seek tetap cepat, ditambah crossfade halus antar lagu. |
+| Pencarian & `/pilih` | Cari lagu langsung dari panel operator (termasuk filter nada pria/wanita) dan cerminkan hasil pencarian ke layar TV. Tamu di Wi-Fi yang sama bisa ikut membuat tiket atau memperbaiki lagu lewat `/pilih`. |
+| Rekap meja & pisah tamu | Mengelompokkan lagu per meja lengkap dengan filter, salin teks, dan ekspor PNG. Saat meja yang sama sudah tercatat di Rekap Meja, Karist memberi peringatan agar operator bisa memisahkan tamu baru dari tamu lama. |
+| Tahan gangguan | Jika pemutaran error, panggung ditahan (tidak langsung meloncat ke lagu berikutnya) dengan pilihan Coba Putar Lagi, Cari Versi Lain, atau Lewati. Segmen ekor rusak pada HLS YouTube dipangkas otomatis agar video tidak macet di `00:00`. |
+| Ramah lansia & PC hemat | Mode teks besar, tombol besar, PWA tablet dengan sesi login 30 hari, penjaga tombol Back browser, dan mode `LOW_MEM_HOST` otomatis untuk PC RAM 6 GB ke bawah. |
+
+## Panduan Pakai
+
+### 1. Membuat tiket & memisahkan tamu baru di meja yang sama
+
+<p align="center">
+  <img src="docs/tutor-antrian.gif" alt="Tutorial membuat tiket dan memisahkan catatan tamu baru di meja yang sudah tercatat" width="820" />
+</p>
+
+1. Pilih nomor meja di panel kiri. Meja bertitik menandakan sudah ada riwayat lagu di Rekap Meja, dan ringkasan terakhirnya langsung muncul di bawah grid meja.
+2. Masukkan judul lagu (klik **Cari Lagu**) atau tempel tautan YouTube untuk Lagu 1 (dan Lagu 2 jika perlu), lalu klik **Terbitkan Tiket**.
+3. Jika meja tersebut belum ditutup, dialog konfirmasi akan menanyakan apakah pemesan masih **tamu yang sama** (gabung catatan) atau sudah **tamu baru** (tutup catatan lama, buka catatan baru).
+
+### 2. Menyalakan Musik Latar (BGM) saat panggung kosong
+
+<p align="center">
+  <img src="docs/tutor-bgm.gif" alt="Tutorial mengatur musik latar di Karist: putar saat panggung kosong, tampilan vinyl di TV, dan jeda otomatis saat ada antrian" width="820" />
+</p>
+
+1. Klik tombol **Musik Latar** di kanan atas panel operator, lalu tambahkan lagu atau kompilasi instrumental (hingga 6 jam) lewat judul pencarian atau tautan YouTube.
+2. Saat tidak ada antrian karaoke dan Layar TV aktif, tekan **Putar** untuk memutar musik latar lengkap dengan tampilan piringan vinyl di TV. Anda bisa atur volume, geser posisi lagu, atau pindah track langsung dari dialog ini.
+3. Begitu ada tiket karaoke masuk, musik latar otomatis dijeda dengan transisi mengecil halus dan statusnya berubah menjadi menunggu antrian. Setelah semua tiket selesai, musik latar menyala kembali.
 
 ## Kelebihan & Kekurangan
 
