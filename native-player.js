@@ -270,6 +270,7 @@ export function createNativePlayer({
   let lastVolume = null;
   let lastMuted = null;
   let lastPaused = null;
+  let lastBottomMargin = 0;
   let lastProgressSentAt = 0;
   let lastBgmProgressSentAt = 0;
 
@@ -393,6 +394,7 @@ export function createNativePlayer({
     lastVolume = null;
     lastMuted = null;
     lastPaused = null;
+    lastBottomMargin = 0;
     lastSnapshot = null;
     currentLivePos = 0;
     bgmLivePos = 0;
@@ -413,8 +415,16 @@ export function createNativePlayer({
     return false;
   }
 
+  function applyVideoBottomMargin(ratio) {
+    const target = Math.max(0, Math.min(0.4, Number(ratio) || 0));
+    if (Math.abs(target - lastBottomMargin) < 0.001) return;
+    lastBottomMargin = target;
+    sendCommand(["set_property", "video-margin-ratio-bottom", target]);
+  }
+
   function updateDockLayer(snap) {
     if (shouldShowDock(snap)) {
+      applyVideoBottomMargin(0.1);
       const dockAss = buildDockOverlay({
         current: snap.current,
         playback: { ...(snap.playback || {}), position: currentLivePos },
@@ -422,6 +432,7 @@ export function createNativePlayer({
       });
       setOverlay(2, dockAss, 20);
     } else {
+      applyVideoBottomMargin(0);
       clearOverlay(2);
     }
   }
@@ -716,6 +727,7 @@ export function createNativePlayer({
     // 1. Intro countdown screen
     if (intro && !current) {
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
+      applyVideoBottomMargin(0);
       clearOverlay(2);
       const introKey = `intro:${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
       if (activeKey !== introKey) {
@@ -746,6 +758,7 @@ export function createNativePlayer({
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
       if (current.playbackError) {
+        applyVideoBottomMargin(0);
         clearOverlay(2);
         const errKey = `err:${current.ticketId}:${current.slotNo}:${current.startedAt}:${current.retryCount || 0}`;
         if (activeKey !== errKey) {
@@ -810,6 +823,7 @@ export function createNativePlayer({
 
     // 3. Idle with background music
     clearIntroTimer();
+    applyVideoBottomMargin(0);
     clearOverlay(2);
     if (bgm?.playingTrack) {
       applyVolume(bgm.volume ?? 35, playback?.muted ?? false);

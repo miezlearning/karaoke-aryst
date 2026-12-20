@@ -518,7 +518,7 @@ export function buildDockOverlay({ current, playback, nextUp } = {}) {
   const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
 
   const lines = [
-    assRect(0, dockY, CANVAS_W, dockH, C_BG, "14"),
+    assRect(0, dockY, CANVAS_W, dockH, C_BG, "00"),
     assRect(0, dockY, CANVAS_W, 1, C_HAIRLINE_STRONG, "00"),
     progress > 0.002 ? assRect(0, dockY, Math.max(6, Math.round(CANVAS_W * progress)), 3, C_ACCENT, "00") : "",
     assRoundedRect(48, dockY + 26, 56, 56, 12, C_ACCENT, "00"),
