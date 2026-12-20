@@ -15,6 +15,7 @@ param(
   [switch]$InstallBrowser,
   [switch]$BrowserOnly,
   [switch]$MpvOnly,
+  [switch]$FindMpvOnly,
   [switch]$InstallMpv,
   [switch]$ForceMpv,
   [switch]$Quiet
@@ -25,7 +26,7 @@ $ErrorActionPreference = "Stop"
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $Quiet) {
+if (-not $Quiet -and -not $FindMpvOnly) {
   Write-Host "Setup Karist dimulai $(Get-Date -Format 'HH:mm:ss') - mohon tunggu, setiap tahap tertulis di sini." -ForegroundColor Green
 }
 
@@ -290,18 +291,131 @@ function Install-PortableBrowser {
   Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-function Find-MpvExe {
-  $localMpv = Join-Path $root "tools\mpv\mpv.exe"
-  if (Test-NonEmptyFile $localMpv) { return $localMpv }
-  $cmd = Get-Command mpv -ErrorAction SilentlyContinue
-  if ($cmd -and $cmd.Source -and (Test-NonEmptyFile $cmd.Source)) { return $cmd.Source }
-  return $null
-}
-
 function Test-MpvWorks($exePath) {
   if (-not (Test-NonEmptyFile $exePath)) { return $false }
-  & cmd /c "`"$exePath`" --version >nul 2>nul"
+  & cmd /c "`"$exePath`" --no-config --version >nul 2>nul"
   return ($LASTEXITCODE -eq 0)
+}
+
+function Save-MpvPathCache($exePath) {
+  if (-not $exePath) { return }
+  $localMpv = Join-Path $root "tools\mpv\mpv.exe"
+  if ([string]::Equals($exePath, $localMpv, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+  try {
+    $dataDir = Join-Path $root "data"
+    if (-not (Test-Path -LiteralPath $dataDir)) {
+      New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $dataDir ".mpv-path"), "$exePath`r`n", $utf8NoBom)
+  } catch {
+    # Abaikan jika cache path tidak bisa ditulis.
+  }
+}
+
+function Find-MpvExe {
+  $cacheFile = Join-Path $root "data\.mpv-path"
+  if (Test-Path -LiteralPath $cacheFile) {
+    try {
+      $cached = (Get-Content -LiteralPath $cacheFile -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ } | Select-Object -First 1)
+      if ($cached -and (Test-MpvWorks $cached)) {
+        return $cached
+      }
+    } catch { }
+  }
+
+  # 1. Folder portabel tools\mpv\ dan subfolder tools\*\mpv.exe
+  $localMpv = Join-Path $root "tools\mpv\mpv.exe"
+  if (Test-MpvWorks $localMpv) { return $localMpv }
+  $toolsDir = Join-Path $root "tools"
+  if (Test-Path -LiteralPath $toolsDir) {
+    $hitTools = Get-ChildItem -LiteralPath $toolsDir -Filter "mpv.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 } | Select-Object -First 1
+    if ($hitTools -and (Test-MpvWorks $hitTools.FullName)) {
+      Save-MpvPathCache $hitTools.FullName
+      return $hitTools.FullName
+    }
+  }
+
+  # 2. PATH sistem
+  $cmd = Get-Command mpv -ErrorAction SilentlyContinue
+  if ($cmd -and $cmd.Source -and (Test-MpvWorks $cmd.Source)) {
+    Save-MpvPathCache $cmd.Source
+    return $cmd.Source
+  }
+
+  # 3. Registry App Paths
+  foreach ($regKey in @(
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mpv.exe",
+    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mpv.exe"
+  )) {
+    try {
+      $prop = Get-ItemProperty -Path $regKey -ErrorAction SilentlyContinue
+      if ($prop -and $prop.'(default)' -and (Test-MpvWorks $prop.'(default)')) {
+        Save-MpvPathCache $prop.'(default)'
+        return $prop.'(default)'
+      }
+    } catch { }
+  }
+
+  # 4. Lokasi instalasi umum secara langsung
+  $pf = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+  $pf86 = if (${env:ProgramFiles(x86)}) { ${env:ProgramFiles(x86)} } else { "C:\Program Files (x86)" }
+  $local = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { "" }
+  $up = if ($env:USERPROFILE) { $env:USERPROFILE } else { "" }
+  $direct = @(
+    "C:\mpv\mpv.exe",
+    "D:\mpv\mpv.exe",
+    "E:\mpv\mpv.exe",
+    (Join-Path $pf "mpv\mpv.exe"),
+    (Join-Path $pf86 "mpv\mpv.exe"),
+    (Join-Path $pf "mpv.net\mpv.exe"),
+    $(if ($local) { Join-Path $local "Programs\mpv\mpv.exe" }),
+    $(if ($local) { Join-Path $local "mpv\mpv.exe" }),
+    $(if ($up) { Join-Path $up "scoop\shims\mpv.exe" }),
+    $(if ($up) { Join-Path $up "scoop\apps\mpv\current\mpv.exe" }),
+    "C:\ProgramData\chocolatey\bin\mpv.exe"
+  ) | Where-Object { $_ }
+  foreach ($cand in $direct) {
+    if (Test-MpvWorks $cand) {
+      Save-MpvPathCache $cand
+      return $cand
+    }
+  }
+
+  # 5. Pindai cepat folder pengguna & WinGet
+  $scanRoots = @(
+    $(if ($up) { Join-Path $up "Downloads" }),
+    $(if ($up) { Join-Path $up "Desktop" }),
+    $(if ($up) { Join-Path $up "Documents" }),
+    $(if ($local) { Join-Path $local "Programs" }),
+    $(if ($local) { Join-Path $local "Microsoft\WinGet\Packages" })
+  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+  foreach ($scanRoot in $scanRoots) {
+    $hits = Get-ChildItem -LiteralPath $scanRoot -Filter "mpv.exe" -Recurse -Depth 4 -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 }
+    foreach ($hit in $hits) {
+      if (Test-MpvWorks $hit.FullName) {
+        Save-MpvPathCache $hit.FullName
+        return $hit.FullName
+      }
+    }
+  }
+
+  # 6. Subfolder *mpv* di Program Files dan root drive
+  foreach ($parent in @($pf, $pf86, "C:\", "D:\", "E:\")) {
+    if (-not $parent -or -not (Test-Path -LiteralPath $parent)) { continue }
+    $mpvDirs = Get-ChildItem -LiteralPath $parent -Directory -Filter "*mpv*" -ErrorAction SilentlyContinue
+    foreach ($dir in $mpvDirs) {
+      $hits = Get-ChildItem -LiteralPath $dir.FullName -Filter "mpv.exe" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 0 }
+      foreach ($hit in $hits) {
+        if (Test-MpvWorks $hit.FullName) {
+          Save-MpvPathCache $hit.FullName
+          return $hit.FullName
+        }
+      }
+    }
+  }
+
+  return $null
 }
 
 function Expand-7zArchive($archivePath, $destDir) {
@@ -427,8 +541,17 @@ function Has-NpmDeps {
 
 Set-Location $root
 Refresh-SessionPath
-if (-not $Quiet) {
+if (-not $Quiet -and -not $FindMpvOnly) {
   Write-Host "Folder Karist: $root" -ForegroundColor Green
+}
+
+if ($FindMpvOnly) {
+  $foundMpvOnly = Find-MpvExe
+  if ($foundMpvOnly) {
+    Write-Output $foundMpvOnly
+    exit 0
+  }
+  exit 1
 }
 
 # Pemeriksaan awal seluruh kebutuhan sebelum mengunduh apa pun
@@ -450,7 +573,8 @@ $hasMpv = [bool]($mpvExeFound -and (Test-MpvWorks $mpvExeFound))
 
 if ($MpvOnly) {
   if ($hasMpv -and -not $ForceMpv) {
-    Write-Step "Native Player (mpv) sudah tersedia: $mpvExeFound"
+    Save-MpvPathCache $mpvExeFound
+    Write-Step "Native Player (mpv) sudah tersedia di PC ini: $mpvExeFound (tidak perlu mengunduh ulang)."
     exit 0
   }
   try {
