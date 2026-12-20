@@ -154,7 +154,8 @@ echo ============================================================
 echo  PILIH PEMUTAR LAYAR TV
 echo ============================================================
 echo  [1] Browser / Layar TV Web  (tampilan lengkap: ticker, intro, musik latar)
-if "%HAS_MPV%"=="1" (echo  [2] Native Player mpv       ^(jauh lebih ringan, anti-OOM^) [TERPASANG]) else (echo  [2] Native Player mpv       ^(jauh lebih ringan, anti-OOM^) [BELUM DIUNDUH])
+if "%HAS_MPV%"=="1" (echo  [2] Native Player mpv       ^(hemat RAM, countdown ^& ticker aktif^) [TERPASANG]) else (echo  [2] Native Player mpv       ^(hemat RAM, countdown ^& ticker aktif^) [BELUM DITEMUKAN])
+if "%HAS_MPV%"=="1" echo      Lokasi: %MPV_EXE%
 echo.
 choice /c 12 /n /m "Pilih pemutar [1 / 2]: "
 if errorlevel 2 goto select_native_player
@@ -162,25 +163,27 @@ set "KARIST_PLAYER=browser"
 goto choose_mode
 
 :select_native_player
-call :find_mpv
 if "%HAS_MPV%"=="0" goto native_missing
-"%MPV_EXE%" --version >nul 2>nul
+"%MPV_EXE%" --no-config --version >nul 2>nul
 if errorlevel 1 goto native_broken
 goto choose_native_mode
 
 :native_missing
 echo.
 echo ------------------------------------------------------------
-echo  [PERHATIAN] Native Player (mpv.exe) belum terpasang di tools\mpv\.
-echo  Karist tidak akan menjalankan mode Native sebelum mpv terpasang.
+echo  [PERHATIAN] Native Player (mpv.exe) belum ditemukan di PC ini.
+echo  Karist sudah mengecek tools\mpv, PATH, Downloads, Desktop,
+echo  Documents, Program Files, WinGet, Scoop, dan folder *mpv*.
 echo.
 echo  [U] Unduh ^& pasang mpv otomatis sekarang (~33 MB, portabel)
+echo  [L] Pilih lokasi mpv.exe manual (jika ada di folder lain)
 echo  [B] Pakai mode Browser saja (aman)
 echo  [M] Kembali ke menu pilihan pemutar
 echo ------------------------------------------------------------
-choice /c UBM /n /m "Pilih tindakan [U / B / M]: "
-if errorlevel 3 goto choose_player
-if errorlevel 2 goto fallback_browser
+choice /c ULBM /n /m "Pilih tindakan [U / L / B / M]: "
+if errorlevel 4 goto choose_player
+if errorlevel 3 goto fallback_browser
+if errorlevel 2 goto pick_mpv_manual
 if errorlevel 1 goto install_mpv
 goto choose_player
 
@@ -192,14 +195,38 @@ echo              %MPV_EXE%
 echo  File mungkin rusak atau diblokir antivirus.
 echo.
 echo  [U] Unduh ulang mpv portabel (~33 MB)
+echo  [L] Pilih lokasi mpv.exe lain secara manual
 echo  [B] Pakai mode Browser saja (aman)
 echo  [M] Kembali ke menu pilihan pemutar
 echo ------------------------------------------------------------
-choice /c UBM /n /m "Pilih tindakan [U / B / M]: "
-if errorlevel 3 goto choose_player
-if errorlevel 2 goto fallback_browser
+choice /c ULBM /n /m "Pilih tindakan [U / L / B / M]: "
+if errorlevel 4 goto choose_player
+if errorlevel 3 goto fallback_browser
+if errorlevel 2 goto pick_mpv_manual
 if errorlevel 1 goto reinstall_mpv
 goto choose_player
+
+:pick_mpv_manual
+echo.
+echo Membuka jendela pilih file mpv.exe...
+set "PICKED_MPV="
+for /f "usebackq delims=" %%P in (`powershell -NoLogo -NoProfile -Sta -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pilih file mpv.exe'; $d.Filter = 'mpv.exe|mpv.exe|Executable (*.exe)|*.exe'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"`) do set "PICKED_MPV=%%P"
+if not defined PICKED_MPV (
+  echo [INFO] Pemilihan file dibatalkan.
+  goto choose_player
+)
+"%PICKED_MPV%" --no-config --version >nul 2>nul
+if errorlevel 1 (
+  echo [GAGAL] File yang dipilih gagal dijalankan sebagai mpv: %PICKED_MPV%
+  goto choose_player
+)
+if not exist "%~dp0data" mkdir "%~dp0data"
+>"%~dp0data\.mpv-path" echo %PICKED_MPV%
+set "MPV_EXE=%PICKED_MPV%"
+set "HAS_MPV=1"
+set "MPV_SOURCE=manual"
+echo [BERHASIL] Lokasi mpv.exe disimpan: %MPV_EXE%
+goto choose_native_mode
 
 :install_mpv
 echo.
@@ -216,10 +243,10 @@ goto verify_mpv_after_install
 :verify_mpv_after_install
 call :find_mpv
 if "%HAS_MPV%"=="0" goto install_mpv_failed
-"%MPV_EXE%" --version >nul 2>nul
+"%MPV_EXE%" --no-config --version >nul 2>nul
 if errorlevel 1 goto install_mpv_failed
 echo.
-echo [BERHASIL] Native Player (mpv) terpasang dan siap dipakai.
+echo [BERHASIL] Native Player (mpv) siap dipakai: %MPV_EXE%
 goto choose_native_mode
 
 :install_mpv_failed
@@ -310,8 +337,12 @@ set "HAS_MPV=0"
 set "MPV_EXE="
 set "MPV_SOURCE="
 if exist "%~dp0tools\mpv\mpv.exe" for %%F in ("%~dp0tools\mpv\mpv.exe") do if %%~zF GTR 0 goto found_portable_mpv
+if exist "%~dp0data\.mpv-path" for /f "usebackq delims=" %%S in ("%~dp0data\.mpv-path") do if not defined MPV_EXE if exist "%%S" for %%F in ("%%S") do if %%~zF GTR 0 set "MPV_EXE=%%S"
+if defined MPV_EXE goto found_saved_mpv
 for /f "delims=" %%M in ('where mpv 2^>nul') do if not defined MPV_EXE set "MPV_EXE=%%M"
 if defined MPV_EXE goto found_path_mpv
+for /f "usebackq delims=" %%D in (`powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup.ps1" -FindMpvOnly 2^>nul`) do if not defined MPV_EXE set "MPV_EXE=%%D"
+if defined MPV_EXE goto found_detected_mpv
 goto :eof
 
 :found_portable_mpv
@@ -320,9 +351,19 @@ set "MPV_EXE=%~dp0tools\mpv\mpv.exe"
 set "MPV_SOURCE=tools\mpv"
 goto :eof
 
+:found_saved_mpv
+set "HAS_MPV=1"
+set "MPV_SOURCE=tersimpan"
+goto :eof
+
 :found_path_mpv
 set "HAS_MPV=1"
 set "MPV_SOURCE=PATH"
+goto :eof
+
+:found_detected_mpv
+set "HAS_MPV=1"
+set "MPV_SOURCE=ditemukan di PC"
 goto :eof
 
 :find_light_browser
