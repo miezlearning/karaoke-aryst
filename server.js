@@ -7,6 +7,7 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { findMpvBinary, verifyMpvBinary, createNativePlayer } from "./native-player.js";
 
 const execFileP = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,7 +36,9 @@ const PORT = Number(process.env.PORT || 3000);
 const MAX_SONG_SECONDS = Number(process.env.MAX_SONG_SECONDS || 600);
 const MAX_HEIGHT = Number(process.env.MAX_HEIGHT || 1080);
 const TOTAL_MEM_BYTES = os.totalmem();
-const LOW_MEM_HOST = TOTAL_MEM_BYTES <= 6 * 1024 * 1024 * 1024;
+const LOW_MEM_HOST =
+  process.env.KARIST_LOW_MEM === "1" ||
+  TOTAL_MEM_BYTES <= 6 * 1024 * 1024 * 1024;
 const LOW_FREE_MEM_BYTES = 450 * 1024 * 1024;
 const MAX_FINISHED_TICKETS = 250;
 const YTDLP =
@@ -71,19 +74,53 @@ function setBelowNormalPriority(child) {
   }
 }
 
-function execYtDlpP(args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
-      if (error) {
-        error.stdout = stdout;
-        error.stderr = stderr;
-        reject(error);
-        return;
-      }
-      resolve({ stdout, stderr });
-    });
-    setBelowNormalPriority(child);
+const REQUESTED_PLAYER_MODE =
+  String(process.env.KARIST_PLAYER || "browser").trim().toLowerCase() === "mpv" ? "mpv" : "browser";
+const INTERNAL_NATIVE_TOKEN = crypto.randomBytes(24).toString("base64url");
+let activePlayerMode = "browser";
+let nativePlayer = null;
+let nativePlayerNotice = null;
+const MAX_PARALLEL_YTDLP = LOW_MEM_HOST ? 1 : 4;
+let activeYtDlpProcs = 0;
+const ytDlpWaiters = [];
+
+function acquireYtDlpSlot() {
+  if (activeYtDlpProcs < MAX_PARALLEL_YTDLP) {
+    activeYtDlpProcs += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    ytDlpWaiters.push(resolve);
   });
+}
+
+function releaseYtDlpSlot() {
+  activeYtDlpProcs = Math.max(0, activeYtDlpProcs - 1);
+  if (ytDlpWaiters.length && activeYtDlpProcs < MAX_PARALLEL_YTDLP) {
+    activeYtDlpProcs += 1;
+    const next = ytDlpWaiters.shift();
+    next();
+  }
+}
+
+async function execYtDlpP(args, options = {}) {
+  await acquireYtDlpSlot();
+  try {
+    return await new Promise((resolve, reject) => {
+      const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
+        if (error) {
+          error.stdout = stdout;
+          error.stderr = stderr;
+          reject(error);
+          return;
+        }
+        resolve({ stdout, stderr });
+      });
+      setBelowNormalPriority(child);
+    });
+  } finally {
+    releaseYtDlpSlot();
+  }
 }
 
 // Flag bersama semua panggilan yt-dlp: runtime JS dari node (selalu ada
@@ -234,7 +271,9 @@ function getTables() {
 }
 
 function getMaxHeight() {
-  return state?.settings?.maxHeight === 720 ? 720 : MAX_HEIGHT;
+  const mh = Number(state?.settings?.maxHeight);
+  if (mh === 480 || mh === 720 || mh === 1080) return mh;
+  return LOW_MEM_HOST ? 720 : MAX_HEIGHT;
 }
 
 function getMaxSongSeconds() {
@@ -617,6 +656,14 @@ function getSessionFromRequest(request) {
   const cookies = parseCookies(request);
   const rawToken = cookies[SESSION_COOKIE];
   if (!rawToken) return null;
+  if (rawToken === INTERNAL_NATIVE_TOKEN && isLoopbackIp(getClientIp(request))) {
+    return {
+      hash: "internal-native",
+      role: "display",
+      label: "NativePlayer",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+  }
   const entry = authSessions.get(hashToken(rawToken));
   if (!entry || entry.expiresAt <= Date.now()) {
     authSessions.delete(hashToken(rawToken));
@@ -807,7 +854,8 @@ function sweepExpiredMemoryCaches() {
     if (!v || now - v.at >= SEARCH_TTL_MS) searchCache.delete(k);
   }
   for (const [k, v] of streamUrlCache) {
-    if (!v || now - v.at >= STREAM_URL_TTL_MS) streamUrlCache.delete(k);
+    const expiresAt = v ? (v.expiresAt || v.at + STREAM_URL_TTL_MS) : 0;
+    if (!v || now >= expiresAt) streamUrlCache.delete(k);
   }
   for (const [k, v] of hlsStreamUrlCache) {
     if (!v || now - v.at >= STREAM_URL_TTL_MS) hlsStreamUrlCache.delete(k);
@@ -1615,8 +1663,8 @@ const HLS_SESSION_TTL_MS = 30 * 60_000;
 const HLS_SESSION_MAX = LOW_MEM_HOST ? 24 : 96;
 const HLS_PLAYLIST_TTL_MS = 10 * 60_000;
 const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 12 : 24;
-const HLS_SEG_PREFETCH_AHEAD = 2;
-const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 3 : 6;
+const HLS_SEG_PREFETCH_AHEAD = LOW_MEM_HOST ? 1 : 2;
+const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 2 : 6;
 const HLS_SEG_CACHE_MAX_VIDEOS = LOW_MEM_HOST ? 2 : 3;
 const HLS_SEG_TTL_MS = 10 * 60_000;
 const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
@@ -2938,6 +2986,7 @@ function hasPreparingQueueWork() {
 
 function backgroundCacheAllowed() {
   if (!getBackgroundCacheEnabled()) return false;
+  if (activeYtDlpProcs > 0) return false;
   if (os.freemem() < LOW_FREE_MEM_BYTES) return false;
   const source = playbackMediaSource();
   // Lagu stream yang dijeda tidak memakai bandwidth, namun tunggu sebentar
@@ -3620,6 +3669,7 @@ function playbackView() {
     displayPlaying: Boolean(current?.displayPlaying),
     displayBlocked: Boolean(displayAudioBlocked || current?.displayBlocked),
     error: current?.playbackError || null,
+    playerMode: activePlayerMode,
   };
 }
 
@@ -3639,6 +3689,10 @@ function settingsView() {
     cacheLimitMb: getCacheLimitMb(),
     backgroundCacheEnabled: getBackgroundCacheEnabled(),
     cacheStats: cachedCacheStats,
+    lowMemHost: LOW_MEM_HOST,
+    totalMemMb: Math.round(TOTAL_MEM_BYTES / 1048576),
+    playerMode: activePlayerMode,
+    nativePlayerNotice,
   };
 }
 
@@ -4000,10 +4054,12 @@ function isLoopbackIp(ip) {
 }
 
 function isDisplayConnectedNow() {
+  if (activePlayerMode === "mpv") return Boolean(nativePlayer?.isConnected());
   return displayClients.size > 0 || (lastDisplaySeen > 0 && Date.now() - lastDisplaySeen < DISPLAY_STALE_MS);
 }
 
 function isDisplayReadyForPlayback() {
+  if (activePlayerMode === "mpv") return Boolean(nativePlayer?.isConnected());
   return isDisplayConnectedNow() && !displayAudioBlocked;
 }
 
@@ -4094,9 +4150,12 @@ function launchLocalDisplayWindow(targetUrl) {
         "--disable-background-networking",
         "--disable-default-apps",
         "--disable-component-update",
-        "--disable-features=msEdgeSidebarV2,msHubApps,Translate",
+        "--disable-features=msEdgeSidebarV2,msHubApps,Translate,BackForwardCache,MediaRouter,OptimizationHints",
+        "--disk-cache-size=16777216",
+        "--media-cache-size=16777216",
+        "--disable-gpu-shader-disk-cache",
         "--metrics-recording-only",
-        ...(LOW_MEM_HOST ? ["--renderer-process-limit=2"] : []),
+        ...(LOW_MEM_HOST ? ["--renderer-process-limit=2", "--js-flags=--max-old-space-size=192"] : []),
         "--start-maximized",
         `--app=${targetUrl}`,
       ],
@@ -4161,16 +4220,152 @@ function rotateAccessCode(reason = "digunakan") {
   return currentAccessCode;
 }
 
+function syncNativePlayer() {
+  if (activePlayerMode !== "mpv" || !nativePlayer?.isConnected()) return;
+  const cur = currentView();
+  if (cur && state.current) {
+    const slot = currentSlot();
+    if (state.current.source === "file" && slot && isUsableFile(slot.file)) {
+      cur.localFile = slot.file;
+    }
+  }
+  const bgm = bgmView();
+  if (bgm?.playingTrack) {
+    const track = findBgmTrack(bgm.playingTrack.id);
+    if (track && isUsableBgmFile(track.file)) {
+      bgm.playingTrack.localFile = track.file;
+    }
+  }
+  nativePlayer.syncState({
+    current: cur,
+    intro: introView(),
+    bgm,
+    playback: playbackView(),
+  });
+}
+
+function initNativePlayerIfRequested() {
+  if (REQUESTED_PLAYER_MODE !== "mpv") return;
+  const found = findMpvBinary(TOOLS_DIR);
+  const check = found
+    ? verifyMpvBinary(found.exe)
+    : { ok: false, error: "mpv.exe tidak ditemukan di tools\\mpv\\ maupun PATH." };
+  if (!check.ok) {
+    activePlayerMode = "browser";
+    nativePlayerNotice = "Native Player (mpv) belum terpasang atau tidak bisa dijalankan. Server otomatis memakai mode Browser.";
+    console.warn(`[native-player] ${check.error} Otomatis beralih ke mode Browser.`);
+    return;
+  }
+
+  activePlayerMode = "mpv";
+  nativePlayerNotice = null;
+  nativePlayer = createNativePlayer({
+    exe: found.exe,
+    port: PORT,
+    internalToken: INTERNAL_NATIVE_TOKEN,
+    log: (line) => console.warn(line),
+    onConnected: () => {
+      lastDisplaySeen = Date.now();
+      displayAudioBlocked = false;
+      console.log(`[native-player] Terhubung ke mpv (${check.version})`);
+      broadcastPlayback();
+      broadcastBgm();
+      syncNativePlayer();
+      if (!state.current && !state.intro) scheduleAdvance(200);
+    },
+    onDisconnected: (code) => {
+      console.warn(`[native-player] Koneksi mpv terputus (kode: ${code ?? "-"}).`);
+      broadcastPlayback();
+      broadcastBgm();
+    },
+    onProgress: (meta, pos) => {
+      const current = state.current;
+      if (!current) return;
+      if (meta.ticketId !== current.ticketId || Number(meta.slotNo) !== Number(current.slotNo)) return;
+      if (meta.startedAt && current.startedAt && meta.startedAt !== current.startedAt) return;
+      const slot = currentSlot();
+      const duration = Number(slot?.duration) || 0;
+      current.position = duration > 0 ? Math.min(pos, duration) : pos;
+      current.positionAt = nowIso();
+      current.displayPlaying = true;
+      current.displayBlocked = false;
+      lastDisplaySeen = Date.now();
+      lastDisplayPlayingAt = Date.now();
+      broadcastPlayback();
+    },
+    onTrackEnded: (meta) => {
+      const current = state.current;
+      if (!current || current.playbackError) return;
+      if (meta.ticketId !== current.ticketId || Number(meta.slotNo) !== Number(current.slotNo)) return;
+      if (meta.startedAt && current.startedAt && meta.startedAt !== current.startedAt) return;
+      finishCurrent("played");
+      scheduleAdvance(400);
+    },
+    onTrackError: (meta) => {
+      const current = state.current;
+      if (!current) return;
+      if (meta.ticketId !== current.ticketId || Number(meta.slotNo) !== Number(current.slotNo)) return;
+      if (meta.startedAt && current.startedAt && meta.startedAt !== current.startedAt) return;
+      lastDisplaySeen = Date.now();
+      const message = String(meta.message || "Native Player (mpv) gagal memutar video.").slice(0, 320);
+      const slot = currentSlot();
+      const ticket = findTicket(current.ticketId);
+      current.playbackError = message;
+      current.paused = true;
+      current.displayPlaying = false;
+      if (slot) {
+        slot.error = message;
+        slot.lastError = message;
+        if (slot.videoId) clearHlsSegmentVideoCache(slot.videoId);
+      }
+      logEvent("slot.failed_playback", {
+        ticketId: current.ticketId,
+        number: ticket?.number,
+        slotNo: current.slotNo,
+        title: slot?.title,
+        error: message,
+      });
+      saveState();
+      broadcast();
+    },
+    onBgmProgress: (meta, pos) => {
+      const bgm = ensureBgm();
+      const curTrack = getActiveBgmTrack();
+      if (!curTrack || curTrack.id !== meta.trackId) return;
+      const duration = Math.max(0, Number(curTrack.duration) || 0);
+      bgm.position = duration > 0 ? Math.min(pos, duration) : pos;
+      broadcastBgm();
+    },
+    onBgmEnded: (meta) => {
+      const bgm = ensureBgm();
+      const ready = getReadyBgmTracks();
+      if (!ready.length) return;
+      const curTrack = getActiveBgmTrack();
+      if (meta?.trackId && curTrack && curTrack.id !== meta.trackId) return;
+      bgm.activeIndex = (Math.max(0, Number(bgm.activeIndex) || 0) + 1) % ready.length;
+      bgm.position = 0;
+      bgm.seekId = (Number(bgm.seekId) || 0) + 1;
+      bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
+      saveState();
+      broadcast();
+      void prewarmBgmStreams();
+    },
+  });
+}
+
 function broadcast() {
   sendToClients(`data: ${JSON.stringify(publicState())}\n\n`);
+  syncNativePlayer();
 }
 
 function broadcastPlayback() {
   sendToClients(`event: playback\ndata: ${JSON.stringify(playbackView())}\n\n`);
+  syncNativePlayer();
 }
 
 function broadcastBgm() {
   sendToClients(`event: bgm\ndata: ${JSON.stringify(bgmView())}\n\n`);
+  syncNativePlayer();
 }
 
 function broadcastSearchMirror() {
@@ -4179,6 +4374,11 @@ function broadcastSearchMirror() {
 
 function broadcastBell(payload) {
   sendToClients(`event: bell\ndata: ${JSON.stringify(payload)}\n\n`);
+  if (activePlayerMode === "mpv" && nativePlayer?.isConnected()) {
+    const num = payload?.number != null ? `#${String(payload.number).padStart(3, "0")} ` : "";
+    const label = payload?.label ? `${payload.label}: ` : "";
+    nativePlayer.showBell(`${num}${label}${payload?.message || "Panggilan operator"}`);
+  }
 }
 
 // Kalau layar berhenti melapor, kabari operator bahwa kontrol tidak akan sampai.
@@ -6126,7 +6326,7 @@ async function handleRequest(request, response) {
     }
     if (body?.maxHeight !== undefined) {
       const mh = Number(body.maxHeight);
-      if (mh === 720 || mh === 1080) {
+      if (mh === 480 || mh === 720 || mh === 1080) {
         state.settings.maxHeight = mh;
       }
     }
@@ -6609,6 +6809,32 @@ async function handleRequest(request, response) {
   if (method === "POST" && pathname === "/api/display/activate") {
     const body = await readJsonBody(request);
     const launch = Boolean(body?.launch);
+    if (activePlayerMode === "mpv") {
+      if (nativePlayer?.isConnected() && !launch) {
+        return sendJson(response, 200, {
+          ok: true,
+          mode: "signal",
+          message: "Native Player (mpv) sudah aktif.",
+        });
+      }
+      const found = findMpvBinary(TOOLS_DIR);
+      const check = found ? verifyMpvBinary(found.exe) : { ok: false };
+      if (!check.ok || !nativePlayer) {
+        return sendJson(response, 200, {
+          ok: true,
+          mode: "manual",
+          browserFound: false,
+          message: "Native Player (mpv.exe) tidak ditemukan. Jalankan ulang Mulai-Karist.bat untuk mengunduh mpv atau pilih mode Browser.",
+        });
+      }
+      nativePlayer.launch();
+      return sendJson(response, 200, {
+        ok: true,
+        mode: "launched",
+        browser: "Native Player (mpv)",
+        message: "Native Player (mpv) dibuka kembali.",
+      });
+    }
     if (displayClients.size > 0 && !launch) {
       broadcastDisplayActivate({ source: "operator" });
       if (!displayAudioBlocked) {
@@ -7111,9 +7337,18 @@ server.listen(PORT, "0.0.0.0", () => {
   );
   console.log(`Kode Akses Sekali Pakai : ${formatAccessCode(currentAccessCode)}`);
   console.log(`File Kode Lokal         : data\\kode-akses.txt`);
+  initNativePlayerIfRequested();
+  console.log(
+    activePlayerMode === "mpv"
+      ? "Pemutar TV   : Native Player (mpv)"
+      : "Pemutar TV   : Browser (/display)",
+  );
   console.log("------------------------------------------------------------");
   console.log("Tekan Ctrl+C sekali atau tutup jendela ini untuk menghentikan server.\n");
   writeLocalAccessCodeFile();
+  if (activePlayerMode === "mpv" && nativePlayer) {
+    nativePlayer.launch();
+  }
   if (!fs.existsSync(YTDLP)) {
     console.warn(`[warning] yt-dlp tidak ditemukan di ${YTDLP}`);
     console.warn("Letakkan yt-dlp di tools/ atau set YTDLP_PATH.");
@@ -7128,6 +7363,11 @@ function shutdownServer() {
   if (shuttingDown) process.exit(0);
   shuttingDown = true;
   console.log("\nMenghentikan server Karist...");
+  try {
+    nativePlayer?.shutdown();
+  } catch {
+    // Abaikan kegagalan penutupan native player.
+  }
   try {
     saveState();
   } catch {
