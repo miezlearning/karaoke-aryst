@@ -340,6 +340,7 @@ export function verifyMpvBinary(exePath, toolsDir = null) {
 export function createNativePlayer({
   exe,
   toolsDir = null,
+  lowMem = false,
   port,
   internalToken,
   onConnected,
@@ -364,6 +365,8 @@ export function createNativePlayer({
   let activeKey = "";
   let activeMeta = null;
   let activeLoadSeq = 0;
+  let activeEntryId = null;
+  let pendingLoadReqId = null;
   let pendingReplaceCount = 0;
   let lastSeekId = -1;
   let lastBgmSeekId = -1;
@@ -371,6 +374,8 @@ export function createNativePlayer({
   let lastMuted = null;
   let lastPaused = null;
   let lastBottomMargin = 0;
+  let lastDockDrawAt = 0;
+  let lastDockForceKey = "";
   let lastProgressSentAt = 0;
   let lastBgmProgressSentAt = 0;
 
@@ -408,15 +413,24 @@ export function createNativePlayer({
     }
   }
 
-  function sendCommand(command) {
-    if (!connected || !socket || socket.destroyed) return false;
+  function sendCommand(command, { droppable = false } = {}) {
+    if (!connected || !socket || socket.destroyed) return 0;
+    if (droppable && socket.writableLength > 256 * 1024) return 0;
+    const id = reqSeq++;
     try {
-      const payload = JSON.stringify({ command, request_id: reqSeq++ }) + "\n";
+      const payload = JSON.stringify({ command, request_id: id }) + "\n";
       socket.write(payload);
-      return true;
+      return id;
     } catch {
-      return false;
+      return 0;
     }
+  }
+
+  function issueLoadFile(target) {
+    const reqId = sendCommand(["loadfile", target, "replace"]);
+    pendingLoadReqId = reqId || null;
+    activeEntryId = null;
+    return reqId;
   }
 
   function sendCommandAsync(command, timeoutMs = 4000) {
@@ -440,23 +454,26 @@ export function createNativePlayer({
     });
   }
 
-  function setOverlay(id, assData, z = 0) {
+  function setOverlay(id, assData, z = 0, { droppable = false } = {}) {
     if (!connected) return;
     if (!assData) {
       clearOverlay(id);
       return;
     }
     if (overlayCache.get(id) === assData) return;
-    overlayCache.set(id, assData);
-    sendCommand({
-      name: "osd-overlay",
-      id,
-      format: "ass-events",
-      data: assData,
-      res_x: 1920,
-      res_y: 1080,
-      z,
-    });
+    const reqId = sendCommand(
+      {
+        name: "osd-overlay",
+        id,
+        format: "ass-events",
+        data: assData,
+        res_x: 1920,
+        res_y: 1080,
+        z,
+      },
+      { droppable },
+    );
+    if (reqId) overlayCache.set(id, assData);
   }
 
   function clearOverlay(id) {
@@ -488,6 +505,8 @@ export function createNativePlayer({
     activeMode = "idle";
     activeKey = "";
     activeMeta = null;
+    activeEntryId = null;
+    pendingLoadReqId = null;
     pendingReplaceCount = 0;
     lastSeekId = -1;
     lastBgmSeekId = -1;
@@ -495,6 +514,8 @@ export function createNativePlayer({
     lastMuted = null;
     lastPaused = null;
     lastBottomMargin = 0;
+    lastDockDrawAt = 0;
+    lastDockForceKey = "";
     lastSnapshot = null;
     currentLivePos = 0;
     bgmLivePos = 0;
@@ -522,16 +543,25 @@ export function createNativePlayer({
     sendCommand(["set_property", "video-margin-ratio-bottom", target]);
   }
 
-  function updateDockLayer(snap) {
+  function updateDockLayer(snap, { force = false } = {}) {
     if (shouldShowDock(snap)) {
+      const forceKey = `${snap?.current?.ticketId}:${snap?.current?.slotNo}:${Boolean(snap?.playback?.paused)}:${lastNextUpKey}:${snap?.settings?.tickerMode || "smart"}`;
+      const now = Date.now();
+      if (!force && forceKey === lastDockForceKey && now - lastDockDrawAt < 500) {
+        return;
+      }
+      lastDockDrawAt = now;
+      lastDockForceKey = forceKey;
       applyVideoBottomMargin(0.1);
       const dockAss = buildDockOverlay({
         current: snap.current,
         playback: { ...(snap.playback || {}), position: currentLivePos },
         nextUp: snap.nextUp || null,
       });
-      setOverlay(2, dockAss, 20);
+      setOverlay(2, dockAss, 20, { droppable: !force });
     } else {
+      lastDockForceKey = "";
+      lastDockDrawAt = 0;
       applyVideoBottomMargin(0);
       clearOverlay(2);
     }
@@ -539,7 +569,7 @@ export function createNativePlayer({
 
   function startIdleLoop() {
     if (idleTimer) return;
-    const draw = () => {
+    const draw = (droppable = true) => {
       if (!connected || !lastSnapshot) return;
       if (lastSnapshot.intro || lastSnapshot.current) {
         clearIdleTimer();
@@ -558,10 +588,11 @@ export function createNativePlayer({
           tick: idleTick,
         }),
         10,
+        { droppable },
       );
     };
-    draw();
-    idleTimer = setInterval(draw, 500);
+    draw(false);
+    idleTimer = setInterval(() => draw(true), 500);
   }
 
   function startIntroLoop(intro) {
@@ -572,7 +603,7 @@ export function createNativePlayer({
         clearIntroTimer();
         return;
       }
-      setOverlay(1, buildIntroOverlay(lastSnapshot.intro), 10);
+      setOverlay(1, buildIntroOverlay(lastSnapshot.intro), 10, { droppable: true });
     };
     setOverlay(1, buildIntroOverlay(intro), 10);
     introTimer = setInterval(draw, 150);
@@ -593,6 +624,23 @@ export function createNativePlayer({
       return;
     }
 
+    if (msg.request_id && msg.request_id === pendingLoadReqId) {
+      pendingLoadReqId = null;
+      if (!msg.error || msg.error === "success") {
+        const entryId = Number(msg.data?.playlist_entry_id);
+        activeEntryId = Number.isInteger(entryId) && entryId > 0 ? entryId : null;
+      }
+      return;
+    }
+
+    if (msg.event === "start-file") {
+      const entryId = Number(msg.playlist_entry_id);
+      if (pendingLoadReqId === null && activeEntryId === null && Number.isInteger(entryId) && entryId > 0) {
+        activeEntryId = entryId;
+      }
+      return;
+    }
+
     if (msg.event === "end-file") {
       const reason = String(msg.reason || "");
       if (reason === "stop" || reason === "redirect") {
@@ -600,6 +648,13 @@ export function createNativePlayer({
         return;
       }
       if (reason === "quit") return;
+
+      // Race guard: abaikan end-file lama saat loadfile baru belum dikonfirmasi mpv.
+      if (pendingLoadReqId !== null) return;
+      const eventEntryId = Number(msg.playlist_entry_id);
+      if (activeEntryId !== null && Number.isInteger(eventEntryId) && eventEntryId > 0 && eventEntryId !== activeEntryId) {
+        return;
+      }
 
       const mode = activeMode;
       const meta = activeMeta ? { ...activeMeta } : null;
@@ -612,11 +667,13 @@ export function createNativePlayer({
           activeMode = "idle";
           activeKey = "";
           activeMeta = null;
+          activeEntryId = null;
           onTrackEnded?.(meta);
         } else if (mode === "bgm" && meta) {
           activeMode = "idle";
           activeKey = "";
           activeMeta = null;
+          activeEntryId = null;
           onBgmEnded?.(meta);
         }
         return;
@@ -626,11 +683,13 @@ export function createNativePlayer({
         if (mode === "karaoke" && meta) {
           activeMode = "idle";
           activeMeta = null;
+          activeEntryId = null;
           onTrackError?.({ ...meta, message });
         } else if (mode === "bgm" && meta) {
           activeMode = "idle";
           activeKey = "";
           activeMeta = null;
+          activeEntryId = null;
           onBgmEnded?.(meta);
         }
       }
@@ -638,13 +697,14 @@ export function createNativePlayer({
     }
 
     if (msg.event === "property-change" && msg.name === "time-pos") {
+      if (pendingLoadReqId !== null) return;
       const pos = Number(msg.data);
       if (!Number.isFinite(pos) || pos < 0) return;
       const now = Date.now();
       if (activeMode === "karaoke" && activeMeta) {
         currentLivePos = pos;
         if (lastSnapshot?.current) {
-          updateDockLayer(lastSnapshot);
+          updateDockLayer(lastSnapshot, { force: false });
         }
         if (now - lastProgressSentAt >= 800) {
           lastProgressSentAt = now;
@@ -696,6 +756,10 @@ export function createNativePlayer({
       });
       sock.on("data", (chunk) => {
         recvBuffer += chunk.toString("utf8");
+        if (recvBuffer.length > 2 * 1024 * 1024) {
+          recvBuffer = "";
+          return;
+        }
         let idx;
         while ((idx = recvBuffer.indexOf("\n")) !== -1) {
           const line = recvBuffer.slice(0, idx).trim();
@@ -749,8 +813,9 @@ export function createNativePlayer({
       "--title=Karist - Layar TV (Native Player mpv)",
       `--input-ipc-server=${pipePath}`,
       "--cache=yes",
-      "--demuxer-max-bytes=24MiB",
-      "--demuxer-max-back-bytes=4MiB",
+      `--demuxer-max-bytes=${lowMem ? "16MiB" : "24MiB"}`,
+      `--demuxer-max-back-bytes=${lowMem ? "2MiB" : "4MiB"}`,
+      ...(lowMem ? ["--vd-lavc-threads=2"] : []),
       "--hwdec=auto-safe",
       "--no-ytdl",
       `--http-header-fields=Cookie: karist_sid=${internalToken}`,
@@ -808,6 +873,8 @@ export function createNativePlayer({
     if (activeMode === "karaoke" || activeMode === "bgm") {
       pendingReplaceCount += 1;
     }
+    pendingLoadReqId = null;
+    activeEntryId = null;
     sendCommand(["stop"]);
   }
 
@@ -850,7 +917,7 @@ export function createNativePlayer({
         if (settings?.chimeEnabled !== false) {
           const chimeFile = ensureChimeWav();
           if (chimeFile) {
-            sendCommand(["loadfile", chimeFile, "replace"]);
+            issueLoadFile(chimeFile);
             sendCommand(["set_property", "pause", false]);
           }
         }
@@ -904,7 +971,7 @@ export function createNativePlayer({
         lastSeekId = seekId;
         lastPaused = paused;
         lastProgressSentAt = 0;
-        sendCommand(["loadfile", target, "replace"]);
+        issueLoadFile(target);
         sendCommand(["set_property", "pause", paused]);
       } else {
         if (paused !== lastPaused) {
@@ -924,7 +991,7 @@ export function createNativePlayer({
       } else {
         clearOverlay(1);
       }
-      updateDockLayer(snapshot);
+      updateDockLayer(snapshot, { force: true });
       return;
     }
 
@@ -957,7 +1024,7 @@ export function createNativePlayer({
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
-        sendCommand(["loadfile", target, "replace"]);
+        issueLoadFile(target);
         sendCommand(["set_property", "pause", false]);
       } else if (bgmSeekId !== lastBgmSeekId) {
         lastBgmSeekId = bgmSeekId;

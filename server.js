@@ -13,8 +13,12 @@ const execFileP = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
-const DATA_DIR = path.join(ROOT, "data");
-const CACHE_DIR = path.join(ROOT, "cache");
+const DATA_DIR = process.env.KARIST_DATA_DIR
+  ? path.resolve(process.env.KARIST_DATA_DIR)
+  : path.join(ROOT, "data");
+const CACHE_DIR = process.env.KARIST_CACHE_DIR
+  ? path.resolve(process.env.KARIST_CACHE_DIR)
+  : path.join(ROOT, "cache");
 const TOOLS_DIR = path.join(ROOT, "tools");
 const STATE_FILE = path.join(DATA_DIR, "state.json");
 const LICENSE_FILE = path.join(DATA_DIR, "license.json");
@@ -40,7 +44,7 @@ const LOW_MEM_HOST =
   process.env.KARIST_LOW_MEM === "1" ||
   TOTAL_MEM_BYTES <= 6 * 1024 * 1024 * 1024;
 const LOW_FREE_MEM_BYTES = 450 * 1024 * 1024;
-const MAX_FINISHED_TICKETS = 250;
+const MAX_FINISHED_TICKETS = LOW_MEM_HOST ? 120 : 250;
 const YTDLP =
   process.env.YTDLP_PATH ||
   path.join(TOOLS_DIR, process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
@@ -863,6 +867,13 @@ function sweepExpiredMemoryCaches() {
   for (const [k, v] of hlsPlaylistCache) {
     if (!v || now - v.at >= HLS_PLAYLIST_TTL_MS) hlsPlaylistCache.delete(k);
   }
+  for (const [k, at] of failedCacheDownloads) {
+    if (!at || now - at >= CACHE_DOWNLOAD_RETRY_MS) failedCacheDownloads.delete(k);
+  }
+  for (const [ip, rec] of loginFailures) {
+    if (!rec || now - rec.windowStart >= LOGIN_WINDOW_MS) loginFailures.delete(ip);
+  }
+  pruneExpiredSessions();
   pruneHlsSessions();
   const segCutoff = now - HLS_SEG_TTL_MS;
   for (const [videoId, videoCache] of hlsSegmentCaches) {
@@ -873,10 +884,34 @@ function sweepExpiredMemoryCaches() {
     }
     if (videoCache.size === 0) hlsSegmentCaches.delete(videoId);
   }
+  enforceHlsSegmentByteBudget();
 }
 
-function saveState() {
+let saveStateTimer = null;
+let saveStateDirty = false;
+
+function flushStateNow() {
+  if (saveStateTimer) {
+    clearTimeout(saveStateTimer);
+    saveStateTimer = null;
+  }
+  if (!saveStateDirty) return;
+  saveStateDirty = false;
   writeJsonFileSafe(STATE_FILE, state);
+}
+
+function saveState({ immediate = false } = {}) {
+  saveStateDirty = true;
+  if (immediate) {
+    flushStateNow();
+    return;
+  }
+  if (saveStateTimer) return;
+  saveStateTimer = setTimeout(() => {
+    saveStateTimer = null;
+    flushStateNow();
+  }, 150);
+  saveStateTimer.unref?.();
 }
 
 function logEvent(type, data = {}) {
@@ -1253,82 +1288,111 @@ async function fetchFastYoutubeMetadata(videoId) {
   }
 }
 
+const MAX_PARALLEL_METADATA = LOW_MEM_HOST ? 2 : 4;
+let activeMetadataProcs = 0;
+const metadataWaiters = [];
+const metadataJobs = new Map();
+
+async function withMetadataSlot(fn) {
+  if (activeMetadataProcs >= MAX_PARALLEL_METADATA) {
+    await new Promise((resolve) => metadataWaiters.push(resolve));
+  }
+  activeMetadataProcs += 1;
+  try {
+    return await fn();
+  } finally {
+    activeMetadataProcs = Math.max(0, activeMetadataProcs - 1);
+    if (metadataWaiters.length && activeMetadataProcs < MAX_PARALLEL_METADATA) {
+      const next = metadataWaiters.shift();
+      next();
+    }
+  }
+}
+
+function assertMetadataDuration(meta, maxSeconds) {
+  if (meta.duration > maxSeconds) {
+    throw new Error(
+      `Durasi ${formatDuration(meta.duration)} melebihi batas ${formatDuration(maxSeconds)}.`,
+    );
+  }
+  return meta;
+}
+
 async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {}) {
   const cached = metadataCache.get(videoId);
   if (cached && Date.now() - cached.at < METADATA_TTL_MS) {
-    if (cached.duration > maxSeconds) {
-      throw new Error(
-        `Durasi ${formatDuration(cached.duration)} melebihi batas ${formatDuration(maxSeconds)}.`,
-      );
-    }
-    return {
-      videoId: cached.videoId,
-      title: cached.title,
-      duration: cached.duration,
-      thumbnail: cached.thumbnail,
-    };
-  }
-
-  const fastMeta = await fetchFastYoutubeMetadata(videoId);
-  if (fastMeta) {
-    cacheMetadata(fastMeta);
-    if (fastMeta.duration > maxSeconds) {
-      throw new Error(
-        `Durasi ${formatDuration(fastMeta.duration)} melebihi batas ${formatDuration(maxSeconds)}.`,
-      );
-    }
-    return fastMeta;
-  }
-
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
-  let stdout;
-  let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const result = await execYtDlpP(
-        [...YTDLP_BASE_ARGS, "--no-playlist", "--skip-download", "--dump-single-json", url],
-        { maxBuffer: 32 * 1024 * 1024, timeout: 120_000, windowsHide: true, env: ytDlpEnv() },
-      );
-      stdout = result.stdout;
-      lastError = null;
-      break;
-    } catch (error) {
-      lastError = error;
-      if (attempt === 0) await sleepMs(1500);
-    }
-  }
-  if (!stdout) {
-    throw new Error(friendlyYtError(lastError));
-  }
-
-  let info;
-  try {
-    info = JSON.parse(stdout);
-  } catch {
-    throw new Error("Gagal membaca informasi lagu.");
-  }
-
-  if (info._type === "playlist") throw new Error("URL harus video tunggal.");
-  if (info.is_live || info.live_status === "is_live") {
-    throw new Error("Live stream tidak didukung.");
-  }
-
-  const duration = Number(info.duration) || 0;
-  if (!duration) throw new Error("Durasi video tidak diketahui.");
-  if (duration > maxSeconds) {
-    throw new Error(
-      `Durasi ${formatDuration(duration)} melebihi batas ${formatDuration(maxSeconds)}.`,
+    return assertMetadataDuration(
+      {
+        videoId: cached.videoId,
+        title: cached.title,
+        duration: cached.duration,
+        thumbnail: cached.thumbnail,
+      },
+      maxSeconds,
     );
   }
 
-  const meta = {
-    videoId: info.id || videoId,
-    title: String(info.title || videoId).slice(0, 220),
-    duration,
-    thumbnail: String(info.thumbnail || ""),
-  };
-  cacheMetadata(meta);
-  return meta;
+  let job = metadataJobs.get(videoId);
+  if (!job) {
+    job = withMetadataSlot(async () => {
+      const fastMeta = await fetchFastYoutubeMetadata(videoId);
+      if (fastMeta) {
+        cacheMetadata(fastMeta);
+        return fastMeta;
+      }
+
+      const url = `https://www.youtube.com/watch?v=${videoId}`;
+      let stdout;
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const result = await execYtDlpP(
+            [...YTDLP_BASE_ARGS, "--no-playlist", "--skip-download", "--dump-single-json", url],
+            { maxBuffer: 8 * 1024 * 1024, timeout: 120_000, windowsHide: true, env: ytDlpEnv() },
+          );
+          stdout = result.stdout;
+          lastError = null;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt === 0) await sleepMs(1500);
+        }
+      }
+      if (!stdout) {
+        throw new Error(friendlyYtError(lastError));
+      }
+
+      let info;
+      try {
+        info = JSON.parse(stdout);
+      } catch {
+        throw new Error("Gagal membaca informasi lagu.");
+      }
+
+      if (info._type === "playlist") throw new Error("URL harus video tunggal.");
+      if (info.is_live || info.live_status === "is_live") {
+        throw new Error("Live stream tidak didukung.");
+      }
+
+      const duration = Number(info.duration) || 0;
+      if (!duration) throw new Error("Durasi video tidak diketahui.");
+
+      const meta = {
+        videoId: info.id || videoId,
+        title: String(info.title || videoId).slice(0, 220),
+        duration,
+        thumbnail: String(info.thumbnail || ""),
+      };
+      cacheMetadata(meta);
+      return meta;
+    }).finally(() => {
+      if (metadataJobs.get(videoId) === job) metadataJobs.delete(videoId);
+    });
+    metadataJobs.set(videoId, job);
+  }
+
+  const meta = await job;
+  return assertMetadataDuration(meta, maxSeconds);
 }
 
 const SEARCH_LIMIT = 15;
@@ -1666,6 +1730,7 @@ const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 12 : 24;
 const HLS_SEG_PREFETCH_AHEAD = LOW_MEM_HOST ? 1 : 2;
 const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 2 : 6;
 const HLS_SEG_CACHE_MAX_VIDEOS = LOW_MEM_HOST ? 2 : 3;
+const HLS_SEG_CACHE_MAX_BYTES = (LOW_MEM_HOST ? 24 : 64) * 1024 * 1024;
 const HLS_SEG_TTL_MS = 10 * 60_000;
 const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
 const HLS_SEG_TOTAL_TIMEOUT_MS = 16_000;
@@ -1906,6 +1971,42 @@ function pruneVideoSegmentCache(videoCache, anchorIndex = null) {
   }
 }
 
+function enforceHlsSegmentByteBudget(keepVideoId = "") {
+  let totalBytes = 0;
+  for (const videoCache of hlsSegmentCaches.values()) {
+    for (const entry of videoCache.values()) {
+      if (entry?.buffer) totalBytes += entry.buffer.length;
+    }
+  }
+  while (totalBytes > HLS_SEG_CACHE_MAX_BYTES) {
+    let victimVideoId = null;
+    let victimIdx = null;
+    let victimAt = Infinity;
+    for (const pass of [0, 1]) {
+      for (const [videoId, videoCache] of hlsSegmentCaches) {
+        if (pass === 0 && keepVideoId && videoId === keepVideoId) continue;
+        for (const [idx, entry] of videoCache) {
+          if (!entry?.buffer || entry.waiters > 0 || entry.promise) continue;
+          if (entry.at < victimAt) {
+            victimAt = entry.at;
+            victimVideoId = videoId;
+            victimIdx = idx;
+          }
+        }
+      }
+      if (victimVideoId !== null) break;
+    }
+    if (victimVideoId === null) break;
+    const videoCache = hlsSegmentCaches.get(victimVideoId);
+    const victim = videoCache?.get(victimIdx);
+    if (!victim) break;
+    totalBytes -= victim.buffer?.length || 0;
+    victim.abort?.();
+    videoCache.delete(victimIdx);
+    if (videoCache.size === 0) hlsSegmentCaches.delete(victimVideoId);
+  }
+}
+
 function pruneHlsSessions() {
   const cutoff = Date.now() - HLS_SESSION_TTL_MS;
   for (const [id, session] of hlsSessions) {
@@ -2128,6 +2229,7 @@ function fetchHlsSegmentEntry(session, index, { prefetch = false } = {}) {
         entry.buffer = result.buffer;
         entry.contentType = result.contentType || "video/mp2t";
         entry.at = Date.now();
+        enforceHlsSegmentByteBudget(session.videoId);
         return entry;
       } catch (error) {
         lastError = error;
@@ -2814,7 +2916,7 @@ function ensureDownload(videoId, { background = false } = {}) {
               template,
               `https://www.youtube.com/watch?v=${videoId}`,
             ],
-            { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
+            { maxBuffer: 8 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
           );
           if (state.cancelled) break;
           if (!hasUsableDownload(videoId)) {
@@ -2894,7 +2996,7 @@ function ensureBgmDownload(videoId, { throttled = false } = {}) {
               template,
               `https://www.youtube.com/watch?v=${videoId}`,
             ],
-            { maxBuffer: 32 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
+            { maxBuffer: 8 * 1024 * 1024, timeout: 600_000, windowsHide: true, env: ytDlpEnv() },
           );
           if (dlState.cancelled) break;
           if (!findUsableBgmCacheFile(videoId)) {
@@ -4171,12 +4273,8 @@ function launchLocalDisplayWindow(targetUrl) {
 
 function broadcastDisplayActivate(payload = {}) {
   const frame = `event: display_activate\ndata: ${JSON.stringify({ at: Date.now(), ...payload })}\n\n`;
-  for (const response of displayClients.keys()) {
-    try {
-      response.write(frame);
-    } catch {
-      dropSseClient(response);
-    }
+  for (const response of [...displayClients.keys()]) {
+    safeWriteSse(response, frame);
   }
 }
 
@@ -4186,13 +4284,36 @@ function dropSseClient(response) {
   displayClients.delete(response);
 }
 
-function sendToClients(payload) {
-  for (const response of clients) {
+const MAX_SSE_CLIENTS = LOW_MEM_HOST ? 24 : 64;
+const SSE_MAX_BUFFERED_BYTES = 512 * 1024;
+
+function safeWriteSse(response, payload) {
+  if (!response || response.destroyed || response.writableEnded || response.writableLength > SSE_MAX_BUFFERED_BYTES) {
     try {
-      response.write(payload);
+      response?.destroy?.();
     } catch {
-      dropSseClient(response);
+      // Abaikan socket yang sudah tertutup.
     }
+    dropSseClient(response);
+    return false;
+  }
+  try {
+    response.write(payload);
+    return true;
+  } catch {
+    try {
+      response.destroy();
+    } catch {
+      // Abaikan socket yang sudah tertutup.
+    }
+    dropSseClient(response);
+    return false;
+  }
+}
+
+function sendToClients(payload) {
+  for (const response of [...clients]) {
+    safeWriteSse(response, payload);
   }
 }
 
@@ -4202,13 +4323,9 @@ function broadcastAuthUpdated() {
     nextCode: currentAccessCode,
     activeSessions: authSessions.size,
   })}\n\n`;
-  for (const response of clients) {
+  for (const response of [...clients]) {
     if (clientSessions.get(response)?.role !== "operator") continue;
-    try {
-      response.write(payload);
-    } catch {
-      dropSseClient(response);
-    }
+    safeWriteSse(response, payload);
   }
 }
 
@@ -4278,6 +4395,7 @@ function initNativePlayerIfRequested() {
   nativePlayer = createNativePlayer({
     exe: found.exe,
     toolsDir: TOOLS_DIR,
+    lowMem: LOW_MEM_HOST,
     port: PORT,
     internalToken: INTERNAL_NATIVE_TOKEN,
     log: (line) => console.warn(line),
@@ -4292,6 +4410,10 @@ function initNativePlayerIfRequested() {
     },
     onDisconnected: (code) => {
       console.warn(`[native-player] Koneksi mpv terputus (kode: ${code ?? "-"}).`);
+      if (state.current) {
+        state.current.paused = true;
+        state.current.displayPlaying = false;
+      }
       broadcastPlayback();
       broadcastBgm();
     },
@@ -5843,6 +5965,9 @@ async function handleRequest(request, response) {
   }
 
   if (method === "GET" && pathname === "/api/events") {
+    if (clients.size >= MAX_SSE_CLIENTS) {
+      return sendJson(response, 503, { error: "Terlalu banyak koneksi aktif." });
+    }
     const role = url.searchParams.get("role");
     const displayId = String(url.searchParams.get("id") || "").slice(0, 64);
 
@@ -5867,11 +5992,8 @@ async function handleRequest(request, response) {
     }
 
     const heartbeat = setInterval(() => {
-      try {
-        response.write(": ping\n\n");
-      } catch {
+      if (!safeWriteSse(response, ": ping\n\n")) {
         clearInterval(heartbeat);
-        dropSseClient(response);
       }
     }, 15_000);
 
@@ -7385,7 +7507,7 @@ function shutdownServer() {
     // Abaikan kegagalan penutupan native player.
   }
   try {
-    saveState();
+    flushStateNow();
   } catch {
     // Abaikan kegagalan simpan akhir saat keluar.
   }
