@@ -12,6 +12,8 @@
 param(
   [switch]$NoShortcuts,
   [switch]$SkipBrowser,
+  [switch]$InstallBrowser,
+  [switch]$BrowserOnly,
   [switch]$Quiet
 )
 
@@ -32,6 +34,15 @@ function Write-Step($message) {
 
 function Test-Command($name) {
   return [bool](Get-Command $name -ErrorAction SilentlyContinue)
+}
+
+function Test-NonEmptyFile($path) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) { return $false }
+  try {
+    return ((Get-Item -LiteralPath $path).Length -gt 0)
+  } catch {
+    return $false
+  }
 }
 
 function Refresh-SessionPath {
@@ -306,35 +317,81 @@ if (-not $Quiet) {
 }
 
 # Pemeriksaan awal seluruh kebutuhan sebelum mengunduh apa pun
+$skipPromptMarker = Join-Path $root "data\.skip-browser-prompt"
 $localNodeExe = Join-Path $root "tools\node\node.exe"
-$hasNode = (Test-Path -LiteralPath $localNodeExe) -or (Test-Command node)
+$hasLocalNode = Test-NonEmptyFile $localNodeExe
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+$hasNode = $hasLocalNode -or [bool]$nodeCmd
 $foundFfmpegDir = Find-LocalFfmpeg
-$hasFfmpeg = [bool]($foundFfmpegDir -or (Test-Command ffmpeg))
+$ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+$hasFfmpeg = [bool]($foundFfmpegDir -or $ffmpegCmd)
 $ytdlpExe = Join-Path $root "tools\yt-dlp.exe"
-$hasYtdlp = Test-Path -LiteralPath $ytdlpExe
+$hasYtdlp = Test-NonEmptyFile $ytdlpExe
 $localBrowserExe = Join-Path $root "tools\browser\chrome.exe"
-$hasBrowser = Test-Path -LiteralPath $localBrowserExe
+$hasBrowser = Test-NonEmptyFile $localBrowserExe
+$sysBrowser = Find-SystemChromium
+
+if ($BrowserOnly) {
+  if ($hasBrowser) {
+    if (Test-Path -LiteralPath $skipPromptMarker) {
+      Remove-Item -LiteralPath $skipPromptMarker -Force -ErrorAction SilentlyContinue
+    }
+    Write-Step "Browser ringan portabel sudah tersedia: $localBrowserExe"
+    exit 0
+  }
+  try {
+    Install-PortableBrowser
+    if (-not (Test-NonEmptyFile $localBrowserExe)) {
+      throw "chrome.exe tetap tidak ditemukan di tools\browser\ setelah ekstraksi."
+    }
+    if (Test-Path -LiteralPath $skipPromptMarker) {
+      Remove-Item -LiteralPath $skipPromptMarker -Force -ErrorAction SilentlyContinue
+    }
+    Write-Step "Browser ringan portabel terpasang di tools\browser\."
+    exit 0
+  } catch {
+    if ($sysBrowser) {
+      Write-Host "Gagal mengunduh browser ringan portabel ($($_.Exception.Message)). Aplikasi tetap bisa memakai browser sistem: $sysBrowser" -ForegroundColor Yellow
+    } else {
+      Write-Host "Gagal mengunduh browser ringan portabel ($($_.Exception.Message))." -ForegroundColor Yellow
+    }
+    exit 1
+  }
+}
+
+$nodeDetail = if ($hasLocalNode) { "tools\node\node.exe" } elseif ($nodeCmd) { $nodeCmd.Source } else { "" }
+$ffmpegDetail = if ($foundFfmpegDir) { Join-Path $foundFfmpegDir "ffmpeg.exe" } elseif ($ffmpegCmd) { $ffmpegCmd.Source } else { "" }
+$browserDetail = if ($hasBrowser) {
+  "tools\browser\chrome.exe"
+} elseif ($sysBrowser) {
+  "opsional, fallback: $sysBrowser"
+} else {
+  "opsional"
+}
 
 if (-not $Quiet) {
   Write-Step "Memeriksa kebutuhan Karist..."
   $items = @(
-    @{ Name = "Node.js"; Ok = $hasNode; Skip = $false },
-    @{ Name = "ffmpeg"; Ok = $hasFfmpeg; Skip = $false },
-    @{ Name = "yt-dlp.exe"; Ok = $hasYtdlp; Skip = $false },
-    @{ Name = "Browser ringan portabel (Ungoogled Chromium)"; Ok = $hasBrowser; Skip = [bool]$SkipBrowser }
+    @{ Name = "Node.js"; Ok = $hasNode; Skip = $false; Optional = $false; Detail = $nodeDetail },
+    @{ Name = "ffmpeg"; Ok = $hasFfmpeg; Skip = $false; Optional = $false; Detail = $ffmpegDetail },
+    @{ Name = "yt-dlp.exe"; Ok = $hasYtdlp; Skip = $false; Optional = $false; Detail = $(if ($hasYtdlp) { "tools\yt-dlp.exe" } else { "" }) },
+    @{ Name = "Browser ringan portabel (Ungoogled Chromium)"; Ok = $hasBrowser; Skip = [bool]$SkipBrowser; Optional = $true; Detail = $browserDetail }
   )
   foreach ($item in $items) {
-    if ($item.Skip) {
-      Write-Host "  [DILEWATI] $($item.Name)" -ForegroundColor DarkGray
-    } elseif ($item.Ok) {
-      Write-Host "  [ADA]      $($item.Name)" -ForegroundColor Green
+    $suffix = if ($item.Detail) { " ($($item.Detail))" } else { "" }
+    if ($item.Ok) {
+      Write-Host "  [ADA]       $($item.Name)$suffix" -ForegroundColor Green
+    } elseif ($item.Optional -and $item.Skip) {
+      Write-Host "  [BELUM ADA] $($item.Name)$suffix" -ForegroundColor DarkGray
     } else {
-      Write-Host "  [BELUM ADA] $($item.Name)" -ForegroundColor Yellow
+      Write-Host "  [BELUM ADA] $($item.Name)$suffix" -ForegroundColor Yellow
     }
   }
-  $missingCount = @($items | Where-Object { -not $_.Ok -and -not $_.Skip }).Count
-  if ($missingCount -eq 0) {
-    Write-Host "Semua kebutuhan sudah tersedia, melewati unduhan." -ForegroundColor Green
+  $missingRequired = @($items | Where-Object { -not $_.Ok -and -not $_.Optional }).Count
+  if ($missingRequired -eq 0 -and $hasBrowser) {
+    Write-Host "Semua komponen sudah tersedia, tidak perlu mengunduh." -ForegroundColor Green
+  } elseif ($missingRequired -eq 0) {
+    Write-Host "Semua komponen wajib sudah tersedia." -ForegroundColor Green
   }
 }
 
@@ -385,23 +442,53 @@ if ($hasYtdlp) {
 }
 
 # 4. Browser ringan portabel (Ungoogled Chromium -> tools\browser\chrome.exe)
-if ($SkipBrowser) {
-  Write-Step "Pemasangan browser ringan portabel dilewati (-SkipBrowser)."
-} elseif ($hasBrowser) {
+if ($hasBrowser) {
+  if (Test-Path -LiteralPath $skipPromptMarker) {
+    Remove-Item -LiteralPath $skipPromptMarker -Force -ErrorAction SilentlyContinue
+  }
   Write-Step "Browser ringan portabel siap: $localBrowserExe"
+} elseif ($SkipBrowser) {
+  Write-Step "Browser ringan portabel belum terpasang (opsional, tidak diunduh otomatis)."
 } else {
-  try {
-    Install-PortableBrowser
-    if (-not (Test-Path -LiteralPath $localBrowserExe)) {
-      throw "chrome.exe tetap tidak ditemukan di tools\browser\ setelah ekstraksi."
+  $shouldInstallBrowser = [bool]$InstallBrowser
+  if (-not $shouldInstallBrowser) {
+    Write-Step "Browser ringan portabel (opsional)"
+    Write-Host "Ungoogled Chromium (~130 MB) opsional untuk Layar TV agar lebih hemat RAM."
+    if ($sysBrowser) {
+      Write-Host "Browser sistem terdeteksi: $sysBrowser"
     }
-    Write-Step "Browser ringan portabel terpasang di tools\browser\."
-  } catch {
-    $fallbackBrowser = Find-SystemChromium
-    if ($fallbackBrowser) {
-      Write-Host "Gagal mengunduh browser ringan portabel ($($_.Exception.Message)). Aplikasi tetap bisa memakai browser sistem yang sudah ada: $fallbackBrowser" -ForegroundColor Yellow
+    $answer = ""
+    try {
+      $raw = Read-Host "Unduh browser ringan portabel sekarang? [Y/T] (default: T)"
+      if ($null -ne $raw) { $answer = ([string]$raw).Trim() }
+    } catch {
+      $answer = ""
+    }
+    $shouldInstallBrowser = ($answer -match '^[Yy]')
+  }
+
+  if ($shouldInstallBrowser) {
+    try {
+      Install-PortableBrowser
+      if (-not (Test-NonEmptyFile $localBrowserExe)) {
+        throw "chrome.exe tetap tidak ditemukan di tools\browser\ setelah ekstraksi."
+      }
+      if (Test-Path -LiteralPath $skipPromptMarker) {
+        Remove-Item -LiteralPath $skipPromptMarker -Force -ErrorAction SilentlyContinue
+      }
+      Write-Step "Browser ringan portabel terpasang di tools\browser\."
+    } catch {
+      if ($sysBrowser) {
+        Write-Host "Gagal mengunduh browser ringan portabel ($($_.Exception.Message)). Aplikasi tetap bisa memakai browser sistem yang sudah ada: $sysBrowser" -ForegroundColor Yellow
+      } else {
+        throw
+      }
+    }
+  } else {
+    if ($sysBrowser) {
+      Write-Host "Browser ringan portabel tidak diunduh. Layar TV akan memakai: $sysBrowser" -ForegroundColor Yellow
     } else {
-      throw
+      Write-Host "Browser ringan portabel tidak diunduh (bisa dipasang kapan saja lewat 1-setup.bat)." -ForegroundColor Yellow
     }
   }
 }
@@ -421,7 +508,7 @@ if (-not (Has-NpmDeps)) {
   if ($LASTEXITCODE -ne 0) { throw "npm gagal memasang dependensi (exit code $LASTEXITCODE)." }
 }
 
-# 5. Shortcut Desktop (opsional)
+# 6. Shortcut Desktop (opsional)
 if (-not $NoShortcuts) {
   $desktop = [Environment]::GetFolderPath("Desktop")
   if ($desktop -and (Test-Path $desktop)) {
