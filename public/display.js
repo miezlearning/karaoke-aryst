@@ -414,15 +414,15 @@ function showBellBanner(bell) {
   if (!screenBell || !bell) return;
   clearTimeout(bellHideTimer);
   if (bell.number != null) {
-    screenBellNumber.textContent = padNumber(bell.number);
+    screenBellNumber.textContent = `Antrian #${padNumber(bell.number)}`;
     screenBellNumber.hidden = false;
   } else {
     screenBellNumber.hidden = true;
   }
-  screenBellLabel.textContent = bell.label || "Panggilan Operator";
+  screenBellLabel.textContent = bell.label || "Panggilan operator";
   screenBellMsg.textContent = bell.title
-    ? `${bell.message || "Silakan Bersiap ke Mic"} (${bell.title})`
-    : (bell.message || "Silakan Bersiap ke Mic");
+    ? `${bell.message || "Silakan menuju ke mic"} (${bell.title})`
+    : (bell.message || "Silakan menuju ke mic");
   screenBell.hidden = false;
   void screenBell.offsetWidth;
   screenBell.classList.add("is-visible");
@@ -1002,16 +1002,16 @@ function createTickerItem(prefix, number, label, song) {
     tag.textContent = prefix;
     item.append(tag);
   }
-  if (number != null) {
-    const num = document.createElement("span");
-    num.className = "screen-ticker-num";
-    num.textContent = padNumber(number);
-    item.append(num);
-  }
   const table = document.createElement("span");
   table.className = "screen-ticker-label";
   table.textContent = label;
   item.append(table);
+  if (number != null) {
+    const num = document.createElement("span");
+    num.className = "screen-ticker-num";
+    num.textContent = `#${padNumber(number)}`;
+    item.append(num);
+  }
   if (song) {
     const track = document.createElement("span");
     track.className = "screen-ticker-song";
@@ -1107,7 +1107,7 @@ function renderDock(nextState) {
     return;
   }
 
-  if (dockNowNum) dockNowNum.textContent = padNumber(current.number);
+  if (dockNowNum) dockNowNum.textContent = `#${padNumber(current.number)}`;
   if (dockNowTable) dockNowTable.textContent = `${current.label} · Lagu ${current.songNumber || current.slotNo}`;
   if (dockNowTitle) {
     dockNowTitle.textContent = current.title;
@@ -1659,20 +1659,20 @@ function renderIntro(nextState) {
   if (!videoTransitioning) preloadIntoStandby(intro.mediaUrl, intro.hlsUrl);
 
   if (isSameTicket) {
-    if (introKicker) introKicker.textContent = "Lagu Berikutnya";
+    if (introKicker) introKicker.textContent = "Lagu berikutnya";
     if (introCallout) introCallout.hidden = true;
     if (introTicket) {
-      introTicket.textContent = `${padNumber(intro.number)} · ${intro.label}`;
+      introTicket.textContent = `${intro.label} · Antrian #${padNumber(intro.number)}`;
       introTicket.hidden = false;
     }
-    if (introSub) introSub.textContent = "Tarik Napas Sebentar, Lagu ke-2 Segera Diputar";
+    if (introSub) introSub.textContent = "Tarik napas sebentar, lagu ke-2 segera diputar";
   } else {
-    if (introKicker) introKicker.textContent = "Antrian Berikutnya";
+    if (introKicker) introKicker.textContent = "Antrian berikutnya";
     if (introTicket) introTicket.hidden = true;
     if (introCallout) introCallout.hidden = false;
-    if (introTicketNum) introTicketNum.textContent = padNumber(intro.number);
+    if (introTicketNum) introTicketNum.textContent = `Antrian #${padNumber(intro.number)}`;
     if (introTicketLabel) introTicketLabel.textContent = intro.label;
-    if (introSub) introSub.textContent = "Silakan Menuju ke Mic, Lagu Segera Dimulai";
+    if (introSub) introSub.textContent = "Silakan menuju ke mic, lagu segera dimulai";
   }
 
   if (introTitle) {
@@ -2324,7 +2324,7 @@ function renderIdle(nextState) {
     row.className = idx === 0 ? "idle-queue-row is-next" : "idle-queue-row";
     const num = document.createElement("span");
     num.className = "idle-queue-num";
-    num.textContent = padNumber(ticket.number);
+    num.textContent = `#${padNumber(ticket.number)}`;
     const table = document.createElement("span");
     table.className = "idle-queue-table";
     table.textContent = ticket.label || "";
@@ -2337,7 +2337,7 @@ function renderIdle(nextState) {
       firstSlot?.title && firstSlot.title !== "Menyiapkan..."
         ? firstSlot.title
         : "";
-    row.append(num, table, song);
+    row.append(table, num, song);
     idleQueue.append(row);
   });
 }
