@@ -4879,9 +4879,24 @@ body.display {
   animation-play-state: paused;
 }
 
+.idle[hidden] * {
+  animation: none !important;
+}
+
 .idle.is-bgm-spinning:not([hidden]) .vinyl-disc {
   animation-play-state: running;
   will-change: transform;
+}
+
+[data-low-mem="1"] .idle-bgm-backdrop {
+  filter: none;
+  opacity: 0.22;
+  transform: none;
+}
+
+[data-low-mem="1"] .vinyl-disc,
+[data-low-mem="1"] .vinyl-platter {
+  will-change: auto;
 }
 
 @keyframes vinyl-spin {
