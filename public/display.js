@@ -2107,7 +2107,7 @@ function render(nextState) {
     stopBgm();
     renderSearchMirror({ active: false, results: [] });
     if (stageLoading) stageLoading.hidden = true;
-    if (idleKicker) idleKicker.textContent = "Mode Native Player (mpv) sedang aktif di PC server";
+    if (idleKicker) idleKicker.textContent = "Layar utama sedang aktif di pemutar TV";
     showIdle();
     return;
   }
