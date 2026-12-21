@@ -4173,6 +4173,37 @@ function activeTicketsInQueueOrder() {
     .sort(compareQueueTickets);
 }
 
+function ticketHasPlayableSlot(ticket) {
+  return Boolean(
+    ticket?.slots?.some(
+      (slot) => ["ready", "preparing", "playing"].includes(slot.status) || Boolean(slot.pending),
+    ),
+  );
+}
+
+function reindexActiveQueueOrders(ordered) {
+  ordered.forEach((ticket, index) => {
+    ticket.queueOrder = index + 1;
+  });
+}
+
+function clearDeferredMarker(ticket) {
+  if (!ticket) return;
+  ticket.deferredBehindTicketId = null;
+  ticket.deferredBehindNumber = null;
+  ticket.deferredBehindLabel = null;
+}
+
+function hasFreshStreamCacheForVideo(videoId) {
+  if (!videoId || !VIDEO_ID_RE.test(videoId)) return false;
+  const now = Date.now();
+  const hls = hlsStreamUrlCache.get(hlsStreamCacheKey(videoId));
+  if (hls && now < (hls.expiresAt || hls.at + STREAM_URL_TTL_MS)) return true;
+  const prog = streamUrlCache.get(streamCacheKey(videoId, "main"));
+  if (prog && now < (prog.expiresAt || prog.at + STREAM_URL_TTL_MS)) return true;
+  return false;
+}
+
 function nextQueueOrder() {
   return state.tickets.reduce((max, ticket) => Math.max(max, queueOrderValue(ticket)), 0) + 1;
 }
@@ -4187,6 +4218,13 @@ function ticketView(ticket) {
     createdAt: ticket.createdAt,
     startedAt: ticket.startedAt || null,
     finishedAt: ticket.finishedAt || null,
+    deferredCount: Number(ticket.deferredCount) || 0,
+    deferredAt: ticket.deferredAt || null,
+    deferredBehindTicketId: ticket.deferredBehindTicketId || null,
+    deferredBehindNumber: Number.isFinite(Number(ticket.deferredBehindNumber))
+      ? Number(ticket.deferredBehindNumber)
+      : null,
+    deferredBehindLabel: ticket.deferredBehindLabel || null,
     slots: visibleTicketSlots(ticket).map((slot, index) => slotView(slot, index + 1)),
   };
 }
@@ -5166,6 +5204,8 @@ function cancelIntroToWaiting() {
   if (!intro) return false;
   clearIntro();
   const introTicket = findTicket(intro.ticketId);
+  const introSlot = introTicket?.slots.find((item) => item.slotNo === intro.slotNo);
+  if (introSlot) introSlot.introCompleted = false;
   if (introTicket && introTicket.status === "playing") {
     introTicket.status = "waiting";
   }
@@ -5174,6 +5214,7 @@ function cancelIntroToWaiting() {
 
 function startIntro(ticket, slot, totalSec) {
   clearIntro();
+  clearDeferredMarker(ticket);
   prewarmedNextSlotKey = "";
   prewarmedNextManifestKey = "";
   streamResolveQuietUntil = 0;
@@ -5321,6 +5362,7 @@ function advance({ immediate = false } = {}) {
 
 function startSlot(ticket, slot, { source } = {}) {
   clearIntro();
+  clearDeferredMarker(ticket);
   const mediaSource =
     source === "stream" || source === "file"
       ? source
@@ -5495,6 +5537,86 @@ function finishCurrent(nextStatus, message = "", { log = true } = {}) {
   broadcast();
   pumpDeferredSlotPreparations();
   return ticket;
+}
+
+function parkCurrentPlaybackToReady() {
+  const current = state.current;
+  if (!current) return null;
+  const ticket = findTicket(current.ticketId);
+  const slot = ticket?.slots.find((item) => item.slotNo === current.slotNo);
+  state.current = null;
+  prewarmedNextSlotKey = "";
+  prewarmedNextManifestKey = "";
+  streamResolveQuietUntil = 0;
+  pauseCacheAllowedAt = 0;
+  standbyHlsQuietUntil = 0;
+  notePlaybackStopped();
+  if (displayClients.size === 0) lastDisplaySeen = 0;
+  lastDisplayPlayingAt = 0;
+  lastStageTicketId = null;
+  if (!ticket || !slot) return null;
+  slot.status = "ready";
+  slot.startedAt = null;
+  slot.endedAt = null;
+  slot.introCompleted = false;
+  slot.error = null;
+  ticket.status = "waiting";
+  return { ticket, slot };
+}
+
+function placeTicketAtStageOrFront(ticket, { forceInterrupt = false } = {}) {
+  let ordered = activeTicketsInQueueOrder().filter((item) => item.id !== ticket.id);
+  clearDeferredMarker(ticket);
+
+  if (state.intro) {
+    const introTicketId = state.intro.ticketId;
+    cancelIntroToWaiting();
+    lastStageTicketId = null;
+    ordered.unshift(ticket);
+    reindexActiveQueueOrders(ordered);
+    return {
+      mode: "stage",
+      displacedTicketId: introTicketId !== ticket.id ? introTicketId : null,
+      parkedNumber: null,
+      delayMs: 150,
+    };
+  }
+
+  if (state.current) {
+    const curTicketId = state.current.ticketId;
+    if (curTicketId === ticket.id) {
+      if (forceInterrupt) {
+        parkCurrentPlaybackToReady();
+        ordered.unshift(ticket);
+        reindexActiveQueueOrders(ordered);
+        return { mode: "stage", displacedTicketId: ticket.id, parkedNumber: null, delayMs: 250 };
+      }
+      ordered.unshift(ticket);
+      reindexActiveQueueOrders(ordered);
+      return { mode: "active", displacedTicketId: null, parkedNumber: null, delayMs: null };
+    }
+    if (forceInterrupt) {
+      const parked = parkCurrentPlaybackToReady();
+      ordered = ordered.filter((item) => item.id !== curTicketId);
+      if (parked?.ticket) ordered.unshift(parked.ticket);
+      ordered.unshift(ticket);
+      reindexActiveQueueOrders(ordered);
+      return {
+        mode: "stage",
+        displacedTicketId: curTicketId,
+        parkedNumber: parked?.ticket?.number || null,
+        delayMs: 250,
+      };
+    }
+    const curIdx = ordered.findIndex((item) => item.id === curTicketId);
+    ordered.splice(curIdx >= 0 ? curIdx + 1 : 0, 0, ticket);
+    reindexActiveQueueOrders(ordered);
+    return { mode: "next", displacedTicketId: null, parkedNumber: null, delayMs: null };
+  }
+
+  ordered.unshift(ticket);
+  reindexActiveQueueOrders(ordered);
+  return { mode: "stage", displacedTicketId: null, parkedNumber: null, delayMs: 0 };
 }
 
 function endTicketAs(status, reason) {
@@ -7505,6 +7627,212 @@ async function handleRequest(request, response) {
       maybePrewarmUpcomingManifest();
     }
     return sendJson(response, 200, { ok: true, moved: true });
+  }
+
+  const deferMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/defer$/);
+  if (deferMatch) {
+    const ticket = findTicket(decodeURIComponent(deferMatch[1]));
+    if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    if (!["waiting", "playing"].includes(ticket.status) || !ticketHasPlayableSlot(ticket)) {
+      return sendJson(response, 409, {
+        error: "Tiket ini tidak memiliki lagu aktif untuk ditunda.",
+      });
+    }
+    const ordered = activeTicketsInQueueOrder();
+    const wasCurrent = state.current?.ticketId === ticket.id;
+    const wasIntro = state.intro?.ticketId === ticket.id;
+    let replacement = null;
+    if (wasCurrent || wasIntro) {
+      replacement = ordered.find(
+        (item) => item.id !== ticket.id && item.status === "waiting" && ticketHasPlayableSlot(item),
+      );
+    } else {
+      const ownIdx = ordered.findIndex((item) => item.id === ticket.id);
+      replacement = ordered.slice(ownIdx + 1).find(
+        (item) =>
+          item.status === "waiting" &&
+          item.id !== state.current?.ticketId &&
+          item.id !== state.intro?.ticketId &&
+          ticketHasPlayableSlot(item),
+      );
+    }
+    if (!replacement) {
+      return sendJson(response, 409, {
+        error: "Belum ada antrian lain di bawahnya untuk menggantikan giliran ini.",
+      });
+    }
+    if (wasIntro) {
+      cancelIntroToWaiting();
+      lastStageTicketId = null;
+    }
+    if (wasCurrent) {
+      parkCurrentPlaybackToReady();
+    }
+    const reordered = ordered.filter((item) => item.id !== ticket.id);
+    const repIdx = reordered.findIndex((item) => item.id === replacement.id);
+    reordered.splice(repIdx + 1, 0, ticket);
+    reindexActiveQueueOrders(reordered);
+    ticket.deferredCount = (Number(ticket.deferredCount) || 0) + 1;
+    ticket.deferredAt = nowIso();
+    ticket.deferredBehindTicketId = replacement.id;
+    ticket.deferredBehindNumber = replacement.number;
+    ticket.deferredBehindLabel = replacement.label;
+    clearDeferredMarker(replacement);
+    logEvent("ticket.deferred", {
+      ticketId: ticket.id,
+      number: ticket.number,
+      label: ticket.label,
+      replacementTicketId: replacement.id,
+      replacementNumber: replacement.number,
+      replacementLabel: replacement.label,
+      deferredCount: ticket.deferredCount,
+      from: wasCurrent ? "playing" : wasIntro ? "intro" : "waiting",
+    });
+    saveState();
+    broadcast();
+    pumpDeferredSlotPreparations();
+    if (wasCurrent || wasIntro) {
+      scheduleAdvance(250);
+    } else if (state.current && !state.current.paused) {
+      maybePrewarmUpcomingManifest();
+    }
+    return sendJson(response, 200, {
+      ok: true,
+      deferred: true,
+      replacementNumber: replacement.number,
+      replacementLabel: replacement.label,
+      ticket: ticketView(ticket),
+    });
+  }
+
+  const recallMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/recall$/);
+  if (recallMatch) {
+    const ticket = findTicket(decodeURIComponent(recallMatch[1]));
+    if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    const body = await readJsonBody(request);
+    const forceInterrupt = Boolean(body?.forceInterrupt);
+    if (
+      ticket.status !== "waiting" ||
+      state.current?.ticketId === ticket.id ||
+      state.intro?.ticketId === ticket.id
+    ) {
+      return sendJson(response, 409, {
+        error: "Tiket ini sedang berada di panggung atau sudah selesai.",
+      });
+    }
+    if (!ticketHasPlayableSlot(ticket)) {
+      return sendJson(response, 409, {
+        error: "Tiket ini tidak memiliki lagu yang siap diputar.",
+      });
+    }
+    const outcome = placeTicketAtStageOrFront(ticket, { forceInterrupt });
+    logEvent("ticket.recalled", {
+      ticketId: ticket.id,
+      number: ticket.number,
+      label: ticket.label,
+      mode: outcome.mode,
+      forceInterrupt,
+      parkedNumber: outcome.parkedNumber || undefined,
+    });
+    saveState();
+    broadcast();
+    pumpDeferredSlotPreparations();
+    if (outcome.delayMs !== null) {
+      scheduleAdvance(outcome.delayMs);
+    } else if (state.current && !state.current.paused) {
+      maybePrewarmUpcomingManifest();
+    }
+    return sendJson(response, 200, {
+      ok: true,
+      mode: outcome.mode,
+      parkedNumber: outcome.parkedNumber || null,
+      ticket: ticketView(ticket),
+    });
+  }
+
+  const restoreMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/restore$/);
+  if (restoreMatch) {
+    const ticket = findTicket(decodeURIComponent(restoreMatch[1]));
+    if (!ticket) return sendJson(response, 404, { error: "Tiket tidak ditemukan." });
+    const body = await readJsonBody(request);
+    const forceInterrupt = Boolean(body?.forceInterrupt);
+    const reqSlotNo = body?.slotNo != null ? Number(body.slotNo) : null;
+    const sortedSlots = [...ticket.slots].sort((a, b) => a.slotNo - b.slotNo);
+    const targetSlots =
+      Number.isInteger(reqSlotNo) && reqSlotNo > 0
+        ? sortedSlots.filter((item) => item.slotNo === reqSlotNo && item.status === "skipped")
+        : sortedSlots.filter((item) => item.status === "skipped");
+    if (!targetSlots.length) {
+      return sendJson(response, 409, {
+        error: "Tidak ada lagu yang dilewati pada tiket ini untuk dipulihkan.",
+      });
+    }
+    const slotsToPrepare = [];
+    targetSlots.forEach((slot, idx) => {
+      slot.startedAt = null;
+      slot.endedAt = null;
+      slot.error = null;
+      slot.lastError = null;
+      slot.introCompleted = false;
+      slot.pending = null;
+      slot.prepareToken = null;
+      slot.streamDeferred = false;
+      const usableFile = isUsableFile(slot.file) ? slot.file : findUsableCacheFile(slot.videoId);
+      if (usableFile) {
+        slot.file = usableFile;
+        slot.streaming = false;
+        slot.status = "ready";
+      } else if (
+        hasFreshStreamCacheForVideo(slot.videoId) &&
+        slot.title &&
+        slot.title !== "Menyiapkan..." &&
+        Number(slot.duration) > 0
+      ) {
+        slot.streaming = true;
+        slot.status = "ready";
+      } else {
+        slot.status = "preparing";
+        slotsToPrepare.push({ slot, idx });
+      }
+    });
+    const previousStatus = ticket.status;
+    if (previousStatus !== "playing") {
+      ticket.status = "waiting";
+    }
+    ticket.finishedAt = null;
+    ticket.note = null;
+    clearDeferredMarker(ticket);
+    const outcome = placeTicketAtStageOrFront(ticket, { forceInterrupt });
+    logEvent("ticket.restored", {
+      ticketId: ticket.id,
+      number: ticket.number,
+      label: ticket.label,
+      fromStatus: previousStatus,
+      restoredSlots: targetSlots.map((item) => item.slotNo),
+      mode: outcome.mode,
+      forceInterrupt,
+    });
+    saveState();
+    broadcast();
+    for (const { slot, idx } of slotsToPrepare) {
+      void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId, {
+        forceStream: idx === 0,
+        deferStream: idx > 0,
+      });
+    }
+    pumpDeferredSlotPreparations();
+    if (outcome.delayMs !== null) {
+      scheduleAdvance(outcome.delayMs);
+    } else if (state.current && !state.current.paused) {
+      maybePrewarmUpcomingManifest();
+    }
+    return sendJson(response, 200, {
+      ok: true,
+      mode: outcome.mode,
+      restoredSlots: targetSlots.map((item) => item.slotNo),
+      parkedNumber: outcome.parkedNumber || null,
+      ticket: ticketView(ticket),
+    });
   }
 
   const skipMatch = method === "POST" && pathname.match(/^\/api\/tickets\/([^/]+)\/skip$/);
