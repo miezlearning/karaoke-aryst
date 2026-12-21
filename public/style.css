@@ -1783,6 +1783,100 @@ input[type="range"]:not(:disabled) {
   color: var(--accent-ink);
 }
 
+.ticket-card.is-deferred {
+  border-color: #d97706;
+}
+
+[data-theme="dark"] .ticket-card.is-deferred {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.ticket-state.is-deferred {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+[data-theme="dark"] .ticket-state.is-deferred {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+
+.btn.deck-warn {
+  background: #422c06;
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fef3c7;
+}
+
+.btn.deck-warn:hover:not(:disabled) {
+  background: #573a08;
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+
+.btn.deck-warn:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+.queue-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid #d97706;
+  border-radius: 12px;
+  background: #fffbeb;
+  color: #451a03;
+}
+
+[data-theme="dark"] .queue-undo-bar {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fef3c7;
+}
+
+.queue-undo-bar[hidden] {
+  display: none;
+}
+
+.queue-undo-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 240px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.queue-undo-copy strong {
+  font-weight: 700;
+}
+
+.queue-undo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .queue-undo-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .queue-undo-actions .btn {
+    flex: 1 1 140px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
 .ticket-actions {
   display: flex;
   flex-wrap: wrap;
