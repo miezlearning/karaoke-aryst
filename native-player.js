@@ -8,6 +8,7 @@ import {
   buildErrorOverlay,
   buildIdleOverlay,
   buildIntroOverlay,
+  buildLoadingOverlay,
   buildPauseOverlay,
   buildSearchOverlay,
   ensureChimeWav,
@@ -366,6 +367,8 @@ export function createNativePlayer({
   let activeMeta = null;
   let activeLoadSeq = 0;
   let activeEntryId = null;
+  let activeFileLoaded = false;
+  let awaitingFirstFrame = false;
   let pendingLoadReqId = null;
   let pendingReplaceCount = 0;
   let lastSeekId = -1;
@@ -520,6 +523,8 @@ export function createNativePlayer({
     activeKey = "";
     activeMeta = null;
     activeEntryId = null;
+    activeFileLoaded = false;
+    awaitingFirstFrame = false;
     pendingLoadReqId = null;
     pendingReplaceCount = 0;
     lastSeekId = -1;
@@ -614,6 +619,19 @@ export function createNativePlayer({
     idleTimer = setInterval(() => draw(true), 500);
   }
 
+  function revealKaraokeVideoIfReady() {
+    if (!awaitingFirstFrame || activeMode !== "karaoke") return;
+    awaitingFirstFrame = false;
+    if (lastPaused) {
+      setOverlay(1, buildPauseOverlay(), 10);
+    } else {
+      clearOverlay(1);
+    }
+    if (lastSnapshot?.current && !lastSnapshot.current.playbackError) {
+      updateDockLayer(lastSnapshot, { force: true });
+    }
+  }
+
   function startIntroLoop(intro) {
     clearIdleTimer();
     clearIntroTimer();
@@ -687,12 +705,16 @@ export function createNativePlayer({
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
           onTrackEnded?.(meta);
         } else if (mode === "bgm" && meta) {
           activeMode = "idle";
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
           onBgmEnded?.(meta);
         }
         return;
@@ -703,12 +725,16 @@ export function createNativePlayer({
           activeMode = "idle";
           activeMeta = null;
           activeEntryId = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
           onTrackError?.({ ...meta, message });
         } else if (mode === "bgm" && meta) {
           activeMode = "idle";
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
           onBgmEnded?.(meta);
         }
       }
@@ -718,6 +744,16 @@ export function createNativePlayer({
     if (msg.event === "file-loaded") {
       if (targetVolume !== null) {
         applyVolume(targetVolume, targetMuted, { force: true });
+      }
+      if (pendingLoadReqId === null && activeMode === "karaoke") {
+        activeFileLoaded = true;
+      }
+      return;
+    }
+
+    if (msg.event === "playback-restart") {
+      if (pendingLoadReqId === null && activeMode === "karaoke" && activeFileLoaded && awaitingFirstFrame) {
+        revealKaraokeVideoIfReady();
       }
       return;
     }
@@ -765,7 +801,10 @@ export function createNativePlayer({
       const now = Date.now();
       if (activeMode === "karaoke" && activeMeta) {
         currentLivePos = pos;
-        if (lastSnapshot?.current) {
+        if (activeFileLoaded && awaitingFirstFrame && pos > 0.02) {
+          revealKaraokeVideoIfReady();
+        }
+        if (lastSnapshot?.current && !awaitingFirstFrame) {
           updateDockLayer(lastSnapshot, { force: false });
         }
         if (now - lastProgressSentAt >= 800) {
@@ -1031,6 +1070,8 @@ export function createNativePlayer({
         activeMode = "intro";
         activeKey = introKey;
         activeMeta = null;
+        activeFileLoaded = false;
+        awaitingFirstFrame = false;
         lastSeekId = -1;
         lastPaused = null;
         startIntroLoop(intro);
@@ -1062,6 +1103,8 @@ export function createNativePlayer({
           activeMode = "idle";
           activeKey = errKey;
           activeMeta = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
           lastPaused = true;
         }
         setOverlay(1, buildErrorOverlay(current.playbackError, current), 10);
@@ -1093,6 +1136,10 @@ export function createNativePlayer({
         lastSeekId = seekId;
         lastPaused = paused;
         lastProgressSentAt = 0;
+        activeFileLoaded = false;
+        awaitingFirstFrame = true;
+        clearOverlay(2);
+        applyVideoBottomMargin(0);
         issueLoadFile(target);
         applyVolume(playback?.volume ?? 100, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", paused]);
@@ -1111,10 +1158,14 @@ export function createNativePlayer({
 
       if (paused) {
         setOverlay(1, buildPauseOverlay(), 10);
+      } else if (awaitingFirstFrame) {
+        setOverlay(1, buildLoadingOverlay(current), 10);
       } else {
         clearOverlay(1);
       }
-      updateDockLayer(snapshot, { force: true });
+      if (!awaitingFirstFrame) {
+        updateDockLayer(snapshot, { force: true });
+      }
       return;
     }
 
@@ -1144,6 +1195,8 @@ export function createNativePlayer({
           transitionSeq: bgm.transitionSeq || 0,
           loadSeq: activeLoadSeq,
         };
+        activeFileLoaded = false;
+        awaitingFirstFrame = false;
         bgmLivePos = Math.max(0, Number(bgm.position) || 0);
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
@@ -1173,6 +1226,8 @@ export function createNativePlayer({
       activeMode = "idle";
       activeKey = "";
       activeMeta = null;
+      activeFileLoaded = false;
+      awaitingFirstFrame = false;
       lastPaused = null;
     }
     startIdleLoop();
@@ -1225,5 +1280,12 @@ export function createNativePlayer({
     takeScreenshot,
     shutdown,
     isConnected: () => connected,
+    getOverlayState: () => ({
+      awaitingFirstFrame,
+      activeFileLoaded,
+      activeMode,
+      layer1Active: overlayCache.has(1),
+      layer1Data: overlayCache.get(1) || "",
+    }),
   };
 }
