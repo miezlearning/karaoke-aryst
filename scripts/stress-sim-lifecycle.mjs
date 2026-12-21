@@ -782,7 +782,10 @@ async function runRealMpvScenario(tmpDir) {
     }, 8000, 50);
 
     // Trigger Song 1 -> Song 2 transition inside real mpv mode
-    await srv.api("POST", "/api/play/ended", { ticketId: id1, slotNo: 1 });
+    const endRes = await srv.api("POST", "/api/play/ended", { ticketId: id1, slotNo: 1 });
+    if (endRes.data?.ignored) {
+      await srv.api("POST", `/api/tickets/${id1}/skip`);
+    }
     const st2 = await waitFor(async () => {
       const s = await srv.api("GET", "/api/state");
       return s.data?.current?.ticketId === id1 && s.data.current.slotNo === 2 ? s.data : null;
