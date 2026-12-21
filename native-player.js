@@ -370,8 +370,14 @@ export function createNativePlayer({
   let pendingReplaceCount = 0;
   let lastSeekId = -1;
   let lastBgmSeekId = -1;
-  let lastVolume = null;
-  let lastMuted = null;
+  let targetVolume = null;
+  let targetMuted = null;
+  let observedVolume = null;
+  let observedMuted = null;
+  let lastVolumeSentAt = 0;
+  let lastMuteSentAt = 0;
+  let volumeCheckTimer = null;
+  let targetAf = null;
   let lastPaused = null;
   let lastBottomMargin = 0;
   let lastDockDrawAt = 0;
@@ -410,6 +416,13 @@ export function createNativePlayer({
     if (bellTimer) {
       clearTimeout(bellTimer);
       bellTimer = null;
+    }
+  }
+
+  function clearVolumeCheckTimer() {
+    if (volumeCheckTimer) {
+      clearTimeout(volumeCheckTimer);
+      volumeCheckTimer = null;
     }
   }
 
@@ -492,6 +505,7 @@ export function createNativePlayer({
     clearIntroTimer();
     clearIdleTimer();
     clearBellTimer();
+    clearVolumeCheckTimer();
     overlayCache.clear();
     for (const [id, entry] of pendingReplies) {
       clearTimeout(entry.timer);
@@ -510,8 +524,13 @@ export function createNativePlayer({
     pendingReplaceCount = 0;
     lastSeekId = -1;
     lastBgmSeekId = -1;
-    lastVolume = null;
-    lastMuted = null;
+    targetVolume = null;
+    targetMuted = null;
+    observedVolume = null;
+    observedMuted = null;
+    lastVolumeSentAt = 0;
+    lastMuteSentAt = 0;
+    targetAf = null;
     lastPaused = null;
     lastBottomMargin = 0;
     lastDockDrawAt = 0;
@@ -696,6 +715,52 @@ export function createNativePlayer({
       return;
     }
 
+    if (msg.event === "file-loaded") {
+      if (targetVolume !== null) {
+        applyVolume(targetVolume, targetMuted, { force: true });
+      }
+      if (targetAf !== null) {
+        sendCommand(["set_property", "af", targetAf]);
+      }
+      return;
+    }
+
+    if (msg.event === "audio-reconfig") {
+      if (targetVolume !== null) {
+        applyVolume(targetVolume, targetMuted, { force: true });
+      }
+      return;
+    }
+
+    if (msg.event === "property-change" && msg.name === "volume") {
+      const v = Number(msg.data);
+      if (Number.isFinite(v)) {
+        observedVolume = v;
+        if (targetVolume !== null && Math.abs(observedVolume - targetVolume) >= 1) {
+          if (Date.now() - lastVolumeSentAt >= 150) {
+            lastVolumeSentAt = Date.now();
+            sendCommand(["set_property", "volume", targetVolume]);
+          } else {
+            scheduleVolumeEnforce();
+          }
+        }
+      }
+      return;
+    }
+
+    if (msg.event === "property-change" && msg.name === "mute") {
+      observedMuted = Boolean(msg.data);
+      if (targetMuted !== null && observedMuted !== targetMuted) {
+        if (Date.now() - lastMuteSentAt >= 150) {
+          lastMuteSentAt = Date.now();
+          sendCommand(["set_property", "mute", targetMuted]);
+        } else {
+          scheduleVolumeEnforce();
+        }
+      }
+      return;
+    }
+
     if (msg.event === "property-change" && msg.name === "time-pos") {
       if (pendingLoadReqId !== null) return;
       const pos = Number(msg.data);
@@ -752,6 +817,8 @@ export function createNativePlayer({
         sendCommand(["observe_property", 2, "pause"]);
         sendCommand(["observe_property", 3, "duration"]);
         sendCommand(["observe_property", 4, "core-idle"]);
+        sendCommand(["observe_property", 5, "volume"]);
+        sendCommand(["observe_property", 6, "mute"]);
         onConnected?.();
       });
       sock.on("data", (chunk) => {
@@ -817,6 +884,7 @@ export function createNativePlayer({
       `--demuxer-max-back-bytes=${lowMem ? "2MiB" : "4MiB"}`,
       ...(lowMem ? ["--vd-lavc-threads=2"] : []),
       "--hwdec=auto-safe",
+      "--volume-max=100",
       "--no-ytdl",
       `--http-header-fields=Cookie: karist_sid=${internalToken}`,
       ...extraArgs,
@@ -856,16 +924,66 @@ export function createNativePlayer({
     }
   }
 
-  function applyVolume(volume, muted) {
-    const v = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  function scheduleVolumeEnforce() {
+    if (volumeCheckTimer) return;
+    volumeCheckTimer = setTimeout(() => {
+      volumeCheckTimer = null;
+      if (!connected || targetVolume === null) return;
+      if (observedVolume !== null && Math.abs(observedVolume - targetVolume) >= 1) {
+        lastVolumeSentAt = Date.now();
+        sendCommand(["set_property", "volume", targetVolume]);
+      }
+      if (targetMuted !== null && observedMuted !== null && observedMuted !== targetMuted) {
+        lastMuteSentAt = Date.now();
+        sendCommand(["set_property", "mute", targetMuted]);
+      }
+    }, 160);
+  }
+
+  function applyVolume(volume, muted, { force = false } = {}) {
+    const rawVol = Number(volume);
+    const v = Number.isFinite(rawVol) ? Math.max(0, Math.min(100, Math.round(rawVol))) : 100;
     const m = Boolean(muted);
-    if (v !== lastVolume) {
-      lastVolume = v;
+    const needVol =
+      force ||
+      v !== targetVolume ||
+      (observedVolume !== null && Math.abs(observedVolume - v) >= 1);
+    const needMute =
+      force ||
+      m !== targetMuted ||
+      (observedMuted !== null && observedMuted !== m);
+    targetVolume = v;
+    targetMuted = m;
+    if (needVol) {
+      lastVolumeSentAt = Date.now();
       sendCommand(["set_property", "volume", v]);
     }
-    if (m !== lastMuted) {
-      lastMuted = m;
+    if (needMute) {
+      lastMuteSentAt = Date.now();
       sendCommand(["set_property", "mute", m]);
+    }
+  }
+
+  function computeLoudnessGainDb(loudnessDb) {
+    if (loudnessDb === null || loudnessDb === undefined || loudnessDb === "") return 0;
+    const raw = Number(loudnessDb);
+    if (!Number.isFinite(raw)) return 0;
+    const gain = Math.max(-14, Math.min(6, -raw));
+    if (Math.abs(gain) < 0.25) return 0;
+    return Math.round(gain * 10) / 10;
+  }
+
+  function applyLoudnessFilter(loudnessDb, { force = false } = {}) {
+    const gain = computeLoudnessGainDb(loudnessDb);
+    const af =
+      gain === 0
+        ? ""
+        : gain > 0
+          ? `lavfi=[volume=${gain}dB,alimiter=limit=0.95:attack=5:release=50:level=disabled]`
+          : `lavfi=[volume=${gain}dB]`;
+    if (force || af !== targetAf) {
+      targetAf = af;
+      sendCommand(["set_property", "af", af]);
     }
   }
 
@@ -900,6 +1018,7 @@ export function createNativePlayer({
 
     // 1. Intro countdown screen
     if (intro && !current) {
+      applyLoudnessFilter(null);
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
       applyVideoBottomMargin(0);
       clearOverlay(2);
@@ -918,6 +1037,7 @@ export function createNativePlayer({
           const chimeFile = ensureChimeWav();
           if (chimeFile) {
             issueLoadFile(chimeFile);
+            applyVolume(playback?.volume ?? 100, playback?.muted ?? false, { force: true });
             sendCommand(["set_property", "pause", false]);
           }
         }
@@ -929,6 +1049,7 @@ export function createNativePlayer({
     if (current) {
       clearIntroTimer();
       clearIdleTimer();
+      applyLoudnessFilter(current.loudnessDb);
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
       if (current.playbackError) {
@@ -972,6 +1093,7 @@ export function createNativePlayer({
         lastPaused = paused;
         lastProgressSentAt = 0;
         issueLoadFile(target);
+        applyVolume(playback?.volume ?? 100, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", paused]);
       } else {
         if (paused !== lastPaused) {
@@ -1000,6 +1122,7 @@ export function createNativePlayer({
     applyVideoBottomMargin(0);
     clearOverlay(2);
     if (bgm?.playingTrack) {
+      applyLoudnessFilter(bgm.playingTrack.loudnessDb);
       applyVolume(bgm.volume ?? 35, playback?.muted ?? false);
       const track = bgm.playingTrack;
       const bgmKey = `bgm:${track.id}:${bgm.transitionSeq || 0}`;
@@ -1025,6 +1148,7 @@ export function createNativePlayer({
         lastPaused = false;
         lastBgmProgressSentAt = 0;
         issueLoadFile(target);
+        applyVolume(bgm.volume ?? 35, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", false]);
       } else if (bgmSeekId !== lastBgmSeekId) {
         lastBgmSeekId = bgmSeekId;
@@ -1039,6 +1163,8 @@ export function createNativePlayer({
     }
 
     // 4. Plain idle screen
+    applyLoudnessFilter(null);
+    applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
     if (activeMode !== "idle" || activeKey !== "") {
       if (activeMode === "karaoke" || activeMode === "bgm") {
         issueStop();
