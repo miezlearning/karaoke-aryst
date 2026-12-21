@@ -178,14 +178,23 @@ function isCrossfadeEnabled() {
   return state?.displayPrefs?.crossfadeEnabled !== false;
 }
 
-function getVideoSettingVolume(playback = state?.playback) {
+function getLoudnessFactor(loudnessDb) {
+  if (loudnessDb === null || loudnessDb === undefined || loudnessDb === "") return 1;
+  const raw = Number(loudnessDb);
+  if (!Number.isFinite(raw) || raw <= 0.25) return 1;
+  return Math.max(0.2, Math.min(1, Math.pow(10, Math.max(-14, -raw) / 20)));
+}
+
+function getVideoSettingVolume(playback = state?.playback, current = state?.current) {
   const volume = Number(playback?.volume);
-  return Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) / 100 : 1;
+  const base = Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) / 100 : 1;
+  return base * getLoudnessFactor(current?.loudnessDb);
 }
 
 function getBgmSettingVolume(bgm = state?.bgm) {
   const volume = Number(bgm?.volume);
-  return Number.isFinite(volume) ? Math.max(0.1, Math.min(1, volume / 100)) : 0.35;
+  const base = Number.isFinite(volume) ? Math.max(0.1, Math.min(1, volume / 100)) : 0.35;
+  return base * getLoudnessFactor(bgm?.playingTrack?.loudnessDb);
 }
 
 function cancelMediaFade(el) {
@@ -542,6 +551,7 @@ function seekToPosition(position) {
     clearSeekBuffering();
   }
   try {
+    videoTailFading = false;
     video.currentTime = seekTo;
     resumeAt = 0;
   } catch {
@@ -573,6 +583,12 @@ function applyPlayback(playback) {
 
   if (videoTransitioning) return;
 
+  if (
+    videoTailFading &&
+    (playback.paused || (Number.isFinite(video.duration) && video.duration - video.currentTime > VIDEO_END_FADE_SEC))
+  ) {
+    videoTailFading = false;
+  }
   if (!videoPauseFading && !videoTailFading && !playback.paused) {
     const activeFade = mediaFades.get(video);
     if (!activeFade) {
@@ -834,6 +850,7 @@ async function playCurrent({ resumeFade = false } = {}) {
       fadeMediaVolume(video, targetVol, fadeMs);
     }
   } catch (error) {
+    if (useFadeIn) video.volume = targetVol;
     if (hadInitialFade && !state?.playback?.paused) videoNeedsFadeIn = true;
     if (
       error?.name === "AbortError" ||
@@ -1380,7 +1397,12 @@ async function playBgmDeck(deck) {
       fadeMediaVolume(deck, targetVol, fadeMs);
     }
   } catch (error) {
-    if (error?.name !== "AbortError") showUnlock();
+    if (fadeIn) deck.volume = targetVol;
+    if (error?.name === "AbortError") {
+      meta.needsFadeIn = true;
+      return;
+    }
+    showUnlock();
   }
 }
 
@@ -2247,6 +2269,7 @@ function loadCurrent(current) {
   }
 
   video.muted = Boolean(playback?.muted);
+  video.volume = getVideoSettingVolume(playback, current);
   syncStageLoading(video.readyState < 2);
   if (playback?.paused) {
     screenPause.hidden = false;

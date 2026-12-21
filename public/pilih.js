@@ -611,6 +611,13 @@ function selectForField(field, result) {
   field.input.value = result.title || "";
   renderSelected(field);
   if (field === field2) return;
+  if (field === field1 && result?.videoId) {
+    fetch("/api/prewarm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ videoId: result.videoId }),
+    }).catch(() => {});
+  }
   field.input.blur();
 }
 

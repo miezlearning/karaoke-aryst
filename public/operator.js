@@ -914,8 +914,16 @@ function connect() {
     try {
       const playback = JSON.parse(event.data);
       if (latest) {
-        latest.playback = playback;
-        updatePlayerUI(playback);
+        if (volumeInteracting || volumePendingCount > 0) {
+          latest.playback = {
+            ...playback,
+            volume: latest.playback?.volume ?? playback.volume,
+            muted: latest.playback?.muted ?? playback.muted,
+          };
+        } else {
+          latest.playback = playback;
+        }
+        updatePlayerUI(latest.playback);
         updateDisplayActivateUI(latest);
         if (!latest.current) renderNow(latest);
       }
@@ -953,6 +961,8 @@ let historyDirty = false;
 let eventsDirty = false;
 let scrubbing = false;
 let volumeInteracting = false;
+let volumeReqSeq = 0;
+let volumePendingCount = 0;
 
 function getUpcomingSlot(state) {
   const tickets = [...(state?.queue || [])].sort(
@@ -1180,18 +1190,21 @@ function updatePlayerUI(playback) {
       btn.title = "";
     }
   }
-  if (volume && !volumeInteracting) {
-    volume.value = String(playback.volume ?? 100);
-    setSliderFill(volume);
-  }
-  if (volumeValue) volumeValue.textContent = `${playback.volume ?? 100}%`;
-  if (muteBtn) {
-    muteBtn.innerHTML = playback.muted
-      ? `${ICONS.volumeOff}<span>Bisu</span>`
-      : `${ICONS.volumeOn}<span>Suara</span>`;
-    muteBtn.setAttribute("aria-pressed", String(Boolean(playback.muted)));
-    muteBtn.setAttribute("aria-label", playback.muted ? "Suara mati, tekan untuk menyalakan" : "Suara aktif, tekan untuk membisukan");
-    muteBtn.title = playback.muted ? "Nyalakan suara" : "Matikan suara";
+  const lockVolumeUi = volumeInteracting || volumePendingCount > 0;
+  if (!lockVolumeUi) {
+    if (volume) {
+      volume.value = String(playback.volume ?? 100);
+      setSliderFill(volume);
+    }
+    if (volumeValue) volumeValue.textContent = `${playback.volume ?? 100}%`;
+    if (muteBtn) {
+      muteBtn.innerHTML = playback.muted
+        ? `${ICONS.volumeOff}<span>Bisu</span>`
+        : `${ICONS.volumeOn}<span>Suara</span>`;
+      muteBtn.setAttribute("aria-pressed", String(Boolean(playback.muted)));
+      muteBtn.setAttribute("aria-label", playback.muted ? "Suara mati, tekan untuk menyalakan" : "Suara aktif, tekan untuk membisukan");
+      muteBtn.title = playback.muted ? "Nyalakan suara" : "Matikan suara";
+    }
   }
   if (status) {
     const info = playerStatusText(playback);
@@ -1381,6 +1394,8 @@ function renderSettings(state) {
 }
 
 let bgmVolumeInteracting = false;
+let bgmVolumeReqSeq = 0;
+let bgmVolumePendingCount = 0;
 let bgmScrubbing = false;
 
 function paintBgmTime(position, duration) {
@@ -1463,7 +1478,7 @@ function renderBgmSettings(state, { forceList = false } = {}) {
   if (els.bgmNextBtn) {
     els.bgmNextBtn.disabled = readyTracks.length === 0;
   }
-  if (els.bgmVolumeSlider && !bgmVolumeInteracting) {
+  if (els.bgmVolumeSlider && !bgmVolumeInteracting && bgmVolumePendingCount === 0) {
     const vol = Math.max(10, Math.min(100, Number(bgm.volume) || 35));
     els.bgmVolumeSlider.value = String(vol);
     setSliderFill(els.bgmVolumeSlider);
@@ -3773,6 +3788,15 @@ async function runSearch(query, { live = false } = {}) {
   }
 }
 
+function prewarmSongVideo(videoId) {
+  if (!videoId) return;
+  fetch("/api/prewarm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ videoId }),
+  }).catch(() => {});
+}
+
 function chooseSearchResult(result) {
   const target = searchTarget;
   if (!target) return;
@@ -3781,6 +3805,7 @@ function chooseSearchResult(result) {
   if (target === "replace") {
     els.replaceUrl.value = result.title;
     els.replaceUrl.dataset.videoId = result.videoId;
+    prewarmSongVideo(result.videoId);
     els.searchDialog.close();
     toast("Lagu pengganti dipilih. Tekan Ganti Lagu untuk memproses");
     els.replaceSubmit.focus();
@@ -3795,6 +3820,7 @@ function chooseSearchResult(result) {
 
   els[target].value = result.title;
   els[target].dataset.videoId = result.videoId;
+  if (target === "song1") prewarmSongVideo(result.videoId);
   syncClearButtons();
   els.searchDialog.close();
   toast(`Lagu dipilih untuk ${searchTargetLabel(target)}.`);
@@ -4301,35 +4327,37 @@ if (els.bgmVolumeSlider) {
     setSliderFill(els.bgmVolumeSlider);
     if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${els.bgmVolumeSlider.value}%`;
   });
-  const commitBgmVol = async () => {
-    bgmVolumeInteracting = false;
-    const volume = Number(els.bgmVolumeSlider.value);
-    try {
-      const res = await post("/api/bgm/volume", { volume });
-      if (latest && res?.bgm) {
-        latest.bgm = res.bgm;
-        renderSettings(latest);
-      }
-    } catch (error) {
-      toast(error.message, true);
-    }
-  };
-  const stepBgmVolume = async (delta) => {
-    const current = Number(latest?.bgm?.volume ?? els.bgmVolumeSlider.value) || 35;
-    const next = Math.max(10, Math.min(100, Math.round((current + delta) / 5) * 5));
+  const sendBgmVolume = async (next, successMessage = "") => {
+    const seq = ++bgmVolumeReqSeq;
+    bgmVolumePendingCount += 1;
+    if (latest?.bgm) latest.bgm.volume = next;
     els.bgmVolumeSlider.value = String(next);
     setSliderFill(els.bgmVolumeSlider);
     if (els.bgmVolumeValue) els.bgmVolumeValue.textContent = `${next}%`;
     try {
       const res = await post("/api/bgm/volume", { volume: next });
-      if (latest && res?.bgm) {
+      if (latest && res?.bgm && seq === bgmVolumeReqSeq) {
         latest.bgm = res.bgm;
         renderSettings(latest);
       }
-      toast(`Volume musik latar ${next}%.`);
+      if (successMessage) toast(successMessage);
     } catch (error) {
       toast(error.message, true);
+    } finally {
+      bgmVolumePendingCount = Math.max(0, bgmVolumePendingCount - 1);
+      if (latest && bgmVolumePendingCount === 0 && !bgmVolumeInteracting) {
+        renderBgmSettings(latest);
+      }
     }
+  };
+  const commitBgmVol = () => {
+    bgmVolumeInteracting = false;
+    return sendBgmVolume(Number(els.bgmVolumeSlider.value));
+  };
+  const stepBgmVolume = (delta) => {
+    const current = Number(latest?.bgm?.volume ?? els.bgmVolumeSlider.value) || 35;
+    const next = Math.max(10, Math.min(100, Math.round((current + delta) / 5) * 5));
+    return sendBgmVolume(next, `Volume musik latar ${next}%.`);
   };
   els.bgmVolDown?.addEventListener("click", () => void stepBgmVolume(-10));
   els.bgmVolUp?.addEventListener("click", () => void stepBgmVolume(10));
@@ -4571,8 +4599,10 @@ function attachInlineSearch(input, kind) {
     input.dataset.videoId = result.videoId;
     syncClearButtons();
     if (kind === "song1") {
+      prewarmSongVideo(result.videoId);
       els.song2?.focus();
     } else if (kind === "replace") {
+      prewarmSongVideo(result.videoId);
       els.replaceSubmit?.focus();
     } else {
       input.focus();
@@ -5026,6 +5056,31 @@ function confirmRestart() {
   });
 }
 
+async function commitTvVolume(payload, successMessage = "") {
+  const seq = ++volumeReqSeq;
+  volumePendingCount += 1;
+  if (latest?.playback) {
+    if (typeof payload.volume === "number" && Number.isFinite(payload.volume)) {
+      latest.playback.volume = payload.volume;
+    }
+    if (typeof payload.muted === "boolean") {
+      latest.playback.muted = payload.muted;
+    }
+  }
+  try {
+    const data = await post("/api/play/volume", payload);
+    if (data?.playback && latest && seq === volumeReqSeq) {
+      latest.playback = data.playback;
+    }
+    if (successMessage) toast(successMessage);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    volumePendingCount = Math.max(0, volumePendingCount - 1);
+    if (latest) updatePlayerUI(latest.playback);
+  }
+}
+
 function stepTvVolume(delta) {
   const rawCurrent = latest?.playback?.volume;
   const current = rawCurrent !== undefined && rawCurrent !== null ? Number(rawCurrent) : 100;
@@ -5037,7 +5092,7 @@ function stepTvVolume(delta) {
     setSliderFill(slider);
   }
   if (label) label.textContent = `${next}%`;
-  void postPlayback("volume", { volume: next, muted: next === 0 }, `Volume TV ${next}%.`);
+  void commitTvVolume({ volume: next, muted: next === 0 }, `Volume TV ${next}%.`);
 }
 
 els.nowCard.addEventListener("click", (event) => {
@@ -5078,7 +5133,23 @@ els.nowCard.addEventListener("click", (event) => {
   }
   if (event.target.closest("[data-player-mute]")) {
     const muted = !latest?.playback?.muted;
-    void postPlayback("volume", { muted }, muted ? "Suara TV dimatikan." : "Suara TV dinyalakan.");
+    void commitTvVolume({ muted }, muted ? "Suara TV dimatikan." : "Suara TV dinyalakan.");
+  }
+});
+
+els.nowCard.addEventListener("pointerdown", (event) => {
+  if (event.target.closest("[data-player-volume]")) {
+    volumeInteracting = true;
+  }
+});
+els.nowCard.addEventListener("pointerup", (event) => {
+  if (event.target.closest("[data-player-volume]")) {
+    volumeInteracting = false;
+  }
+});
+els.nowCard.addEventListener("pointercancel", (event) => {
+  if (event.target.closest("[data-player-volume]")) {
+    volumeInteracting = false;
   }
 });
 
@@ -5105,7 +5176,7 @@ els.nowCard.addEventListener("input", (event) => {
     if (label) label.textContent = `${value}%`;
     clearTimeout(volumeTimer);
     volumeTimer = setTimeout(() => {
-      void postPlayback("volume", { volume: value, muted: value === 0 });
+      void commitTvVolume({ volume: value, muted: value === 0 });
     }, 250);
   }
 });
@@ -5130,7 +5201,7 @@ els.nowCard.addEventListener("change", (event) => {
     volumeInteracting = false;
     clearTimeout(volumeTimer);
     const value = Number(volume.value);
-    void postPlayback("volume", { volume: value, muted: value === 0 });
+    void commitTvVolume({ volume: value, muted: value === 0 });
   }
 });
 
