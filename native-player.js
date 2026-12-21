@@ -719,9 +719,6 @@ export function createNativePlayer({
       if (targetVolume !== null) {
         applyVolume(targetVolume, targetMuted, { force: true });
       }
-      if (targetAf !== null) {
-        sendCommand(["set_property", "af", targetAf]);
-      }
       return;
     }
 
@@ -882,6 +879,8 @@ export function createNativePlayer({
       "--cache=yes",
       `--demuxer-max-bytes=${lowMem ? "16MiB" : "24MiB"}`,
       `--demuxer-max-back-bytes=${lowMem ? "2MiB" : "4MiB"}`,
+      "--demuxer-readahead-secs=20",
+      "--cache-pause-wait=1.5",
       ...(lowMem ? ["--vd-lavc-threads=2"] : []),
       "--hwdec=auto-safe",
       "--volume-max=100",
