@@ -6,6 +6,7 @@ const els = {
   clock: document.querySelector("#clock"),
   themeToggle: document.querySelector("#theme-toggle"),
   queueList: document.querySelector("#queue-list"),
+  queueUndoBar: document.querySelector("#queue-undo-bar"),
   queueCount: document.querySelector("#queue-count"),
   navQueueCount: document.querySelector("#nav-queue-count"),
   nowCard: document.querySelector("#now-card"),
@@ -165,6 +166,7 @@ const ICONS = {
   tv: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3" width="12.4" height="8.2" rx="1.4"/><path d="M5.5 13.5h5M8 11.2v2.3"/></svg>',
   bell: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.5a3.8 3.8 0 0 1 7.6 0c0 2.7.9 3.9 1.6 4.6H2.6c.7-.7 1.6-1.9 1.6-4.6Z"/><path d="M6.6 13.1a1.6 1.6 0 0 0 2.8 0"/></svg>',
   skip: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3.2 3.5v9L10.2 8 3.2 3.5Z"/><rect x="11.2" y="3.5" width="1.8" height="9" rx="0.6"/></svg>',
+  defer: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h6.5a3 3 0 0 1 0 6H5.5"/><path d="m7.5 8.2-2.5 2.3 2.5 2.3"/></svg>',
   swap: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9.5l-2.3-2.3M13 10.5H3.5l2.3 2.3"/></svg>',
   x: '<svg class="ico" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
   search: '<svg class="ico" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.2 3.2"/></svg>',
@@ -199,6 +201,9 @@ const EVENT_LABEL = {
   "ticket.no_show": "Tiket dilewati",
   "ticket.void": "Tiket dibatalkan",
   "ticket.moved": "Urutan antrian diubah",
+  "ticket.deferred": "Giliran ditunda 1 antrian",
+  "ticket.recalled": "Giliran dikembalikan ke panggung",
+  "ticket.restored": "Tiket yang dilewati dipulihkan",
   "slot.ready": "Lagu siap",
   "slot.retry": "Mencoba ulang lagu",
   "slot.failed": "Lagu gagal disiapkan",
@@ -1561,8 +1566,33 @@ function render(state) {
 
 let opIntroTimer = null;
 let opIntroKey = null;
+let opIntroBaseKey = null;
 let opIntroEndsAt = 0;
 let opIntroMaxSec = 8;
+let recentSkipped = null;
+let recentSkippedTimer = null;
+const dismissedUndoIds = new Set();
+
+function ticketHasPlayableSlot(ticket) {
+  return Boolean(
+    ticket?.slots?.some(
+      (slot) => ["ready", "preparing", "playing"].includes(slot.status) || Boolean(slot.pending),
+    ),
+  );
+}
+
+function findDeferReplacement(state, ticketId) {
+  return (
+    (state?.queue || []).find(
+      (ticket) =>
+        ticket.id !== ticketId &&
+        ticket.status === "waiting" &&
+        state.current?.ticketId !== ticket.id &&
+        state.intro?.ticketId !== ticket.id &&
+        ticketHasPlayableSlot(ticket),
+    ) || null
+  );
+}
 
 function stopOpIntroTimer() {
   if (opIntroTimer) {
@@ -1570,6 +1600,7 @@ function stopOpIntroTimer() {
     opIntroTimer = null;
   }
   opIntroKey = null;
+  opIntroBaseKey = null;
   opIntroEndsAt = 0;
 }
 
@@ -1595,15 +1626,37 @@ function renderNow(state) {
     nowCardKey = null;
     scrubbing = false;
     volumeInteracting = false;
-    const key = `${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
-    if (key !== opIntroKey) {
-      opIntroKey = key;
+    const replacement = findDeferReplacement(state, intro.ticketId);
+    const deferredForIntro =
+      (state.queue || []).find(
+        (ticket) =>
+          ticket.status === "waiting" &&
+          ticket.id !== intro.ticketId &&
+          ticket.deferredBehindTicketId === intro.ticketId &&
+          ticketHasPlayableSlot(ticket),
+      ) || null;
+    const baseKey = `${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
+    const fullKey = `${baseKey}:${replacement?.id || ""}:${deferredForIntro?.id || ""}`;
+    if (baseKey !== opIntroBaseKey) {
+      opIntroBaseKey = baseKey;
       opIntroMaxSec = Math.max(1, Number(intro.totalSec) || 8);
       const remMs = Number.isFinite(Number(intro.remainingMs))
         ? Math.max(0, Number(intro.remainingMs))
         : opIntroMaxSec * 1000;
       opIntroEndsAt = performance.now() + remMs;
-      const remSec = Math.max(1, Math.min(opIntroMaxSec, Math.ceil(remMs / 1000)));
+    }
+    if (fullKey !== opIntroKey) {
+      opIntroKey = fullKey;
+      const remSec = Math.max(
+        1,
+        Math.min(opIntroMaxSec, Math.ceil((opIntroEndsAt - performance.now()) / 1000)),
+      );
+      const recallBtn = deferredForIntro
+        ? `<button class="btn small deck-warn" type="button" data-action="recall" data-ticket="${deferredForIntro.id}" title="Kembalikan #${padNumber(deferredForIntro.number)} (${escapeHtml(deferredForIntro.label)}) langsung ke panggung">${ICONS.restart}<span>Kembalikan #${padNumber(deferredForIntro.number)}</span></button>`
+        : "";
+      const deferTitle = replacement
+        ? `Tunda 1 giliran ke bawah #${padNumber(replacement.number)}`
+        : "Belum ada antrian lain di bawahnya";
       els.nowCard.innerHTML = `
         <div class="intro-deck-card">
           <div class="intro-deck-main">
@@ -1615,6 +1668,8 @@ function renderNow(state) {
           </div>
           <div class="intro-deck-actions">
             <button class="btn primary small" type="button" id="op-start-now">${ICONS.play}<span>Mulai Sekarang</span></button>
+            ${recallBtn}
+            <button class="btn small deck-btn" type="button" data-action="defer" data-ticket="${intro.ticketId}"${replacement ? "" : " disabled"} title="${escapeHtml(deferTitle)}">${ICONS.defer}<span>Tunda Giliran</span></button>
             <button class="btn small deck-btn" type="button" data-action="replace" data-ticket="${intro.ticketId}" data-slot="${intro.slotNo}">${ICONS.swap}<span>Ganti Lagu</span></button>
             <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${intro.ticketId}">${ICONS.skip}<span>Lewati</span></button>
           </div>
@@ -1753,6 +1808,10 @@ function renderNow(state) {
   const currentSlot = (state.queue || [])
     .find((ticket) => ticket.id === current.ticketId)
     ?.slots?.find((slot) => slot.slotNo === current.slotNo);
+  const replacement = findDeferReplacement(state, current.ticketId);
+  const deferTitle = replacement
+    ? `Tunda 1 giliran ke bawah #${padNumber(replacement.number)} tanpa menghapus lagu`
+    : "Belum ada antrian lain di bawahnya";
   const replacing = currentSlot?.pending || null;
   const playbackError = current.playbackError || "";
   const key = `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt || ""}:${playbackError}${
@@ -1761,6 +1820,11 @@ function renderNow(state) {
   if (key === nowCardKey && els.nowCard.querySelector(".now-active")) {
     const nextLine = els.nowCard.querySelector("[data-player-next]");
     if (nextLine) nextLine.innerHTML = nextUpText(state);
+    const deferBtn = els.nowCard.querySelector('button[data-action="defer"]');
+    if (deferBtn) {
+      deferBtn.disabled = !replacement;
+      deferBtn.title = deferTitle;
+    }
     updatePlayerUI(state.playback);
     return;
   }
@@ -1796,6 +1860,7 @@ function renderNow(state) {
               <h3 class="now-title" title="${escapeHtml(current.title)}">${escapeHtml(current.title)}</h3>
             </div>
             <div class="player-head-actions">
+              <button class="btn small deck-btn" type="button" data-action="defer" data-ticket="${current.ticketId}"${replacement ? "" : " disabled"} title="${escapeHtml(deferTitle)}">${ICONS.defer}<span>Tunda Giliran</span></button>
               <button class="btn small deck-btn" type="button" data-action="replace" data-ticket="${current.ticketId}" data-slot="${current.slotNo}"${replacing ? " disabled" : ""}>${ICONS.swap}<span>${replacing ? "Mengganti..." : "Ganti Lagu"}</span></button>
               <button class="btn small deck-danger" type="button" data-action="skip" data-ticket="${current.ticketId}">${ICONS.skip}<span>Lewati Lagu</span></button>
             </div>
@@ -1923,6 +1988,10 @@ function renderSlot(ticket, slot) {
   const replaceButton = canReplace(ticket, slot)
     ? `<button class="btn small ghost" type="button" data-action="replace" data-ticket="${ticket.id}" data-slot="${slot.slotNo}">Ganti</button>`
     : "";
+  const restoreButton =
+    slot.status === "skipped" && ["waiting", "playing"].includes(ticket.status)
+      ? `<button class="btn small ghost" type="button" data-action="restore-slot" data-ticket="${ticket.id}" data-slot="${slot.slotNo}">Pulihkan</button>`
+      : "";
   const removeButton = canRemoveSlot(ticket, slot)
     ? `<button class="btn small ghost danger" type="button" data-action="remove-slot" data-ticket="${ticket.id}" data-slot="${slot.slotNo}" aria-label="Hapus ${escapeHtml(title)} dari antrian">Hapus</button>`
     : "";
@@ -1938,7 +2007,90 @@ function renderSlot(ticket, slot) {
         </div>
         ${error ? `<div class="slot-meta slot-error">${escapeHtml(error)}</div>` : ""}
       </div>
-      <div class="slot-actions">${retryButton}${replaceButton}${removeButton}</div>
+      <div class="slot-actions">${retryButton}${replaceButton}${restoreButton}${removeButton}</div>
+    </div>
+  `;
+}
+
+function findUndoSkipCandidate(state) {
+  const now = Date.now();
+  const allTickets = [...(state?.queue || []), ...(state?.history || [])];
+  if (recentSkipped && now - recentSkipped.at < 90_000) {
+    if (!dismissedUndoIds.has(recentSkipped.ticketId)) {
+      const match = allTickets.find((item) => item.id === recentSkipped.ticketId);
+      const hasSkipped = match?.slots?.some((slot) =>
+        recentSkipped.slotNo
+          ? slot.slotNo === recentSkipped.slotNo && slot.status === "skipped"
+          : slot.status === "skipped",
+      );
+      if (match && hasSkipped) {
+        return {
+          ticketId: match.id,
+          number: match.number,
+          label: match.label,
+          slotNo: recentSkipped.slotNo || null,
+          songNumber: recentSkipped.slotNo
+            ? match.slots.find((slot) => slot.slotNo === recentSkipped.slotNo)?.songNumber || recentSkipped.slotNo
+            : null,
+        };
+      }
+      if (match && !hasSkipped) {
+        recentSkipped = null;
+      }
+    }
+  } else if (recentSkipped) {
+    recentSkipped = null;
+  }
+
+  const recentHistory = (state?.history || []).find((ticket) => {
+    if (dismissedUndoIds.has(ticket.id)) return false;
+    if (!ticket.finishedAt) return false;
+    const finishedMs = Date.parse(ticket.finishedAt);
+    if (!Number.isFinite(finishedMs) || now - finishedMs >= 90_000) return false;
+    return ticket.slots?.some((slot) => slot.status === "skipped") && (ticket.status === "no_show" || ticket.status === "done");
+  });
+  if (!recentHistory) return null;
+  const skippedSlots = (recentHistory.slots || []).filter((slot) => slot.status === "skipped");
+  const singleSlot =
+    recentHistory.status === "done" && skippedSlots.length === 1 ? skippedSlots[0] : null;
+  return {
+    ticketId: recentHistory.id,
+    number: recentHistory.number,
+    label: recentHistory.label,
+    slotNo: singleSlot?.slotNo || null,
+    songNumber: singleSlot ? singleSlot.songNumber || singleSlot.slotNo : null,
+  };
+}
+
+function renderQueueUndoBar(state) {
+  if (!els.queueUndoBar) return;
+  const cand = findUndoSkipCandidate(state);
+  if (!cand) {
+    els.queueUndoBar.hidden = true;
+    els.queueUndoBar.innerHTML = "";
+    return;
+  }
+  const reasonText = cand.slotNo
+    ? `Lagu ${cand.songNumber || cand.slotNo} baru dilewati.`
+    : "Tiket baru dilewati.";
+  const slotAttr = cand.slotNo ? ` data-slot="${cand.slotNo}"` : "";
+  const buttons = state?.current
+    ? `
+      <button class="btn small primary" type="button" data-action="restore" data-ticket="${cand.ticketId}"${slotAttr} data-force="0">Masuk Urutan Berikutnya</button>
+      <button class="btn small ghost" type="button" data-action="restore" data-ticket="${cand.ticketId}"${slotAttr} data-force="1">Naik Sekarang</button>
+    `
+    : `
+      <button class="btn small primary" type="button" data-action="restore" data-ticket="${cand.ticketId}"${slotAttr} data-force="0">Kembalikan ke Panggung</button>
+    `;
+  els.queueUndoBar.hidden = false;
+  els.queueUndoBar.innerHTML = `
+    <div class="queue-undo-copy">
+      <strong>#${padNumber(cand.number)} · ${escapeHtml(cand.label)}</strong>
+      <span>${escapeHtml(reasonText)} Tamu sudah datang?</span>
+    </div>
+    <div class="queue-undo-actions">
+      ${buttons}
+      <button class="btn small ghost" type="button" data-action="dismiss-undo" data-ticket="${cand.ticketId}" aria-label="Tutup pemberitahuan">Tutup</button>
     </div>
   `;
 }
@@ -1960,12 +2112,23 @@ function renderQueue(state) {
         state.intro?.ticketId !== ticket.id,
     );
     const waitingIndexById = new Map(waitingTickets.map((ticket, index) => [ticket.id, index]));
+    const queueIndexById = new Map(state.queue.map((ticket, index) => [ticket.id, index]));
 
     html = state.queue
       .map((ticket) => {
         const current = state.current?.ticketId === ticket.id;
         const isIntro = state.intro?.ticketId === ticket.id;
         const stateLabel = current ? "Diputar" : isIntro ? "Bersiap" : TICKET_STATUS[ticket.status] || ticket.status;
+        const isDeferred = !current && !isIntro && ticket.status === "waiting" && Number(ticket.deferredCount) > 0;
+        const behindIdx = ticket.deferredBehindTicketId ? queueIndexById.get(ticket.deferredBehindTicketId) : undefined;
+        const ownIdx = queueIndexById.get(ticket.id) ?? 0;
+        const deferredText =
+          isDeferred && behindIdx !== undefined && behindIdx < ownIdx && ticket.deferredBehindNumber != null
+            ? `Ditunda · Di bawah #${padNumber(ticket.deferredBehindNumber)}`
+            : "Ditunda";
+        const deferredBadge = isDeferred
+          ? `<span class="ticket-state is-deferred">${escapeHtml(deferredText)}</span>`
+          : "";
         const slots = [...ticket.slots]
           .sort((a, b) => a.slotNo - b.slotNo)
           .map((slot) => renderSlot(ticket, slot))
@@ -1983,23 +2146,36 @@ function renderQueue(state) {
         `
           : "";
 
-        const actions = current || isIntro
-          ? `
+        let actions;
+        if (current || isIntro) {
+          const replacement = findDeferReplacement(state, ticket.id);
+          const deferTitle = replacement
+            ? `Tunda 1 giliran ke bawah #${padNumber(replacement.number)}`
+            : "Belum ada antrian lain di bawahnya";
+          actions = `
+          <button class="btn small ghost" type="button" data-action="defer" data-ticket="${ticket.id}"${replacement ? "" : " disabled"} title="${escapeHtml(deferTitle)}">${ICONS.defer}<span>Tunda Giliran</span></button>
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
-        `
-          : `
+        `;
+        } else {
+          const recallAction = isDeferred && ticketHasPlayableSlot(ticket)
+            ? `<button class="btn small primary" type="button" data-action="recall" data-ticket="${ticket.id}">Kembalikan ke Panggung</button>`
+            : "";
+          actions = `
+          ${recallAction}
           ${moveActions}
           <button class="btn small ghost" type="button" data-action="noshow" data-ticket="${ticket.id}">Lewati Giliran</button>
           <button class="btn small ghost danger" type="button" data-action="void" data-ticket="${ticket.id}">Batalkan Tiket</button>
         `;
+        }
 
         return `
-        <article class="ticket-card ${current || isIntro ? "is-current" : ""}" data-ticket="${ticket.id}">
+        <article class="ticket-card ${current || isIntro ? "is-current" : ""} ${isDeferred ? "is-deferred" : ""}" data-ticket="${ticket.id}">
           <div class="ticket-top">
             <div class="ticket-ident">
               <span class="ticket-number">${padNumber(ticket.number)}</span>
               <span class="ticket-label">${escapeHtml(ticket.label)}</span>
               <span class="ticket-state">${escapeHtml(stateLabel)}</span>
+              ${deferredBadge}
             </div>
             <div class="ticket-actions">${actions}</div>
           </div>
@@ -2009,9 +2185,11 @@ function renderQueue(state) {
       })
       .join("");
   }
-  if (html === lastQueueHtml) return;
-  lastQueueHtml = html;
-  els.queueList.innerHTML = html;
+  if (html !== lastQueueHtml) {
+    lastQueueHtml = html;
+    els.queueList.innerHTML = html;
+  }
+  renderQueueUndoBar(state);
 }
 
 function formatClockTime(iso) {
@@ -5335,6 +5513,100 @@ document.addEventListener("click", async (event) => {
       return;
     }
 
+    if (action === "defer") {
+      const ticket = latest?.queue.find((item) => item.id === ticketId);
+      const rep = findDeferReplacement(latest, ticketId);
+      if (!ticket || !rep) {
+        toast("Belum ada antrian lain di bawahnya untuk menggantikan giliran ini.", true);
+        return;
+      }
+      if (latest?.current?.ticketId === ticketId) {
+        const ok = await openConfirm({
+          title: `Tunda Giliran #${padNumber(ticket.number)}`,
+          message: `Lagu ${ticket.label} dihentikan sementara tanpa dihapus. Antrian #${padNumber(rep.number)} (${rep.label}) langsung naik, dan #${padNumber(ticket.number)} otomatis ditempatkan tepat di bawahnya.`,
+          confirmLabel: "Tunda 1 Giliran",
+        });
+        if (!ok) return;
+      }
+      button.disabled = true;
+      try {
+        const res = await post(`/api/tickets/${encodeURIComponent(ticketId)}/defer`, {});
+        toast(`#${padNumber(ticket.number)} ditunda ke bawah #${padNumber(res.replacementNumber)}`);
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+      return;
+    }
+
+    if (action === "recall") {
+      const ticket = latest?.queue.find((item) => item.id === ticketId);
+      if (!ticket) return;
+      let forceInterrupt = false;
+      if (latest?.current) {
+        const ok = await openConfirm({
+          title: `Kembalikan #${padNumber(ticket.number)} ke Panggung`,
+          message: `Lagu #${padNumber(latest.current.number)} (${latest.current.label}) akan dijeda sementara dan disimpan utuh di urutan berikutnya, lalu #${padNumber(ticket.number)} langsung naik ke panggung.`,
+          confirmLabel: "Kembalikan Sekarang",
+        });
+        if (!ok) return;
+        forceInterrupt = true;
+      }
+      button.disabled = true;
+      try {
+        const res = await post(`/api/tickets/${encodeURIComponent(ticketId)}/recall`, {
+          forceInterrupt,
+        });
+        toast(
+          res.mode === "stage"
+            ? `#${padNumber(ticket.number)} dikembalikan ke panggung`
+            : `#${padNumber(ticket.number)} ditempatkan di urutan berikutnya`,
+        );
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+      return;
+    }
+
+    if (action === "restore" || action === "restore-slot") {
+      const slotNo = button.dataset.slot ? Number(button.dataset.slot) : null;
+      const wantsForce = button.dataset.force === "1";
+      const allTickets = [...(latest?.queue || []), ...(latest?.history || [])];
+      const ticket = allTickets.find((item) => item.id === ticketId);
+      if (wantsForce && latest?.current && ticket) {
+        const ok = await openConfirm({
+          title: `Naikkan #${padNumber(ticket.number)} Sekarang`,
+          message: `Lagu #${padNumber(latest.current.number)} (${latest.current.label}) akan dijeda sementara dan disimpan utuh tepat di bawah #${padNumber(ticket.number)}.`,
+          confirmLabel: "Naik Sekarang",
+        });
+        if (!ok) return;
+      }
+      button.disabled = true;
+      try {
+        const res = await post(`/api/tickets/${encodeURIComponent(ticketId)}/restore`, {
+          slotNo,
+          forceInterrupt: wantsForce,
+        });
+        if (recentSkipped?.ticketId === ticketId) recentSkipped = null;
+        dismissedUndoIds.delete(ticketId);
+        if (latest) renderQueueUndoBar(latest);
+        toast(
+          res.mode === "stage"
+            ? "Tiket dipulihkan ke panggung"
+            : "Tiket dipulihkan ke urutan berikutnya",
+        );
+      } finally {
+        if (button.isConnected) button.disabled = false;
+      }
+      return;
+    }
+
+    if (action === "dismiss-undo") {
+      dismissedUndoIds.add(ticketId);
+      if (recentSkipped?.ticketId === ticketId) recentSkipped = null;
+      if (latest) renderQueueUndoBar(latest);
+      return;
+    }
+
     if (action === "skip") {
       const ok = await openConfirm({
         title: "Lewati Lagu Sekarang",
@@ -5343,7 +5615,31 @@ document.addEventListener("click", async (event) => {
         danger: true,
       });
       if (!ok) return;
+      const skipTicket = latest?.queue.find((item) => item.id === ticketId);
+      const skipSlotNo =
+        latest?.intro?.ticketId === ticketId
+          ? latest.intro.slotNo
+          : latest?.current?.ticketId === ticketId
+            ? latest.current.slotNo
+            : null;
       await post(`/api/tickets/${ticketId}/skip`);
+      if (skipTicket) {
+        recentSkipped = {
+          ticketId,
+          number: skipTicket.number,
+          label: skipTicket.label,
+          slotNo: skipSlotNo,
+          kind: "skip",
+          at: Date.now(),
+        };
+        dismissedUndoIds.delete(ticketId);
+        if (recentSkippedTimer) clearTimeout(recentSkippedTimer);
+        recentSkippedTimer = setTimeout(() => {
+          recentSkipped = null;
+          if (latest) renderQueueUndoBar(latest);
+        }, 91_000);
+        if (latest) renderQueueUndoBar(latest);
+      }
       toast("Lagu dilewati");
       return;
     }
@@ -5356,7 +5652,25 @@ document.addEventListener("click", async (event) => {
         danger: true,
       });
       if (!ok) return;
+      const skipTicket = latest?.queue.find((item) => item.id === ticketId);
       await post(`/api/tickets/${ticketId}/no-show`);
+      if (skipTicket) {
+        recentSkipped = {
+          ticketId,
+          number: skipTicket.number,
+          label: skipTicket.label,
+          slotNo: null,
+          kind: "noshow",
+          at: Date.now(),
+        };
+        dismissedUndoIds.delete(ticketId);
+        if (recentSkippedTimer) clearTimeout(recentSkippedTimer);
+        recentSkippedTimer = setTimeout(() => {
+          recentSkipped = null;
+          if (latest) renderQueueUndoBar(latest);
+        }, 91_000);
+        if (latest) renderQueueUndoBar(latest);
+      }
       toast("Tiket dilewati");
       return;
     }
