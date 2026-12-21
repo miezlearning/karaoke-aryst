@@ -564,7 +564,7 @@ export function createNativePlayer({
 
   function updateDockLayer(snap, { force = false } = {}) {
     if (shouldShowDock(snap)) {
-      const forceKey = `${snap?.current?.ticketId}:${snap?.current?.slotNo}:${Boolean(snap?.playback?.paused)}:${lastNextUpKey}:${snap?.settings?.tickerMode || "smart"}`;
+      const forceKey = `${snap?.current?.ticketId}:${snap?.current?.slotNo}:${snap?.current?.title || ""}:${Boolean(snap?.playback?.paused)}:${lastNextUpKey}:${Boolean(snap?.nextUp?.sameTicket)}:${snap?.settings?.tickerMode || "smart"}`;
       const now = Date.now();
       if (!force && forceKey === lastDockForceKey && now - lastDockDrawAt < 500) {
         return;
@@ -1001,7 +1001,9 @@ export function createNativePlayer({
     lastSnapshot = snapshot;
     const { current, intro, bgm, playback, searchMirror, settings } = snapshot;
 
-    const nextUpKey = snapshot.nextUp ? `${snapshot.nextUp.number}:${snapshot.nextUp.label}:${snapshot.nextUp.title}` : "";
+    const nextUpKey = snapshot.nextUp
+      ? `${snapshot.nextUp.number}:${snapshot.nextUp.label}:${snapshot.nextUp.title}:${Boolean(snapshot.nextUp.sameTicket)}`
+      : "";
     if (nextUpKey && nextUpKey !== lastNextUpKey) {
       lastNextUpKey = nextUpKey;
       nextUpChangedAt = Date.now();
