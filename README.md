@@ -35,6 +35,8 @@ Aplikasi karaoke lokal berbasis Node.js (nol dependensi npm) untuk mengatur antr
 | Rekap meja dan pisah tamu | Mengelompokkan lagu per meja lengkap dengan filter, salin teks, dan ekspor PNG. Jika meja masih tercatat di rekap, aplikasi mengingatkan operator untuk memisahkan tamu lama dan tamu baru. |
 | Pemulihan error | Saat video gagal diputar, antrian ditahan agar operator bisa memilih Coba Putar Lagi, Cari Versi Lain, atau Lewati. Segmen ekor rusak pada HLS YouTube dipangkas otomatis agar video tidak berhenti di `00:00`. |
 | Mode ringan PC 4 GB | Tersedia preset `480p Ringan`, deteksi otomatis `LOW_MEM_HOST` untuk PC RAM 6 GB ke bawah, pembatas proses `yt-dlp`, dan opsi pemutar TV berbasis `mpv`. |
+| Tipografi TV jarak jauh | Browser `/display` dan overlay `mpv` memakai tipografi besar kontras tinggi untuk layar TV kafe jarak 5 sampai 10 meter tanpa menutup lirik video. |
+| Laporan error & OOM Telegram | Pelaporan terbatasi (`telegram-reporter.js`) dengan konfigurasi lokal `data/telegram.json` atau relay URL, peringatan dini Pre-OOM disertai pembersihan cache otomatis, tangkapan crash fatal Node via `Mulai-Karist.bat`, dan antrean offline (`node telegram-reporter.js --test`). |
 
 ## Browser vs Native Player (`mpv`)
 
@@ -59,6 +61,8 @@ Saat memakai `mpv` yang sudah ada di PC, Karist menjalankannya dengan `--no-conf
 | <img src="docs/preview-bgm-tv.png" alt="Layar musik latar mode Browser" width="440" /> | <img src="docs/preview-mpv-bgm.png" alt="Layar musik latar mode Native Player mpv" width="440" /> |
 | **Hitung mundur giliran** | **Hitung mundur giliran** |
 | <img src="docs/preview-display.png" alt="Hitung mundur giliran mode Browser" width="440" /> | <img src="docs/preview-mpv-intro.png" alt="Hitung mundur giliran mode Native Player mpv" width="440" /> |
+| **Perpindahan lagu ke-2 (1 antrian)** | **Perpindahan lagu ke-2 (1 antrian)** |
+| <img src="docs/preview-display-same-ticket.png" alt="Perpindahan lagu ke-2 mode Browser" width="440" /> | <img src="docs/preview-mpv-same-ticket.png" alt="Perpindahan lagu ke-2 mode Native Player mpv" width="440" /> |
 
 | Video, Ticker Bawah, dan Bel Panggil (`mpv`) | Kartu Tahan Error (`mpv`) |
 | :---: | :---: |
