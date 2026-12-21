@@ -1774,7 +1774,7 @@ async function fetchSuggestions(rawQuery) {
 }
 
 const STREAM_URL_TTL_MS = 45 * 60_000;
-const STREAM_URL_CACHE_MAX = LOW_MEM_HOST ? 40 : 80;
+const STREAM_URL_CACHE_MAX = LOW_MEM_HOST ? 64 : 120;
 const streamUrlCache = new Map();
 const streamJobs = new Map();
 const PREVIEW_STREAM_FORMAT = "18/b[height<=360][ext=mp4]/ba[ext=m4a]/ba";
@@ -1903,7 +1903,7 @@ const HLS_STREAM_MAX_HEIGHT = 1080;
 const HLS_SESSION_TTL_MS = 30 * 60_000;
 const HLS_SESSION_MAX = LOW_MEM_HOST ? 24 : 96;
 const HLS_PLAYLIST_TTL_MS = 10 * 60_000;
-const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 12 : 24;
+const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 16 : 32;
 const HLS_SEG_PREFETCH_AHEAD = LOW_MEM_HOST ? 1 : 2;
 const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 3 : 6;
 const HLS_SEG_CACHE_MAX_VIDEOS = LOW_MEM_HOST ? 2 : 3;
@@ -1955,7 +1955,7 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false, priori
         ...YTDLP_BASE_ARGS,
         "--no-playlist",
         "--extractor-args",
-        "youtube:player_client=web_embedded",
+        "youtube:player_client=web_embedded,web",
         "-f",
         hlsStreamSelector(getMaxHeight()),
         "-g",
@@ -2603,14 +2603,18 @@ function prefetchHlsRange(session, startIndex, count = HLS_SEG_PREFETCH_AHEAD) {
   }
 }
 
-async function prewarmHlsVideo(videoId) {
+async function prewarmHlsVideo(videoId, { priority = false, segments = HLS_SEG_PREFETCH_AHEAD } = {}) {
   if (!videoId || !VIDEO_ID_RE.test(videoId)) return;
   try {
-    const data = await loadHlsPlaylistData(videoId);
+    const data = await loadHlsPlaylistData(videoId, { priority });
+    const count = Math.max(
+      1,
+      Math.min(HLS_SEG_CACHE_PER_VIDEO, Number(segments) || HLS_SEG_PREFETCH_AHEAD),
+    );
     prefetchHlsRange(
       { videoId, segments: data.segments, at: Date.now() },
       0,
-      HLS_SEG_PREFETCH_AHEAD,
+      count,
     );
   } catch {
     // Abaikan kegagalan prewarm agar pemutaran aktif tidak terganggu.
@@ -2641,7 +2645,7 @@ function maybePrewarmUpcomingHls(positionSec, durationSec) {
   const key = `${next.ticket.id}:${next.slot.slotNo}:${next.slot.videoId}`;
   if (prewarmedNextSlotKey === key) return;
   prewarmedNextSlotKey = key;
-  void prewarmHlsVideo(next.slot.videoId);
+  void prewarmHlsVideo(next.slot.videoId, { priority: true, segments: 2 });
 }
 
 function hlsManifestUrlFor(ticketId, slotNo, videoId) {
@@ -3889,7 +3893,7 @@ async function prepareNewSlot(
     if (state.intro && state.intro.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo)) {
       state.intro.source = file ? "file" : "stream";
       if (!file && streamProtocol !== "progressive") {
-        void prewarmHlsVideo(meta.videoId);
+        void prewarmHlsVideo(meta.videoId, { priority: true, segments: 2 });
       }
     }
     logEvent("slot.ready", {
@@ -5236,7 +5240,7 @@ function startIntro(ticket, slot, totalSec) {
   if (source === "stream") {
     cancelDownload(slot.videoId);
     if (slot.status === "ready" && slot.streamProtocol !== "progressive") {
-      void prewarmHlsVideo(slot.videoId);
+      void prewarmHlsVideo(slot.videoId, { priority: true, segments: 2 });
     }
   }
   removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
