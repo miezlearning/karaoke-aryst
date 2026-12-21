@@ -790,6 +790,27 @@ function recoverAfterRestart() {
         } else if (slot.videoId && VIDEO_ID_RE.test(slot.videoId)) {
           slot.prepareToken = null;
           slot.streamDeferred = true;
+          if (!slot.title || slot.title === "Menyiapkan..." || !(Number(slot.duration) > 0)) {
+            const recoverTicketId = ticket.id;
+            const recoverSlotNo = slot.slotNo;
+            const recoverVideoId = slot.videoId;
+            setImmediate(() => {
+              void resolveMetadata(recoverVideoId)
+                .then((meta) => {
+                  const t = findTicket(recoverTicketId);
+                  const s = t?.slots.find((item) => item.slotNo === recoverSlotNo);
+                  if (!t || !s || !["waiting", "playing"].includes(t.status)) return;
+                  if (s.videoId !== recoverVideoId || s.status === "removed" || s.status === "skipped") return;
+                  s.title = meta.title;
+                  s.duration = meta.duration;
+                  s.thumbnail = meta.thumbnail;
+                  s.loudnessDb = parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(s.loudnessDb);
+                  saveState();
+                  broadcast();
+                })
+                .catch(() => {});
+            });
+          }
         } else {
           slot.status = "failed";
           slot.streamDeferred = false;
@@ -988,7 +1009,10 @@ function findSlot(ticketId, slotNo) {
 }
 
 function prepareStillActive(ticketId, slotNo, token) {
-  return findSlot(ticketId, slotNo)?.prepareToken === token;
+  const ticket = findTicket(ticketId);
+  if (!ticket || !["waiting", "playing"].includes(ticket.status)) return false;
+  const slot = ticket.slots.find((item) => item.slotNo === slotNo);
+  return Boolean(slot && slot.status === "preparing" && slot.prepareToken === token);
 }
 
 function replacementStillActive(ticketId, slotNo, token) {
@@ -4748,6 +4772,16 @@ function rotateAccessCode(reason = "digunakan") {
   return currentAccessCode;
 }
 
+function resolveDisplaySlotTitle(slot) {
+  if (!slot) return "";
+  const pendingTitle = slot.pending?.title;
+  if (pendingTitle && pendingTitle !== "Menyiapkan...") return pendingTitle;
+  if (slot.title && slot.title !== "Menyiapkan...") return slot.title;
+  const cached = slot.videoId ? metadataCache.get(slot.videoId) : null;
+  if (cached?.title && cached.title !== "Menyiapkan...") return cached.title;
+  return "";
+}
+
 function syncNativePlayer() {
   if (activePlayerMode !== "mpv" || !nativePlayer?.isConnected()) return;
   const cur = currentView();
@@ -4767,9 +4801,13 @@ function syncNativePlayer() {
   const nextSlotInfo = peekNextSlot();
   const nextUp = nextSlotInfo?.ticket
     ? {
+        ticketId: nextSlotInfo.ticket.id,
+        slotNo: nextSlotInfo.slot?.slotNo || null,
         number: nextSlotInfo.ticket.number,
         label: nextSlotInfo.ticket.label,
-        title: nextSlotInfo.slot?.title || "",
+        title: resolveDisplaySlotTitle(nextSlotInfo.slot),
+        sameTicket: Boolean(state.current && nextSlotInfo.ticket.id === state.current.ticketId),
+        ready: Boolean(nextSlotInfo.ready),
       }
     : null;
   const queueCount = state.tickets.filter((ticket) => ["waiting", "playing"].includes(ticket.status)).length;
@@ -4954,10 +4992,10 @@ function peekNextSlot() {
         continue;
       }
       if (slot.status === "ready") {
-        return slot.pending ? { ready: false, wait: true, ticket } : { ready: true, ticket, slot };
+        return slot.pending ? { ready: false, wait: true, ticket, slot } : { ready: true, ticket, slot };
       }
       if (slot.status === "preparing" || slot.pending) {
-        return { ready: false, wait: true, ticket };
+        return { ready: false, wait: true, ticket, slot };
       }
     }
     return null;
@@ -7420,7 +7458,12 @@ async function handleRequest(request, response) {
       const slot = ticket.slots.find((item) => item.slotNo === introSlotNo);
       if (slot) {
         slot.status = "skipped";
+        slot.prepareToken = null;
+        slot.streamDeferred = false;
+        slot.introCompleted = false;
+        slot.pending = null;
         slot.endedAt = nowIso();
+        removeQueuedSlotCacheDownload(ticket.id, introSlotNo);
       }
       const remaining = ticket.slots.some(
         (item) => ["ready", "preparing"].includes(item.status) || item.pending,
