@@ -365,7 +365,8 @@ goto start_server
 :start_server
 echo.
 if /i "%KARIST_PLAYER%"=="mpv" (echo Membuka jendela server Karist [Native Player mpv, batas heap 384 MB]...) else (echo Membuka jendela server Karist [Mode Browser, batas heap 384 MB]...)
-start "Karist - Server Karaoke (Tekan Ctrl+C sekali untuk berhenti)" /d "%~dp0" node --max-old-space-size=384 server.js
+if not exist "%~dp0data\crash-reports" mkdir "%~dp0data\crash-reports"
+start "Karist - Server Karaoke (Tekan Ctrl+C sekali untuk berhenti)" /d "%~dp0" cmd /v:on /c "node --max-old-space-size=384 --report-on-fatalerror --report-directory=data\crash-reports server.js & set ec=!errorlevel! & if !ec! neq 0 node --max-old-space-size=64 telegram-reporter.js --post-crash !ec!"
 exit /b 0
 
 :refresh_tool_paths

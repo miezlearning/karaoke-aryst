@@ -162,6 +162,12 @@ Pintasan berlaku saat kursor tidak berada di kolom input:
 | `TABLES` | `1-12` | Daftar meja, misalnya `1-8,VIP 1,Outdoor` |
 | `YTDLP_PATH` | `tools/yt-dlp.exe` | Path binary `yt-dlp` |
 | `DISPLAY_BROWSER_PATH` | Otomatis | Override path browser untuk layar TV |
+| `KARIST_TELEGRAM_BOT_TOKEN` | Opsional | Token bot Telegram untuk laporan error/OOM (bisa juga diisi di `data/telegram.json`) |
+| `KARIST_TELEGRAM_CHAT_ID` | Opsional | Chat ID tujuan laporan Telegram |
+| `KARIST_TELEGRAM_RELAY_URL` | Opsional | URL relay HTTP opsional agar token bot tidak disimpan di PC klien |
+| `KARIST_TELEGRAM_RELAY_SECRET` | Opsional | Secret header `X-Karist-Secret` untuk endpoint relay |
+
+Untuk konfigurasi lokal tanpa env var, buat `data/telegram.json` lalu uji dengan `node telegram-reporter.js --test`.
 
 </details>
 

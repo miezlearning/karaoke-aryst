@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { findMpvBinary, verifyMpvBinary, createNativePlayer } from "./native-player.js";
+import { createTelegramReporter } from "./telegram-reporter.js";
 
 const execFileP = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -81,6 +82,19 @@ function setBelowNormalPriority(child) {
 const REQUESTED_PLAYER_MODE =
   String(process.env.KARIST_PLAYER || "browser").trim().toLowerCase() === "mpv" ? "mpv" : "browser";
 const INTERNAL_NATIVE_TOKEN = crypto.randomBytes(24).toString("base64url");
+const errorReporter = createTelegramReporter({
+  dataDir: DATA_DIR,
+  secretScrubs: () => [INTERNAL_NATIVE_TOKEN],
+  getIdentity: () => {
+    const lic = getLicenseStatus();
+    return {
+      deviceId: getDeviceId(),
+      outlet: lic?.outlet || "",
+    };
+  },
+  getSnapshot: () => collectRuntimeDiagnostics(),
+  onMemoryPressure: () => sweepExpiredMemoryCaches(),
+});
 let activePlayerMode = "browser";
 let nativePlayer = null;
 let nativePlayerNotice = null;
@@ -887,6 +901,32 @@ function sweepExpiredMemoryCaches() {
   enforceHlsSegmentByteBudget();
 }
 
+function collectRuntimeDiagnostics() {
+  let hlsBytes = 0;
+  for (const videoCache of hlsSegmentCaches.values()) {
+    for (const entry of videoCache.values()) {
+      if (entry?.buffer) hlsBytes += entry.buffer.length;
+    }
+  }
+  const slot = state.current ? currentSlot() : null;
+  return {
+    hlsCacheMB: Math.round((hlsBytes / (1024 * 1024)) * 10) / 10,
+    hlsSessions: hlsSessions.size,
+    metadataCache: metadataCache.size,
+    searchCache: searchCache.size,
+    streamUrlCache: streamUrlCache.size,
+    sseClients: clients.size,
+    displayClients: displayClients.size,
+    activeDownloads: activeDownloadStates.size,
+    activeBgmDownloads: activeBgmDownloadStates.size,
+    activeYtDlpProcs,
+    tickets: state.tickets.length,
+    playerMode: activePlayerMode,
+    currentSong: slot ? String(slot.title || state.current?.ticketId || "").slice(0, 60) : "",
+    bgmPlaying: Boolean(state.bgm?.playing),
+  };
+}
+
 let saveStateTimer = null;
 let saveStateDirty = false;
 
@@ -919,6 +959,7 @@ function logEvent(type, data = {}) {
   if (state.events.length > 200) {
     state.events.splice(0, state.events.length - 200);
   }
+  errorReporter.appendLog("event", `${type}${data?.message ? `: ${data.message}` : ""}`);
 }
 
 function findTicket(id) {
@@ -4398,7 +4439,10 @@ function initNativePlayerIfRequested() {
     lowMem: LOW_MEM_HOST,
     port: PORT,
     internalToken: INTERNAL_NATIVE_TOKEN,
-    log: (line) => console.warn(line),
+    log: (line) => {
+      console.warn(line);
+      errorReporter.appendLog("mpv", line);
+    },
     onConnected: () => {
       lastDisplaySeen = Date.now();
       displayAudioBlocked = false;
@@ -4410,6 +4454,10 @@ function initNativePlayerIfRequested() {
     },
     onDisconnected: (code) => {
       console.warn(`[native-player] Koneksi mpv terputus (kode: ${code ?? "-"}).`);
+      errorReporter.appendLog("mpv", `Koneksi mpv terputus (kode: ${code ?? "-"})`);
+      if (!shuttingDown && code !== 0 && code !== null && code !== undefined) {
+        errorReporter.reportError("mpv.crash", new Error(`Native Player mpv keluar tidak wajar (kode: ${code})`), { code });
+      }
       if (state.current) {
         state.current.paused = true;
         state.current.displayPlaying = false;
@@ -7394,6 +7442,10 @@ const server = http.createServer((request, response) => {
       return;
     }
     console.error("[server]", error);
+    errorReporter.reportError("http.500", error, {
+      method: request.method,
+      path: String(request.url || "").slice(0, 120),
+    });
     if (!response.headersSent) {
       sendJson(response, 500, { error: cleanError(error) });
     } else {
@@ -7484,6 +7536,10 @@ server.listen(PORT, "0.0.0.0", () => {
   console.log("------------------------------------------------------------");
   console.log("Tekan Ctrl+C sekali atau tutup jendela ini untuk menghentikan server.\n");
   writeLocalAccessCodeFile();
+  errorReporter.start();
+  if (errorReporter.isEnabled()) {
+    console.log("Laporan Error : Aktif (Telegram)");
+  }
   if (activePlayerMode === "mpv" && nativePlayer) {
     nativePlayer.launch();
   }
@@ -7500,6 +7556,8 @@ let shuttingDown = false;
 function shutdownServer() {
   if (shuttingDown) process.exit(0);
   shuttingDown = true;
+  errorReporter.markCleanShutdown();
+  errorReporter.stop();
   console.log("\nMenghentikan server Karist...");
   try {
     nativePlayer?.shutdown();
@@ -7547,12 +7605,17 @@ function shutdownServer() {
 
 process.on("SIGINT", shutdownServer);
 process.on("SIGTERM", shutdownServer);
+process.on("SIGHUP", shutdownServer);
+process.on("SIGBREAK", shutdownServer);
 process.on("unhandledRejection", (reason) => {
   console.error("[server] unhandledRejection:", cleanError(reason));
+  errorReporter.reportError("unhandledRejection", reason);
 });
 process.on("uncaughtException", (err) => {
   console.error("[server] uncaughtException:", cleanError(err));
   if (err?.code === "EADDRINUSE" || err?.code === "EACCES") {
+    errorReporter.appendLog("fatal", `uncaughtException: ${cleanError(err)}`);
     process.exit(1);
   }
+  errorReporter.reportError("uncaughtException", err);
 });
