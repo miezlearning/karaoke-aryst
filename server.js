@@ -624,6 +624,37 @@ function writeJsonFileSafe(targetPath, data) {
   }
 }
 
+async function writeJsonFileSafeAsync(targetPath, data) {
+  const json = JSON.stringify(data, null, 2);
+  const tmp = `${targetPath}.${process.pid}.tmp`;
+  try {
+    await fs.promises.writeFile(tmp, json, "utf8");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await fs.promises.rename(tmp, targetPath);
+        return;
+      } catch (err) {
+        if (err?.code !== "EPERM" && err?.code !== "EBUSY" && err?.code !== "EACCES") {
+          throw err;
+        }
+      }
+    }
+    await fs.promises.writeFile(targetPath, json, "utf8");
+    try {
+      await fs.promises.unlink(tmp);
+    } catch {
+      // Abaikan jika file temp sudah terhapus.
+    }
+  } catch (error) {
+    try {
+      await fs.promises.unlink(tmp);
+    } catch {
+      // Abaikan kegagalan hapus file temp.
+    }
+    console.warn(`[storage] Gagal menyimpan ${path.basename(targetPath)}: ${cleanError(error)}`);
+  }
+}
+
 function saveAuthSessions() {
   pruneExpiredSessions();
   writeJsonFileSafe(AUTH_FILE, { sessions: [...authSessions.values()] });
@@ -914,7 +945,8 @@ function sweepExpiredMemoryCaches() {
     if (!v || now >= expiresAt) streamUrlCache.delete(k);
   }
   for (const [k, v] of hlsStreamUrlCache) {
-    if (!v || now - v.at >= STREAM_URL_TTL_MS) hlsStreamUrlCache.delete(k);
+    const expiresAt = v ? (v.expiresAt || v.at + STREAM_URL_TTL_MS) : 0;
+    if (!v || now >= expiresAt) hlsStreamUrlCache.delete(k);
   }
   for (const [k, v] of hlsPlaylistCache) {
     if (!v || now - v.at >= HLS_PLAYLIST_TTL_MS) hlsPlaylistCache.delete(k);
@@ -967,6 +999,7 @@ function collectRuntimeDiagnostics() {
 
 let saveStateTimer = null;
 let saveStateDirty = false;
+let stateWriteInFlight = false;
 
 function flushStateNow() {
   if (saveStateTimer) {
@@ -978,6 +1011,18 @@ function flushStateNow() {
   writeJsonFileSafe(STATE_FILE, state);
 }
 
+async function flushStateAsync() {
+  if (stateWriteInFlight || !saveStateDirty) return;
+  stateWriteInFlight = true;
+  saveStateDirty = false;
+  try {
+    await writeJsonFileSafeAsync(STATE_FILE, state);
+  } finally {
+    stateWriteInFlight = false;
+    if (saveStateDirty) void flushStateAsync();
+  }
+}
+
 function saveState({ immediate = false } = {}) {
   saveStateDirty = true;
   if (immediate) {
@@ -987,8 +1032,8 @@ function saveState({ immediate = false } = {}) {
   if (saveStateTimer) return;
   saveStateTimer = setTimeout(() => {
     saveStateTimer = null;
-    flushStateNow();
-  }, 150);
+    void flushStateAsync();
+  }, 250);
   saveStateTimer.unref?.();
 }
 
@@ -1739,7 +1784,8 @@ const MAIN_STREAM_FORMAT =
   "18/b[height<=360][ext=mp4][vcodec!=none][acodec!=none]/b[height<=360][vcodec!=none][acodec!=none]";
 
 function computeStreamUrlExpiresAt(streamUrl, mode) {
-  const match = String(streamUrl || "").match(/[?&]expire=(\d{9,12})(?:&|$)/);
+  const raw = String(streamUrl || "");
+  const match = raw.match(/[?&]expire=(\d{9,12})(?:&|$)/) || raw.match(/\/expire\/(\d{9,12})(?:\/|$)/);
   if (match) {
     const safeMs = Number(match[1]) * 1000 - 10 * 60_000;
     if (safeMs > Date.now() + 60_000) {
@@ -1859,12 +1905,12 @@ const HLS_SESSION_MAX = LOW_MEM_HOST ? 24 : 96;
 const HLS_PLAYLIST_TTL_MS = 10 * 60_000;
 const HLS_PLAYLIST_CACHE_MAX = LOW_MEM_HOST ? 12 : 24;
 const HLS_SEG_PREFETCH_AHEAD = LOW_MEM_HOST ? 1 : 2;
-const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 2 : 6;
+const HLS_SEG_CACHE_PER_VIDEO = LOW_MEM_HOST ? 3 : 6;
 const HLS_SEG_CACHE_MAX_VIDEOS = LOW_MEM_HOST ? 2 : 3;
 const HLS_SEG_CACHE_MAX_BYTES = (LOW_MEM_HOST ? 24 : 64) * 1024 * 1024;
 const HLS_SEG_TTL_MS = 10 * 60_000;
-const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
-const HLS_SEG_TOTAL_TIMEOUT_MS = 16_000;
+const HLS_SEG_ATTEMPT_TIMEOUT_MS = 4500;
+const HLS_SEG_TOTAL_TIMEOUT_MS = 14_000;
 const hlsStreamUrlCache = new Map();
 const hlsStreamJobs = new Map();
 const playableStreamJobs = new Map();
@@ -1896,7 +1942,8 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false, priori
   if (forceRefresh) hlsStreamUrlCache.delete(key);
   if (!forceRefresh) {
     const cached = hlsStreamUrlCache.get(key);
-    if (cached && Date.now() - cached.at < STREAM_URL_TTL_MS) {
+    const expiresAt = cached ? (cached.expiresAt || cached.at + STREAM_URL_TTL_MS) : 0;
+    if (cached && Date.now() < expiresAt) {
       return cached.url;
     }
     if (hlsStreamJobs.has(key)) return hlsStreamJobs.get(key);
@@ -1922,12 +1969,7 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false, priori
       .find((line) => /^https?:\/\//i.test(line));
     if (!streamUrl) throw new Error("Aliran HLS lagu tidak tersedia.");
 
-    hlsStreamUrlCache.delete(key);
-    hlsStreamUrlCache.set(key, { at: Date.now(), url: streamUrl });
-    while (hlsStreamUrlCache.size > STREAM_URL_CACHE_MAX) {
-      const oldest = hlsStreamUrlCache.keys().next().value;
-      hlsStreamUrlCache.delete(oldest);
-    }
+    cacheHlsStreamUrl(key, streamUrl);
     return streamUrl;
   })();
 
@@ -1977,7 +2019,8 @@ async function withStreamResolveSlot(fn, { urgent = false } = {}) {
 
 function getFreshPlayableStreamProtocol(videoId) {
   const hlsCached = hlsStreamUrlCache.get(hlsStreamCacheKey(videoId));
-  if (hlsCached && Date.now() - hlsCached.at < STREAM_URL_TTL_MS) {
+  const hlsExpiresAt = hlsCached ? (hlsCached.expiresAt || hlsCached.at + STREAM_URL_TTL_MS) : 0;
+  if (hlsCached && Date.now() < hlsExpiresAt) {
     return "hls";
   }
   const progCached = streamUrlCache.get(streamCacheKey(videoId, "main"));
@@ -1990,7 +2033,11 @@ function getFreshPlayableStreamProtocol(videoId) {
 
 function cacheHlsStreamUrl(key, url) {
   hlsStreamUrlCache.delete(key);
-  hlsStreamUrlCache.set(key, { at: Date.now(), url });
+  hlsStreamUrlCache.set(key, {
+    at: Date.now(),
+    expiresAt: Math.min(computeStreamUrlExpiresAt(url, "main"), Date.now() + STREAM_URL_TTL_MS),
+    url,
+  });
   while (hlsStreamUrlCache.size > STREAM_URL_CACHE_MAX) {
     const oldest = hlsStreamUrlCache.keys().next().value;
     hlsStreamUrlCache.delete(oldest);
@@ -2147,10 +2194,10 @@ function waitWithAbort(ms, signal) {
   });
 }
 
-async function fetchUpstreamWithWarmup(targetUrl, { method = "GET", headers = {}, signal = null } = {}) {
+async function fetchUpstreamWithWarmup(targetUrl, { method = "GET", headers = {}, signal = null, maxRetries = 4 } = {}) {
   const run = () => fetch(targetUrl, { method, headers, signal });
   let upstream = await run();
-  const warmupDelays = [150, 300, 500, 800];
+  const warmupDelays = [150, 300, 500, 800].slice(0, Math.max(0, maxRetries));
   for (const delay of warmupDelays) {
     if (upstream.status !== 403) return upstream;
     try {
@@ -2229,7 +2276,7 @@ function pruneVideoSegmentCache(videoCache, anchorIndex = null) {
     if (Number.isInteger(anchorIndex)) {
       let maxDist = -1;
       for (const [idx, entry] of videoCache) {
-        if (entry.waiters > 0) continue;
+        if (entry.waiters > 0 || entry.promise) continue;
         const dist = idx < anchorIndex ? anchorIndex - idx + 1000 : idx - anchorIndex;
         if (dist > maxDist) {
           maxDist = dist;
@@ -2239,7 +2286,7 @@ function pruneVideoSegmentCache(videoCache, anchorIndex = null) {
     }
     if (victimKey === null) {
       for (const [idx, entry] of videoCache) {
-        if (entry.waiters <= 0) {
+        if (entry.waiters <= 0 && !entry.promise) {
           victimKey = idx;
           break;
         }
@@ -2299,7 +2346,7 @@ function pruneHlsSessions() {
   }
 }
 
-async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = null } = {}) {
+async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = null, priority = false } = {}) {
   const cacheKey = hlsStreamCacheKey(videoId);
   if (forceRefresh) {
     hlsPlaylistCache.delete(cacheKey);
@@ -2318,7 +2365,7 @@ async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = nul
 
   const job = (async () => {
     const headers = { "User-Agent": INNERTUBE_HEADERS["User-Agent"] };
-    let activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh });
+    let activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh, priority });
     let upstream = await fetchUpstreamWithWarmup(activeUrl, { headers, signal });
     if (upstream.status === 403 || upstream.status === 410) {
       try {
@@ -2326,7 +2373,7 @@ async function loadHlsPlaylistData(videoId, { forceRefresh = false, signal = nul
       } catch {
         // Abaikan body yang sudah tertutup.
       }
-      activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh: true });
+      activeUrl = await resolveRemoteHlsStreamUrl(videoId, { forceRefresh: true, priority });
       upstream = await fetchUpstreamWithWarmup(activeUrl, { headers, signal });
     }
     if (!upstream.ok && upstream.status !== 206) {
@@ -2463,6 +2510,7 @@ function fetchHlsSegmentEntry(session, index, { prefetch = false } = {}) {
       upstream = await fetchUpstreamWithWarmup(targetUrl, {
         headers,
         signal: attemptController.signal,
+        maxRetries: index <= 1 ? 4 : 1,
       });
       if (upstream.status === 403 || upstream.status === 410 || (!upstream.ok && upstream.status !== 206)) {
         const status = upstream.status;
@@ -2495,9 +2543,17 @@ function fetchHlsSegmentEntry(session, index, { prefetch = false } = {}) {
       try {
         let result = await fetchSegBuffer(session.segments[index]);
         if (result.status === 403 || result.status === 410) {
+          const introSlot = state.intro
+            ? findSlot(state.intro.ticketId, state.intro.slotNo)
+            : null;
+          const isActivePlayback = Boolean(
+            (state.current && currentSlot()?.videoId === session.videoId) ||
+            (introSlot?.videoId === session.videoId),
+          );
           const data = await loadHlsPlaylistData(session.videoId, {
             forceRefresh: true,
             signal: controller.signal,
+            priority: isActivePlayback,
           });
           session.segments = data.segments;
           session.at = Date.now();
@@ -4425,6 +4481,8 @@ function getTableCycle(label) {
   return val >= 1 ? val : 1;
 }
 
+const tableLabelCollator = new Intl.Collator("id", { numeric: true, sensitivity: "base" });
+
 function buildTableRecap() {
   const groups = new Map();
   const sortedTickets = [...state.tickets].sort(
@@ -4525,20 +4583,14 @@ function buildTableRecap() {
     .sort((a, b) => {
       if (a.closed !== b.closed) return a.closed ? 1 : -1;
       if (!a.closed) {
-        const byLabel = a.label.localeCompare(b.label, "id", {
-          numeric: true,
-          sensitivity: "base",
-        });
+        const byLabel = tableLabelCollator.compare(a.label, b.label);
         if (byLabel !== 0) return byLabel;
         return b.cycle - a.cycle;
       }
       const aTime = a.closedAt || a.lastAt || "";
       const bTime = b.closedAt || b.lastAt || "";
       if (aTime !== bTime) return bTime.localeCompare(aTime);
-      const byLabel = a.label.localeCompare(b.label, "id", {
-        numeric: true,
-        sensitivity: "base",
-      });
+      const byLabel = tableLabelCollator.compare(a.label, b.label);
       if (byLabel !== 0) return byLabel;
       return b.cycle - a.cycle;
     });
@@ -4886,7 +4938,9 @@ function initNativePlayerIfRequested() {
       current.displayBlocked = false;
       lastDisplaySeen = Date.now();
       lastDisplayPlayingAt = Date.now();
-      broadcastPlayback();
+      maybePrewarmUpcomingHls(current.position, duration);
+      if (playbackApproachingStreamTransition()) applyBackgroundCachePolicy();
+      broadcastPlayback({ syncNative: false });
     },
     onTrackEnded: (meta) => {
       const current = state.current;
@@ -4929,7 +4983,7 @@ function initNativePlayerIfRequested() {
       if (!curTrack || curTrack.id !== meta.trackId) return;
       const duration = Math.max(0, Number(curTrack.duration) || 0);
       bgm.position = duration > 0 ? Math.min(pos, duration) : pos;
-      broadcastBgm();
+      broadcastBgm({ syncNative: false });
     },
     onBgmEnded: (meta) => {
       const bgm = ensureBgm();
@@ -4953,14 +5007,14 @@ function broadcast() {
   syncNativePlayer();
 }
 
-function broadcastPlayback() {
+function broadcastPlayback({ syncNative = true } = {}) {
   sendToClients(`event: playback\ndata: ${JSON.stringify(playbackView())}\n\n`);
-  syncNativePlayer();
+  if (syncNative) syncNativePlayer();
 }
 
-function broadcastBgm() {
+function broadcastBgm({ syncNative = true } = {}) {
   sendToClients(`event: bgm\ndata: ${JSON.stringify(bgmView())}\n\n`);
-  syncNativePlayer();
+  if (syncNative) syncNativePlayer();
 }
 
 function broadcastSearchMirror() {
@@ -5924,7 +5978,12 @@ async function serveHlsManifest(request, response, ticketId, slotNo, expectedVid
 
   let data;
   try {
-    data = await loadHlsPlaylistData(videoId);
+    const introSlot = state.intro ? findSlot(state.intro.ticketId, state.intro.slotNo) : null;
+    const isActivePlayback = Boolean(
+      (state.current && currentSlot()?.videoId === videoId) ||
+      (introSlot?.videoId === videoId),
+    );
+    data = await loadHlsPlaylistData(videoId, { priority: isActivePlayback });
   } catch (error) {
     if (!response.headersSent) {
       sendJson(response, 502, {
@@ -5985,10 +6044,10 @@ async function serveHlsSegment(request, response, ticketId, slotNo, sessionId, i
   }
   session.at = Date.now();
   noteStandbyHlsActivity(ticketId, slot.slotNo, 6000);
-  prefetchHlsRange(session, index + 1, HLS_SEG_PREFETCH_AHEAD);
 
   const entry = fetchHlsSegmentEntry(session, index, { prefetch: false });
   entry.waiters += 1;
+  prefetchHlsRange(session, index + 1, HLS_SEG_PREFETCH_AHEAD);
   let closed = false;
   let resolveDisconnect = null;
   const disconnectPromise = new Promise((resolve) => {
