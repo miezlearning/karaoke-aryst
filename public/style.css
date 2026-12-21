@@ -4998,7 +4998,7 @@ body.display {
 .idle-clock-large {
   color: #ffffff;
   font-family: var(--font-sans);
-  font-size: clamp(4.75rem, min(16vh, 10.5vw), 10rem);
+  font-size: clamp(4.25rem, min(20vh, 12.2vw), 14rem);
   font-weight: 600;
   line-height: 1.04;
   letter-spacing: 0.06em;
@@ -5029,7 +5029,7 @@ body.display {
 
 .idle-bgm-label {
   color: var(--tv-text-2);
-  font-size: clamp(1.05rem, 1.45vw, 1.4rem);
+  font-size: clamp(1.2rem, 1.8vw, 2.1rem);
   font-weight: 500;
   letter-spacing: 0.04em;
   text-shadow: var(--tv-text-shadow);
@@ -5044,9 +5044,9 @@ body.display {
   overflow: hidden;
   white-space: normal;
   color: #ffffff;
-  font-size: clamp(1.35rem, 2.1vw, 2.1rem);
+  font-size: clamp(1.55rem, 2.5vw, 2.95rem);
   font-weight: 600;
-  line-height: 1.38;
+  line-height: 1.3;
   letter-spacing: 0.025em;
   word-spacing: 0.05em;
   text-shadow: var(--tv-text-shadow);
@@ -5082,7 +5082,7 @@ body.display {
 .idle h1 {
   max-width: 22ch;
   color: #ffffff;
-  font-size: clamp(2.75rem, min(8vh, 5vw), 5rem);
+  font-size: clamp(2.4rem, min(9vh, 5.4vw), 6rem);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: 0.03em;
@@ -5097,9 +5097,9 @@ body.display {
 .idle-copy {
   max-width: 34ch;
   color: #e6ebf2;
-  font-size: clamp(1.5rem, min(3.8vh, 2.45vw), 2.45rem);
+  font-size: clamp(1.3rem, min(4.6vh, 2.8vw), 3.2rem);
   font-weight: 500;
-  line-height: 1.52;
+  line-height: 1.44;
   letter-spacing: 0.028em;
   word-spacing: 0.06em;
   text-wrap: balance;
@@ -5134,7 +5134,7 @@ body.display {
 
 .idle-note-row dt {
   color: var(--tv-muted);
-  font-size: clamp(1.15rem, 1.6vw, 1.55rem);
+  font-size: clamp(1.2rem, 1.9vw, 2.15rem);
   font-weight: 500;
   letter-spacing: 0.03em;
   word-spacing: 0.04em;
@@ -5144,8 +5144,8 @@ body.display {
 .idle-note-row dd {
   margin: 0;
   color: #f3f5f7;
-  font-size: clamp(1.25rem, 1.85vw, 1.8rem);
-  font-weight: 500;
+  font-size: clamp(1.35rem, 2.3vw, 2.65rem);
+  font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.025em;
   word-spacing: 0.05em;
@@ -5168,7 +5168,7 @@ body.display {
   border: 1px solid var(--tv-line);
   border-radius: 12px;
   background: rgba(24, 26, 30, 0.9);
-  font-size: clamp(1.35rem, min(3.3vh, 2.2vw), 2.15rem);
+  font-size: clamp(1.45rem, min(3.8vh, 2.4vw), 2.6rem);
 }
 
 .idle-queue-row.is-next {
@@ -5179,7 +5179,7 @@ body.display {
 .idle-queue-num {
   color: var(--tv-text-2);
   font-family: var(--font-sans);
-  font-size: clamp(1.65rem, min(4vh, 2.6vw), 2.6rem);
+  font-size: clamp(1.85rem, min(4.8vh, 3.2vw), 3.5rem);
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.06em;
@@ -5292,12 +5292,12 @@ body.display {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 28px;
+  padding: 20px 36px;
   border: 1px solid var(--tv-line-strong);
   border-radius: 10px;
   background: rgba(17, 18, 20, 0.92);
   color: var(--tv-text);
-  font-size: clamp(1.35rem, 2vw, 1.95rem);
+  font-size: clamp(1.5rem, 2.4vw, 2.75rem);
   font-weight: 500;
   letter-spacing: 0.02em;
   word-spacing: 0.03em;
@@ -5382,7 +5382,7 @@ body.display:not(.has-current) .screen-bell {
 
 .screen-bell-kicker {
   color: var(--tv-text-2);
-  font-size: clamp(1.15rem, 1.65vw, 1.6rem);
+  font-size: clamp(1.25rem, 1.75vw, 1.95rem);
   font-weight: 500;
   letter-spacing: 0.02em;
 }
@@ -5390,7 +5390,7 @@ body.display:not(.has-current) .screen-bell {
 .screen-bell-number {
   color: var(--tv-accent);
   font-family: var(--font-sans);
-  font-size: clamp(2.1rem, 3.6vw, 3.5rem);
+  font-size: clamp(2.4rem, 3.8vw, 3.9rem);
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.05em;
@@ -5400,7 +5400,7 @@ body.display:not(.has-current) .screen-bell {
 
 .screen-bell-label {
   color: var(--tv-text);
-  font-size: clamp(1.65rem, 2.8vw, 2.7rem);
+  font-size: clamp(1.95rem, 3vw, 3.3rem);
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: 0.02em;
@@ -5409,7 +5409,7 @@ body.display:not(.has-current) .screen-bell {
 
 .screen-bell-msg {
   color: var(--tv-text-2);
-  font-size: clamp(1.25rem, 1.85vw, 1.8rem);
+  font-size: clamp(1.35rem, 2vw, 2.15rem);
   font-weight: 500;
   line-height: 1.35;
   letter-spacing: 0.015em;
@@ -5475,13 +5475,21 @@ body.display:not(.has-current) .screen-bell {
   padding: 0;
 }
 
+.screen-intro.is-same-ticket .intro-stage {
+  gap: clamp(16px, 2.8vh, 32px);
+}
+
+.screen-intro.is-same-ticket .intro-head {
+  gap: 12px 24px;
+}
+
 .screen-intro.is-same-ticket .intro-kicker {
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--tv-accent);
-  font-size: clamp(1.6rem, 2.8vw, 2.6rem);
-  font-weight: 500;
+  font-size: clamp(1.75rem, min(6.2vh, 3.8vw), 4.4rem);
+  font-weight: 600;
   letter-spacing: 0.025em;
   text-transform: none;
 }
@@ -5509,8 +5517,8 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .intro-ticket-label {
-  font-size: clamp(32px, min(6.5vh, 5.5vw), 88px);
-  font-weight: 500;
+  font-size: clamp(36px, min(8.4vh, 6vw), 96px);
+  font-weight: 600;
   line-height: 1.14;
   letter-spacing: 0.02em;
   word-spacing: 0.04em;
@@ -5522,10 +5530,10 @@ body.display:not(.has-current) .screen-bell {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--tv-text-2);
+  color: var(--tv-text);
   font-family: var(--font-sans);
-  font-size: clamp(1.5rem, 2.5vw, 2.35rem);
-  font-weight: 500;
+  font-size: clamp(1.5rem, min(5.6vh, 3.5vw), 4rem);
+  font-weight: 600;
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
 }
@@ -5556,7 +5564,7 @@ body.display:not(.has-current) .screen-bell {
 
 .screen-intro.is-same-ticket .intro-bottom {
   flex-direction: column;
-  gap: 20px;
+  gap: clamp(20px, 3.2vh, 36px);
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
@@ -5583,13 +5591,13 @@ body.display:not(.has-current) .screen-bell {
   display: grid;
   place-items: center;
   flex: none;
-  width: clamp(88px, 13vh, 144px);
-  height: clamp(88px, 13vh, 144px);
+  width: clamp(104px, 16.5vh, 180px);
+  height: clamp(104px, 16.5vh, 180px);
 }
 
 .screen-intro.is-same-ticket .intro-ring-wrap {
-  width: clamp(160px, 22vw, 220px);
-  height: clamp(160px, 22vw, 220px);
+  width: clamp(168px, min(33vh, 44vw), 356px);
+  height: clamp(168px, min(33vh, 44vw), 356px);
 }
 
 .intro-ring-svg {
@@ -5644,8 +5652,8 @@ body.display:not(.has-current) .screen-bell {
 .intro-num {
   color: var(--tv-text);
   font-family: var(--font-sans);
-  font-size: clamp(2rem, 4.6vh, 3.75rem);
-  font-weight: 500;
+  font-size: clamp(2.4rem, 6.4vh, 4.5rem);
+  font-weight: 600;
   line-height: 1;
   letter-spacing: 0.02em;
   text-shadow: var(--tv-num-shadow);
@@ -5653,7 +5661,8 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .screen-intro.is-same-ticket .intro-num {
-  font-size: clamp(3.4rem, 6.2vw, 5.2rem);
+  font-size: clamp(3.8rem, min(15vh, 14vw), 10.25rem);
+  font-weight: 700;
 }
 
 .intro-num.is-tick {
@@ -5676,15 +5685,19 @@ body.display:not(.has-current) .screen-bell {
 }
 
 .intro-unit {
-  color: var(--tv-muted);
-  font-size: clamp(0.95rem, 1.8vh, 1.35rem);
+  color: var(--tv-text-2);
+  font-size: clamp(1rem, 2.3vh, 1.65rem);
   font-weight: 400;
+}
+
+.screen-intro.is-same-ticket .intro-unit {
+  font-size: clamp(1.15rem, min(3.2vh, 2.2vw), 2.25rem);
 }
 
 .intro-title {
   max-width: 30ch;
   color: var(--tv-text);
-  font-size: clamp(1.75rem, min(4vh, 3vw), 3.1rem);
+  font-size: clamp(1.9rem, min(5.2vh, 3.2vw), 3.65rem);
   font-weight: 600;
   line-height: 1.28;
   letter-spacing: 0.015em;
@@ -5696,13 +5709,24 @@ body.display:not(.has-current) .screen-bell {
   -webkit-box-orient: vertical;
 }
 
+.screen-intro.is-same-ticket .intro-title {
+  max-width: 28ch;
+  font-size: clamp(1.85rem, min(8.6vh, 5.2vw), 6rem);
+  font-weight: 700;
+  line-height: 1.18;
+}
+
 .intro-sub {
   color: var(--tv-text-2);
-  font-size: clamp(1.25rem, min(2.6vh, 1.9vw), 1.95rem);
+  font-size: clamp(1.25rem, min(3.3vh, 2vw), 2.25rem);
   font-weight: 500;
   line-height: 1.48;
   letter-spacing: 0.015em;
   word-spacing: 0.03em;
+}
+
+.screen-intro.is-same-ticket .intro-sub {
+  font-size: clamp(1.15rem, min(4.2vh, 2.5vw), 2.9rem);
 }
 
 /* Operator Countdown Card */
@@ -5756,7 +5780,7 @@ body.display:not(.has-current) .screen-bell {
   display: flex;
   align-items: center;
   gap: clamp(20px, 2.2vw, 32px);
-  min-height: clamp(92px, 12vh, 132px);
+  min-height: clamp(104px, 12.6vh, 140px);
   padding: clamp(12px, 1.5vh, 20px) clamp(24px, 2.6vw, 40px);
   border-top: 1px solid var(--tv-line);
   background: var(--tv-bg);
@@ -5779,8 +5803,8 @@ body.display:not(.has-current) .screen-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: clamp(44px, 4vw, 56px);
-  height: clamp(44px, 4vw, 56px);
+  width: clamp(50px, 4.2vw, 66px);
+  height: clamp(50px, 4.2vw, 66px);
   border-radius: 10px;
   background: var(--tv-accent);
   color: var(--tv-accent-ink);
@@ -5801,7 +5825,7 @@ body.display:not(.has-current) .screen-bell {
 
 .dock-now-kicker {
   color: var(--tv-muted);
-  font-size: clamp(1rem, 1.3vw, 1.3rem);
+  font-size: clamp(1.15rem, 1.55vw, 1.85rem);
   font-weight: 500;
   letter-spacing: 0.025em;
 }
@@ -5809,7 +5833,7 @@ body.display:not(.has-current) .screen-bell {
 .dock-now-num {
   color: var(--tv-accent);
   font-family: var(--font-sans);
-  font-size: clamp(1.4rem, 2vw, 1.95rem);
+  font-size: clamp(1.6rem, 2.2vw, 2.4rem);
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.05em;
@@ -5819,8 +5843,8 @@ body.display:not(.has-current) .screen-bell {
 
 .dock-now-table {
   color: var(--tv-text);
-  font-size: clamp(1.25rem, 1.8vw, 1.75rem);
-  font-weight: 500;
+  font-size: clamp(1.45rem, 2vw, 2.2rem);
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 
@@ -5828,8 +5852,8 @@ body.display:not(.has-current) .screen-bell {
   margin-top: 4px;
   overflow: hidden;
   color: var(--tv-text);
-  font-size: clamp(1.3rem, 1.95vw, 1.9rem);
-  font-weight: 500;
+  font-size: clamp(1.5rem, 2.25vw, 2.55rem);
+  font-weight: 600;
   letter-spacing: 0.015em;
   word-spacing: 0.03em;
   text-overflow: ellipsis;
@@ -5856,8 +5880,8 @@ body.display:not(.has-current) .screen-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: clamp(44px, 4vw, 56px);
-  height: clamp(44px, 4vw, 56px);
+  width: clamp(50px, 4.2vw, 66px);
+  height: clamp(50px, 4.2vw, 66px);
   border: 1px solid var(--tv-line);
   border-radius: 10px;
   background: var(--tv-surface);
@@ -5882,7 +5906,7 @@ body.display:not(.has-current) .screen-bell {
 
 .dock-next-kicker {
   color: var(--tv-muted);
-  font-size: clamp(1rem, 1.3vw, 1.3rem);
+  font-size: clamp(1.15rem, 1.55vw, 1.85rem);
   font-weight: 500;
   letter-spacing: 0.025em;
 }
@@ -5901,8 +5925,8 @@ body.display:not(.has-current) .screen-bell {
   background: transparent;
   color: var(--tv-text-2);
   font-family: var(--font-sans);
-  font-size: clamp(1.3rem, 1.9vw, 1.85rem);
-  font-weight: 500;
+  font-size: clamp(1.55rem, 2.2vw, 2.65rem);
+  font-weight: 600;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
 }
@@ -5920,8 +5944,8 @@ body.display:not(.has-current) .screen-bell {
   align-items: center;
   gap: 36px;
   white-space: nowrap;
-  font-size: clamp(1.3rem, 1.95vw, 1.9rem);
-  font-weight: 500;
+  font-size: clamp(1.5rem, 2.25vw, 2.55rem);
+  font-weight: 600;
   letter-spacing: 0.015em;
   word-spacing: 0.03em;
 }
