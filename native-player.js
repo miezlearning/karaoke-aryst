@@ -552,7 +552,7 @@ export function createNativePlayer({
       }
       lastDockDrawAt = now;
       lastDockForceKey = forceKey;
-      applyVideoBottomMargin(0.1);
+      applyVideoBottomMargin(0.126);
       const dockAss = buildDockOverlay({
         current: snap.current,
         playback: { ...(snap.playback || {}), position: currentLivePos },
