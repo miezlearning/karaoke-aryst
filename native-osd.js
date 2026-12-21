@@ -407,6 +407,35 @@ export function buildIntroOverlay(intro) {
   ].filter(Boolean).join("\n");
 }
 
+// Shown between Intro countdown end and mpv first decoded frame to prevent black screen
+export function buildLoadingOverlay(current) {
+  if (!current) return "";
+  const rawTitle = String(current.title || "").trim();
+  const cleanTitle = rawTitle && rawTitle !== "Menyiapkan..." ? rawTitle : "Lagu Karaoke";
+  const titleLines = wrapLines(cleanTitle, 32, 2);
+  const isTwoLines = titleLines.includes("\\N");
+  const numStr = padTicket(current.number);
+  const labelStr = truncate(current.label || "Meja", 22);
+  return [
+    assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
+    assText(CANVAS_W / 2, 220, 5, "Memulai Lagu", { size: 56, color: C_ACCENT, bold: true, shadow: 2 }),
+    assText(CANVAS_W / 2, 376, 5, numStr, { size: 168, color: C_ACCENT, bold: true, shadow: 3, spacing: 4 }),
+    assText(CANVAS_W / 2, 516, 5, labelStr, { size: 80, color: C_TEXT, bold: true, shadow: 2 }),
+    assRect(240, 608, 1440, 1, C_HAIRLINE, "00"),
+    assText(CANVAS_W / 2, isTwoLines ? 724 : 716, 5, titleLines, {
+      size: isTwoLines ? 64 : 72,
+      color: C_TEXT,
+      bold: true,
+      shadow: 2,
+    }),
+    assText(CANVAS_W / 2, 892, 5, "Menyiapkan video di layar, mohon tunggu sebentar", {
+      size: 40,
+      color: C_TEXT_2,
+      bold: false,
+    }),
+  ].filter(Boolean).join("\n");
+}
+
 // Mirrors Browser /display idle layout, scaled for 5-10m cafe/venue TV readability
 export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
   const now = new Date();
