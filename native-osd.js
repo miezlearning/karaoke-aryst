@@ -427,7 +427,9 @@ export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
   ];
 
   if (nextUp) {
-    const queueRow = `{\\b1\\1c${C_ACCENT}\\fs62}${padTicket(nextUp.number)}  {\\b1\\1c${C_TEXT}\\fs50}${truncate(nextUp.label || "Meja", 14)}  {\\b0\\1c${C_MUTED}\\fs40}·  {\\1c${C_TEXT_2}\\fs40}${truncate(nextUp.title || "Menyiapkan Lagu", 20)}`;
+    const rawIdleTitle = String(nextUp.title || "").trim();
+    const idleNextTitle = rawIdleTitle && rawIdleTitle !== "Menyiapkan..." ? rawIdleTitle : "Menyiapkan Lagu";
+    const queueRow = `{\\b1\\1c${C_ACCENT}\\fs62}${padTicket(nextUp.number)}  {\\b1\\1c${C_TEXT}\\fs50}${truncate(nextUp.label || "Meja", 14)}  {\\b0\\1c${C_MUTED}\\fs40}·  {\\1c${C_TEXT_2}\\fs40}${truncate(idleNextTitle, 20)}`;
     lines.push(
       assRoundedRect(84, 804, 980, 176, 16, C_SURFACE, "00", C_HAIRLINE_STRONG, 1),
       assText(124, 846, 4, "Antrian Berikutnya", { size: 30, color: C_MUTED, bold: false }),
@@ -524,8 +526,10 @@ export function buildDockOverlay({ current, playback, nextUp } = {}) {
   const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
 
   const nowHead = `{\\b1\\1c${C_ACCENT}}Sekarang · ${padTicket(current.number)}   {\\b1\\1c${C_TEXT}}${truncate(current.label || "Meja", 16)}`;
+  const rawNextTitle = String(nextUp?.title || "").trim();
+  const nextTitle = rawNextTitle && rawNextTitle !== "Menyiapkan..." ? rawNextTitle : "Menyiapkan Lagu";
   const nextLine = nextUp
-    ? `{\\b1\\1c${C_ACCENT}}${padTicket(nextUp.number)}  {\\b1\\1c${C_TEXT}}${truncate(nextUp.label || "Meja", 12)} {\\b0\\1c${C_MUTED}}· {\\1c${C_TEXT_2}}${truncate(nextUp.title || "", 18)}`
+    ? `{\\b1\\1c${C_ACCENT}}${padTicket(nextUp.number)}  {\\b1\\1c${C_TEXT}}${truncate(nextUp.label || "Meja", 12)} {\\b0\\1c${C_MUTED}}· {\\1c${C_TEXT_2}}${truncate(nextTitle, 18)}`
     : `{\\1c${C_MUTED}}Belum ada antrian`;
 
   const lines = [
@@ -541,7 +545,7 @@ export function buildDockOverlay({ current, playback, nextUp } = {}) {
       bold: true,
     }),
     assRect(1044, dockY + 24, 1, 88, C_HAIRLINE_STRONG, "00"),
-    assText(1080, dockY + 42, 4, "Berikutnya", { size: 30, color: C_MUTED, bold: false }),
+    assText(1080, dockY + 42, 4, nextUp?.sameTicket ? "Lagu Berikutnya" : "Berikutnya", { size: 30, color: C_MUTED, bold: false }),
     assText(1080, dockY + 94, 4, nextLine, { size: nextUp ? 36 : 34, color: C_TEXT, bold: false }),
     assText(1880, dockY + 68, 6, formatClock(), { size: 44, color: C_TEXT_2, bold: true }),
   ].filter(Boolean);
