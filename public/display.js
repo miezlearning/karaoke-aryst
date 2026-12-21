@@ -1114,6 +1114,14 @@ function updateDockVisibility() {
   }
 }
 
+function getSlotDisplayTitle(slot) {
+  const pendingTitle = String(slot?.pending?.title || "").trim();
+  if (pendingTitle && pendingTitle !== "Menyiapkan...") return pendingTitle;
+  const title = String(slot?.title || "").trim();
+  if (title && title !== "Menyiapkan...") return title;
+  return "Menyiapkan Lagu";
+}
+
 function renderDock(nextState) {
   if (!screenDock || !screenTickerViewport || !screenTickerTrack) return;
   const current = nextState?.current;
@@ -1141,7 +1149,7 @@ function renderDock(nextState) {
   if (currentTicket) {
     const laterSlot = [...(currentTicket.slots || [])]
       .sort((a, b) => a.slotNo - b.slotNo)
-      .find((s) => s.slotNo > current.slotNo && isPlayable(s));
+      .find((s) => s.slotNo !== current.slotNo && isPlayable(s));
     if (laterSlot) {
       upcoming.push({ ticket: currentTicket, slot: laterSlot });
     }
@@ -1151,7 +1159,7 @@ function renderDock(nextState) {
     if (upcoming.length >= 5) break;
     const slot = [...(ticket.slots || [])]
       .sort((a, b) => a.slotNo - b.slotNo)
-      .find(isPlayable) || ticket.slots?.[0];
+      .find(isPlayable);
     if (slot) {
       upcoming.push({ ticket, slot });
     }
@@ -1165,14 +1173,16 @@ function renderDock(nextState) {
 
   const key = [
     `${current.ticketId}:${current.slotNo}:${current.label}:${current.title}`,
-    ...upcoming.map((u) => `${u.ticket.id}:${u.slot.slotNo}:${u.slot.title}`),
+    ...upcoming.map((u) => `${u.ticket.id}:${u.slot.slotNo}:${getSlotDisplayTitle(u.slot)}`),
   ].join("|");
 
   const tickerChanged = key !== lastTickerKey;
   if (tickerChanged) {
     lastTickerKey = key;
     const nodes = upcoming.length
-      ? upcoming.map((entry) => createTickerItem("", entry.ticket.number, entry.ticket.label, entry.slot.title))
+      ? upcoming.map((entry) =>
+          createTickerItem("", entry.ticket.number, entry.ticket.label, getSlotDisplayTitle(entry.slot)),
+        )
       : [createTickerItem("", null, "Antrian Kosong", "Silakan Request ke Operator")];
     screenTickerTrack.replaceChildren(...nodes);
   }
@@ -2355,11 +2365,8 @@ function renderIdle(nextState) {
     song.className = "idle-queue-song";
     const firstSlot = [...(ticket.slots || [])]
       .sort((a, b) => a.slotNo - b.slotNo)
-      .find(isPlayable) || ticket.slots?.[0];
-    song.textContent =
-      firstSlot?.title && firstSlot.title !== "Menyiapkan..."
-        ? firstSlot.title
-        : "";
+      .find(isPlayable);
+    song.textContent = firstSlot ? getSlotDisplayTitle(firstSlot) : "";
     row.append(num, table, song);
     idleQueue.append(row);
   });
@@ -2383,7 +2390,7 @@ function getNextItem(nextState) {
   if (currentTicket) {
     const laterSlot = [...currentTicket.slots]
       .sort((a, b) => a.slotNo - b.slotNo)
-      .find((slot) => slot.slotNo > current.slotNo && isPlayable(slot));
+      .find((slot) => slot.slotNo !== current.slotNo && isPlayable(slot));
     if (laterSlot) {
       return { ticket: currentTicket, slot: laterSlot, sameTicket: true };
     }
