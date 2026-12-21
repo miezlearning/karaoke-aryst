@@ -102,13 +102,24 @@ const MAX_PARALLEL_YTDLP = LOW_MEM_HOST ? 1 : 4;
 let activeYtDlpProcs = 0;
 const ytDlpWaiters = [];
 
-function acquireYtDlpSlot() {
+function spawnYtDlpFile(args, options, cb) {
+  if (/\.(?:mjs|js)$/i.test(YTDLP)) {
+    return execFile(process.execPath, [YTDLP, ...args], options, cb);
+  }
+  return execFile(YTDLP, args, options, cb);
+}
+
+function acquireYtDlpSlot({ priority = false } = {}) {
   if (activeYtDlpProcs < MAX_PARALLEL_YTDLP) {
     activeYtDlpProcs += 1;
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    ytDlpWaiters.push(resolve);
+    if (priority) {
+      ytDlpWaiters.unshift(resolve);
+    } else {
+      ytDlpWaiters.push(resolve);
+    }
   });
 }
 
@@ -122,10 +133,11 @@ function releaseYtDlpSlot() {
 }
 
 async function execYtDlpP(args, options = {}) {
-  await acquireYtDlpSlot();
+  const { priority = false, ...execOptions } = options || {};
+  await acquireYtDlpSlot({ priority });
   try {
     return await new Promise((resolve, reject) => {
-      const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
+      const child = spawnYtDlpFile(args, execOptions, (error, stdout, stderr) => {
         if (error) {
           error.stdout = stdout;
           error.stderr = stderr;
@@ -754,6 +766,10 @@ const DISPLAY_STALE_MS = 12000;
 let lastDisplaySeen = 0;
 let activeDisplayId = null;
 let lastDisplayPlayingAt = 0;
+let lastAudibleVolume = (() => {
+  const cur = Number(state.settings?.volume);
+  return Number.isFinite(cur) && cur > 0 ? Math.max(10, Math.min(100, Math.round(cur))) : 100;
+})();
 let searchMirror = null;
 let searchMirrorClientId = null;
 let searchMirrorSeq = 0;
@@ -767,6 +783,7 @@ function recoverAfterRestart() {
         changed = true;
       }
       if (slot.status === "preparing") {
+        slot.introCompleted = false;
         if (isUsableFile(slot.file)) {
           slot.status = "ready";
           slot.streamDeferred = false;
@@ -1070,10 +1087,48 @@ const SUGGEST_LIMIT = 6;
 const metadataCache = new Map();
 const suggestCache = new Map();
 
+function parseLoudnessDb(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < -30 || n > 20) return null;
+  return Math.round(n * 100) / 100;
+}
+
+const loudnessJobs = new Map();
+
+function ensureVideoLoudness(videoId, onResolved) {
+  if (!videoId || !VIDEO_ID_RE.test(videoId)) return;
+  const cached = metadataCache.get(videoId);
+  const cachedDb = parseLoudnessDb(cached?.loudnessDb);
+  if (cachedDb !== null) {
+    onResolved?.(cachedDb);
+    return;
+  }
+  let job = loudnessJobs.get(videoId);
+  if (!job) {
+    job = fetchFastYoutubeMetadata(videoId)
+      .then((meta) => {
+        if (!meta) return null;
+        cacheMetadata(meta);
+        return parseLoudnessDb(meta.loudnessDb);
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (loudnessJobs.get(videoId) === job) loudnessJobs.delete(videoId);
+      });
+    loudnessJobs.set(videoId, job);
+  }
+  void job.then((db) => {
+    if (db !== null) onResolved?.(db);
+  });
+}
+
 function cacheMetadata(meta) {
   if (!meta || typeof meta.videoId !== "string" || !VIDEO_ID_RE.test(meta.videoId)) return;
   const duration = Number(meta.duration) || 0;
   if (duration <= 0) return;
+  const prev = metadataCache.get(meta.videoId);
+  const loudnessDb = parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(prev?.loudnessDb);
   metadataCache.delete(meta.videoId);
   metadataCache.set(meta.videoId, {
     at: Date.now(),
@@ -1081,6 +1136,7 @@ function cacheMetadata(meta) {
     title: String(meta.title || meta.videoId).slice(0, 220),
     duration,
     thumbnail: String(meta.thumbnail || `https://i.ytimg.com/vi/${meta.videoId}/hqdefault.jpg`),
+    loudnessDb,
   });
   while (metadataCache.size > METADATA_CACHE_MAX) {
     const oldest = metadataCache.keys().next().value;
@@ -1320,6 +1376,7 @@ async function fetchFastYoutubeMetadata(videoId) {
       title: String(vd.title || videoId).slice(0, 220),
       duration,
       thumbnail: String(lastThumb || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`),
+      loudnessDb: parseLoudnessDb(parsed?.playerConfig?.audioConfig?.loudnessDb),
     };
   } catch (error) {
     if (error?.message === "Live stream tidak didukung.") throw error;
@@ -1359,7 +1416,7 @@ function assertMetadataDuration(meta, maxSeconds) {
   return meta;
 }
 
-async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {}) {
+async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds(), urgent = false } = {}) {
   const cached = metadataCache.get(videoId);
   if (cached && Date.now() - cached.at < METADATA_TTL_MS) {
     return assertMetadataDuration(
@@ -1368,6 +1425,7 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
         title: cached.title,
         duration: cached.duration,
         thumbnail: cached.thumbnail,
+        loudnessDb: parseLoudnessDb(cached.loudnessDb),
       },
       maxSeconds,
     );
@@ -1389,7 +1447,13 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
         try {
           const result = await execYtDlpP(
             [...YTDLP_BASE_ARGS, "--no-playlist", "--skip-download", "--dump-single-json", url],
-            { maxBuffer: 8 * 1024 * 1024, timeout: 120_000, windowsHide: true, env: ytDlpEnv() },
+            {
+              maxBuffer: 8 * 1024 * 1024,
+              timeout: 25_000,
+              windowsHide: true,
+              env: ytDlpEnv(),
+              priority: urgent,
+            },
           );
           stdout = result.stdout;
           lastError = null;
@@ -1423,6 +1487,7 @@ async function resolveMetadata(videoId, { maxSeconds = getMaxSongSeconds() } = {
         title: String(info.title || videoId).slice(0, 220),
         duration,
         thumbnail: String(info.thumbnail || ""),
+        loudnessDb: parseLoudnessDb(info.loudness),
       };
       cacheMetadata(meta);
       return meta;
@@ -1666,7 +1731,7 @@ function streamCacheKey(videoId, mode) {
 
 async function resolveRemoteStreamUrl(
   videoId,
-  { forceRefresh = false, allowAudioOnly = false, profile = "" } = {},
+  { forceRefresh = false, allowAudioOnly = false, profile = "", priority = false } = {},
 ) {
   const mode = profile || (allowAudioOnly ? "preview" : "main");
   const key = streamCacheKey(videoId, mode);
@@ -1717,6 +1782,7 @@ async function resolveRemoteStreamUrl(
           timeout: 25_000,
           windowsHide: true,
           env: ytDlpEnv(),
+          priority,
         });
         const candidate = String(stdout || "")
           .split(/\r?\n/)
@@ -1777,6 +1843,7 @@ const HLS_SEG_ATTEMPT_TIMEOUT_MS = 6500;
 const HLS_SEG_TOTAL_TIMEOUT_MS = 16_000;
 const hlsStreamUrlCache = new Map();
 const hlsStreamJobs = new Map();
+const playableStreamJobs = new Map();
 const hlsPlaylistCache = new Map();
 const hlsPlaylistJobs = new Map();
 const hlsPlaylistRefreshJobs = new Map();
@@ -1784,6 +1851,8 @@ const hlsSegmentCaches = new Map();
 const hlsSessions = new Map();
 let prewarmedNextSlotKey = "";
 let prewarmedNextManifestKey = "";
+let activeSpeculativePrewarmId = "";
+let lastSpeculativePrewarmAt = 0;
 
 function hlsStreamSelector(maxHeight) {
   const limit = Math.max(360, Math.min(HLS_STREAM_MAX_HEIGHT, Number(maxHeight) || HLS_STREAM_MAX_HEIGHT));
@@ -1798,7 +1867,7 @@ function hlsStreamCacheKey(videoId) {
   return `${Math.min(HLS_STREAM_MAX_HEIGHT, getMaxHeight())}:${videoId}`;
 }
 
-async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {}) {
+async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false, priority = false } = {}) {
   const key = hlsStreamCacheKey(videoId);
   if (forceRefresh) hlsStreamUrlCache.delete(key);
   if (!forceRefresh) {
@@ -1821,7 +1890,7 @@ async function resolveRemoteHlsStreamUrl(videoId, { forceRefresh = false } = {})
         "-g",
         `https://www.youtube.com/watch?v=${videoId}`,
       ],
-      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true, env: ytDlpEnv() },
+      { maxBuffer: 4 * 1024 * 1024, timeout: 25_000, windowsHide: true, env: ytDlpEnv(), priority },
     );
     const streamUrl = String(stdout || "")
       .split(/\r?\n/)
@@ -1857,7 +1926,13 @@ const streamResolveWaiters = [];
 async function withStreamResolveSlot(fn, { urgent = false } = {}) {
   const getLimit = () => 1;
   if (activeStreamResolveCount >= getLimit()) {
-    await new Promise((resolve) => streamResolveWaiters.push(resolve));
+    await new Promise((resolve) => {
+      if (urgent) {
+        streamResolveWaiters.unshift(resolve);
+      } else {
+        streamResolveWaiters.push(resolve);
+      }
+    });
   }
   activeStreamResolveCount += 1;
   try {
@@ -1865,7 +1940,7 @@ async function withStreamResolveSlot(fn, { urgent = false } = {}) {
       const waitMs = Math.min(STREAM_START_RESOLVE_GRACE_MS, streamResolveQuietUntil - Date.now());
       if (waitMs > 0) await sleepMs(waitMs);
     }
-    if (playbackMediaSource()) await sleepMs(120);
+    if (!urgent && playbackMediaSource()) await sleepMs(120);
     return await fn();
   } finally {
     activeStreamResolveCount = Math.max(0, activeStreamResolveCount - 1);
@@ -1876,17 +1951,158 @@ async function withStreamResolveSlot(fn, { urgent = false } = {}) {
   }
 }
 
-async function resolvePlayableStream(videoId, { urgent = false } = {}) {
-  return withStreamResolveSlot(async () => {
-    try {
-      await resolveRemoteHlsStreamUrl(videoId);
-      return "hls";
-    } catch {
-      // Coba aliran progresif di bawah.
-    }
-    await resolveRemoteStreamUrl(videoId, { allowAudioOnly: false });
+function getFreshPlayableStreamProtocol(videoId) {
+  const hlsCached = hlsStreamUrlCache.get(hlsStreamCacheKey(videoId));
+  if (hlsCached && Date.now() - hlsCached.at < STREAM_URL_TTL_MS) {
+    return "hls";
+  }
+  const progCached = streamUrlCache.get(streamCacheKey(videoId, "main"));
+  const progExpiresAt = progCached ? (progCached.expiresAt || progCached.at + STREAM_URL_TTL_MS) : 0;
+  if (progCached && Date.now() < progExpiresAt) {
     return "progressive";
+  }
+  return null;
+}
+
+function cacheHlsStreamUrl(key, url) {
+  hlsStreamUrlCache.delete(key);
+  hlsStreamUrlCache.set(key, { at: Date.now(), url });
+  while (hlsStreamUrlCache.size > STREAM_URL_CACHE_MAX) {
+    const oldest = hlsStreamUrlCache.keys().next().value;
+    hlsStreamUrlCache.delete(oldest);
+  }
+}
+
+function cacheMainStreamUrl(key, url) {
+  streamUrlCache.delete(key);
+  streamUrlCache.set(key, {
+    at: Date.now(),
+    expiresAt: computeStreamUrlExpiresAt(url, "main"),
+    url,
+  });
+  while (streamUrlCache.size > STREAM_URL_CACHE_MAX) {
+    const oldest = streamUrlCache.keys().next().value;
+    streamUrlCache.delete(oldest);
+  }
+}
+
+async function resolvePlayableStream(videoId, { urgent = false, forceRefresh = false } = {}) {
+  const hlsKey = hlsStreamCacheKey(videoId);
+  const progKey = streamCacheKey(videoId, "main");
+  if (forceRefresh) {
+    hlsStreamUrlCache.delete(hlsKey);
+    streamUrlCache.delete(progKey);
+  } else {
+    const cachedProtocol = getFreshPlayableStreamProtocol(videoId);
+    if (cachedProtocol) return cachedProtocol;
+    if (playableStreamJobs.has(hlsKey)) return playableStreamJobs.get(hlsKey);
+  }
+
+  const job = withStreamResolveSlot(async () => {
+    if (!forceRefresh) {
+      const cachedProtocol = getFreshPlayableStreamProtocol(videoId);
+      if (cachedProtocol) return cachedProtocol;
+    }
+
+    const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const combinedSelector = `${hlsStreamSelector(getMaxHeight())}/${MAIN_STREAM_FORMAT}`;
+    let lastError = null;
+
+    try {
+      const { stdout } = await execYtDlpP(
+        [
+          ...YTDLP_BASE_ARGS,
+          "--no-playlist",
+          "--extractor-args",
+          "youtube:player_client=web_embedded,web",
+          "-f",
+          combinedSelector,
+          "--print",
+          "%(protocol)s\t%(url)s",
+          videoUrl,
+        ],
+        {
+          maxBuffer: 4 * 1024 * 1024,
+          timeout: 22_000,
+          windowsHide: true,
+          env: ytDlpEnv(),
+          priority: urgent,
+        },
+      );
+      const lines = String(stdout || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const tabLine = lines.find((line) => /\thttps?:\/\//i.test(line));
+      const bareLine = lines.find((line) => /^https?:\/\//i.test(line));
+      if (tabLine || bareLine) {
+        let protocol = "";
+        let streamUrl = "";
+        if (tabLine) {
+          const tabIdx = tabLine.indexOf("\t");
+          protocol = tabLine.slice(0, tabIdx).trim();
+          streamUrl = tabLine.slice(tabIdx + 1).trim();
+        } else {
+          streamUrl = bareLine;
+        }
+        const isHls = /^m3u8/i.test(protocol) || /hls_playlist|\.m3u8/i.test(streamUrl);
+        if (isHls) {
+          cacheHlsStreamUrl(hlsKey, streamUrl);
+          return "hls";
+        }
+        cacheMainStreamUrl(progKey, streamUrl);
+        return "progressive";
+      }
+      lastError = new Error("Aliran lagu tidak tersedia.");
+    } catch (err) {
+      lastError = err;
+    }
+
+    if (!lastError || !PERMANENT_PREPARE_ERROR_RE.test(cleanError(lastError))) {
+      try {
+        const { stdout } = await execYtDlpP(
+          [
+            ...YTDLP_BASE_ARGS,
+            "--no-playlist",
+            "--extractor-args",
+            "youtube:player_client=android_vr",
+            "-f",
+            MAIN_STREAM_FORMAT,
+            "-g",
+            videoUrl,
+          ],
+          {
+            maxBuffer: 4 * 1024 * 1024,
+            timeout: 18_000,
+            windowsHide: true,
+            env: ytDlpEnv(),
+            priority: urgent,
+          },
+        );
+        const streamUrl = String(stdout || "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => /^https?:\/\//i.test(line));
+        if (streamUrl) {
+          cacheMainStreamUrl(progKey, streamUrl);
+          return "progressive";
+        }
+      } catch (err) {
+        lastError = lastError || err;
+      }
+    }
+
+    throw lastError || new Error("Aliran lagu tidak tersedia.");
   }, { urgent });
+
+  if (!forceRefresh) {
+    const tracked = job.finally(() => {
+      if (playableStreamJobs.get(hlsKey) === tracked) playableStreamJobs.delete(hlsKey);
+    });
+    playableStreamJobs.set(hlsKey, tracked);
+    return tracked;
+  }
+  return job;
 }
 
 function waitWithAbort(ms, signal) {
@@ -2845,7 +3061,7 @@ function runTrackedYtDlp(state, args, options) {
       reject(createCancelledDownloadError());
       return;
     }
-    const child = execFile(YTDLP, args, options, (error, stdout, stderr) => {
+    const child = spawnYtDlpFile(args, options, (error, stdout, stderr) => {
       state.children.delete(child);
       if (error) {
         if (stderr) error.stderr = stderr;
@@ -3406,6 +3622,14 @@ function isSlotWithinPrepareWindow(ticketId, slotNo) {
 
 function pumpDeferredSlotPreparations() {
   const upcoming = getUpcomingQueueSlots(getStreamResolveLookahead());
+  if (
+    upcoming[0]?.slot &&
+    upcoming[0].slot.status === "preparing" &&
+    !upcoming[0].slot.streamDeferred &&
+    upcoming[0].slot.prepareToken
+  ) {
+    return;
+  }
   for (const { ticket, slot } of upcoming) {
     if (
       slot.status === "preparing" &&
@@ -3436,7 +3660,7 @@ async function prepareNewSlot(
   ticketId,
   slotNo,
   videoId,
-  { token = null, retryCount = 0, forceStream = false } = {},
+  { token = null, retryCount = 0, forceStream = false, deferStream = false } = {},
 ) {
   const ticket = findTicket(ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === slotNo);
@@ -3445,29 +3669,40 @@ async function prepareNewSlot(
   const activeToken = token || crypto.randomUUID();
   if (token && !prepareStillActive(ticketId, slotNo, activeToken)) return;
   slot.prepareToken = activeToken;
-  slot.streamDeferred = false;
+  slot.streamDeferred = Boolean(deferStream);
+
+  const isUrgentNow = () =>
+    (!state.current && !state.intro) ||
+    (state.intro?.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo));
 
   try {
     let file = findUsableCacheFile(videoId);
     let streamMode = false;
     let streamProtocol = null;
+    let streamError = null;
     const hasExistingMeta =
       slot.videoId === videoId &&
       Boolean(slot.title) &&
       slot.title !== "Menyiapkan..." &&
       Number(slot.duration) > 0;
-    const shouldResolveNow = forceStream || isSlotWithinPrepareWindow(ticketId, slotNo);
+    const shouldResolveNow = !deferStream && (forceStream || isSlotWithinPrepareWindow(ticketId, slotNo));
+    const isUrgent = isUrgentNow();
     const metaPromise = hasExistingMeta
       ? Promise.resolve({
           videoId: slot.videoId,
           title: slot.title,
           duration: Number(slot.duration),
           thumbnail: slot.thumbnail || "",
+          loudnessDb: parseLoudnessDb(slot.loudnessDb),
         })
-      : resolveMetadata(videoId);
-    const isUrgent = !state.current && !state.intro;
+      : resolveMetadata(videoId, { maxSeconds: getMaxSongSeconds(), urgent: isUrgent });
     const streamPromise =
-      !file && shouldResolveNow ? resolvePlayableStream(videoId, { urgent: isUrgent }).catch(() => null) : null;
+      !file && shouldResolveNow
+        ? resolvePlayableStream(videoId, { urgent: isUrgent }).catch((err) => {
+            streamError = err;
+            return null;
+          })
+        : null;
 
     const meta = await metaPromise;
     if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
@@ -3475,12 +3710,17 @@ async function prepareNewSlot(
     slot.title = meta.title;
     slot.duration = meta.duration;
     slot.thumbnail = meta.thumbnail;
+    slot.loudnessDb = parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(slot.loudnessDb);
     saveState();
     broadcast();
+    if (!state.current && !state.intro && !slot.streamDeferred && !deferStream) {
+      scheduleAdvance(0);
+    }
 
     file = findUsableCacheFile(meta.videoId) || file;
     if (!file) {
-      const inWindowNow = forceStream || shouldResolveNow || isSlotWithinPrepareWindow(ticketId, slotNo);
+      const inWindowNow =
+        !deferStream && (forceStream || shouldResolveNow || isSlotWithinPrepareWindow(ticketId, slotNo));
       if (!inWindowNow) {
         slot.streamDeferred = true;
         slot.prepareToken = null;
@@ -3498,12 +3738,42 @@ async function prepareNewSlot(
     }
     if (!file && !streamMode && meta.videoId && (!streamPromise || meta.videoId !== videoId)) {
       try {
-        streamProtocol = await resolvePlayableStream(meta.videoId, { urgent: !state.current && !state.intro });
+        streamProtocol = await resolvePlayableStream(meta.videoId, { urgent: isUrgentNow() });
         streamMode = true;
-      } catch {
+        streamError = null;
+      } catch (err) {
+        streamError = err;
         streamMode = false;
       }
       if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
+    }
+    if (!file && !streamMode) {
+      if (streamError && PERMANENT_PREPARE_ERROR_RE.test(cleanError(streamError))) {
+        throw streamError;
+      }
+      if (streamError && isTransientPrepareError(streamError)) {
+        logEvent("slot.stream_retry", {
+          ticketId,
+          number: ticket.number,
+          slotNo,
+          error: cleanError(streamError),
+        });
+        await sleepMs(600);
+        if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
+        try {
+          streamProtocol = await resolvePlayableStream(meta.videoId, {
+            urgent: isUrgentNow(),
+            forceRefresh: true,
+          });
+          streamMode = Boolean(streamProtocol);
+          streamError = null;
+        } catch (retryErr) {
+          if (retryErr && typeof retryErr === "object") {
+            retryErr.streamRetryExhausted = true;
+          }
+          throw retryErr;
+        }
+      }
     }
     if (!file && !streamMode) {
       file = await ensureDownload(meta.videoId);
@@ -3516,6 +3786,7 @@ async function prepareNewSlot(
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
+      loudnessDb: parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(slot.loudnessDb),
       file: file || null,
       streamProtocol: file ? null : streamProtocol,
       streamDeferred: false,
@@ -3523,6 +3794,24 @@ async function prepareNewSlot(
       error: null,
       prepareToken: null,
     });
+    if (slot.loudnessDb === null) {
+      ensureVideoLoudness(meta.videoId, (db) => {
+        const curTicket = findTicket(ticketId);
+        const curSlot = curTicket?.slots.find((item) => item.slotNo === slotNo);
+        if (!curSlot || curSlot.videoId !== meta.videoId || curSlot.status === "removed") return;
+        if (["done", "no_show", "void"].includes(curTicket.status)) return;
+        if (parseLoudnessDb(curSlot.loudnessDb) === db) return;
+        curSlot.loudnessDb = db;
+        saveState();
+        broadcast();
+      });
+    }
+    if (state.intro && state.intro.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo)) {
+      state.intro.source = file ? "file" : "stream";
+      if (!file && streamProtocol !== "progressive") {
+        void prewarmHlsVideo(meta.videoId);
+      }
+    }
     logEvent("slot.ready", {
       ticketId,
       number: ticket.number,
@@ -3532,11 +3821,14 @@ async function prepareNewSlot(
     });
     saveState();
     broadcast();
+    if (!state.current && !state.intro && slot.introCompleted) {
+      scheduleAdvance(0);
+    }
     triggerPostPrepScheduling();
     if (streamMode) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
-    if (retryCount < 1 && isTransientPrepareError(error)) {
+    if (retryCount < 1 && !error?.streamRetryExhausted && isTransientPrepareError(error)) {
       logEvent("slot.retry", {
         ticketId,
         number: ticket.number,
@@ -3549,12 +3841,18 @@ async function prepareNewSlot(
         token: activeToken,
         retryCount: retryCount + 1,
         forceStream,
+        deferStream,
       });
     }
     slot.status = "failed";
     slot.streamDeferred = false;
+    slot.introCompleted = false;
     slot.error = cleanError(error);
     slot.prepareToken = null;
+    if (state.intro && state.intro.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo)) {
+      clearIntro();
+      if (ticket.status === "playing") ticket.status = "waiting";
+    }
     logEvent("slot.failed", {
       ticketId,
       number: ticket.number,
@@ -3572,18 +3870,30 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
   const slot = findSlot(ticketId, slotNo);
   if (!ticket || !slot || !replacementStillActive(ticketId, slotNo, token)) return;
 
+  const isUrgentNow = () =>
+    (!state.current && !state.intro) ||
+    (state.intro?.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo));
+
   try {
     let file = findUsableCacheFile(videoId);
     let streamMode = false;
     let streamProtocol = null;
-    const metaPromise = resolveMetadata(videoId);
-    const streamPromise = !file ? resolvePlayableStream(videoId).catch(() => null) : null;
+    let streamError = null;
+    const isUrgent = isUrgentNow();
+    const metaPromise = resolveMetadata(videoId, { maxSeconds: getMaxSongSeconds(), urgent: isUrgent });
+    const streamPromise = !file
+      ? resolvePlayableStream(videoId, { urgent: isUrgent }).catch((err) => {
+          streamError = err;
+          return null;
+        })
+      : null;
 
     const meta = await metaPromise;
     if (!replacementStillActive(ticketId, slotNo, token)) return;
     slot.pending.title = meta.title;
     slot.pending.duration = meta.duration;
     slot.pending.thumbnail = meta.thumbnail;
+    slot.pending.loudnessDb = parseLoudnessDb(meta.loudnessDb);
     saveState();
     broadcast();
 
@@ -3595,12 +3905,42 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
     }
     if (!file && !streamMode && meta.videoId && meta.videoId !== videoId) {
       try {
-        streamProtocol = await resolvePlayableStream(meta.videoId);
+        streamProtocol = await resolvePlayableStream(meta.videoId, { urgent: isUrgentNow() });
         streamMode = true;
-      } catch {
+        streamError = null;
+      } catch (err) {
+        streamError = err;
         streamMode = false;
       }
       if (!replacementStillActive(ticketId, slotNo, token)) return;
+    }
+    if (!file && !streamMode) {
+      if (streamError && PERMANENT_PREPARE_ERROR_RE.test(cleanError(streamError))) {
+        throw streamError;
+      }
+      if (streamError && isTransientPrepareError(streamError)) {
+        logEvent("slot.replace_stream_retry", {
+          ticketId,
+          number: ticket.number,
+          slotNo,
+          error: cleanError(streamError),
+        });
+        await sleepMs(600);
+        if (!replacementStillActive(ticketId, slotNo, token)) return;
+        try {
+          streamProtocol = await resolvePlayableStream(meta.videoId, {
+            urgent: isUrgentNow(),
+            forceRefresh: true,
+          });
+          streamMode = Boolean(streamProtocol);
+          streamError = null;
+        } catch (retryErr) {
+          if (retryErr && typeof retryErr === "object") {
+            retryErr.streamRetryExhausted = true;
+          }
+          throw retryErr;
+        }
+      }
     }
     if (!file && !streamMode) {
       file = await ensureDownload(meta.videoId);
@@ -3617,6 +3957,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       title: meta.title,
       duration: meta.duration,
       thumbnail: meta.thumbnail,
+      loudnessDb: parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(slot.pending?.loudnessDb),
       file: file || null,
       streamProtocol: file ? null : streamProtocol,
       streamDeferred: false,
@@ -3626,6 +3967,18 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       pending: null,
       prepareToken: null,
     });
+    if (slot.loudnessDb === null) {
+      ensureVideoLoudness(meta.videoId, (db) => {
+        const curTicket = findTicket(ticketId);
+        const curSlot = curTicket?.slots.find((item) => item.slotNo === slotNo);
+        if (!curSlot || curSlot.videoId !== meta.videoId || curSlot.status === "removed") return;
+        if (["done", "no_show", "void"].includes(curTicket.status)) return;
+        if (parseLoudnessDb(curSlot.loudnessDb) === db) return;
+        curSlot.loudnessDb = db;
+        saveState();
+        broadcast();
+      });
+    }
     if (isCurrent) {
       const startedAt = nowIso();
       slot.startedAt = startedAt;
@@ -3658,7 +4011,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
     if (streamMode && !isCurrent) scheduleSlotCacheDownload(ticketId, slotNo, meta.videoId);
   } catch (error) {
     if (!replacementStillActive(ticketId, slotNo, token)) return;
-    if (retryCount < 1 && isTransientPrepareError(error)) {
+    if (retryCount < 1 && !error?.streamRetryExhausted && isTransientPrepareError(error)) {
       logEvent("slot.replace_retry", {
         ticketId,
         number: ticket.number,
@@ -3783,6 +4136,7 @@ function currentView() {
     duration: slot.duration,
     videoId: slot.videoId,
     thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
+    loudnessDb: parseLoudnessDb(slot.loudnessDb) ?? parseLoudnessDb(metadataCache.get(slot.videoId)?.loudnessDb),
     mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}${retryCount > 0 ? `&refresh=1&r=${retryCount}` : ""}`,
     hlsUrl:
       source === "stream" && !forceProgressive && slot.streamProtocol !== "progressive"
@@ -3898,6 +4252,7 @@ function bgmView() {
           title: track.title,
           duration: track.duration,
           thumbnail: track.thumbnail || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : ""),
+          loudnessDb: parseLoudnessDb(track.loudnessDb) ?? parseLoudnessDb(metadataCache.get(track.videoId)?.loudnessDb),
           mediaUrl: `/bgm/media/${encodeURIComponent(track.id)}?v=${encodeURIComponent(track.videoId)}`,
           streaming: Boolean(track.streaming && !isUsableBgmFile(track.file)),
         }
@@ -3936,8 +4291,19 @@ async function prepareBgmTrack(trackId, videoId) {
     track.title = meta.title;
     track.duration = meta.duration;
     track.thumbnail = meta.thumbnail;
+    track.loudnessDb = parseLoudnessDb(meta.loudnessDb) ?? parseLoudnessDb(track.loudnessDb);
     saveState();
     broadcast();
+    if (track.loudnessDb === null) {
+      ensureVideoLoudness(meta.videoId, (db) => {
+        const still = findBgmTrack(trackId);
+        if (!still || still.videoId !== meta.videoId) return;
+        if (parseLoudnessDb(still.loudnessDb) === db) return;
+        still.loudnessDb = db;
+        saveState();
+        broadcast();
+      });
+    }
 
     const localFile = findUsableBgmCacheFile(meta.videoId);
     if (localFile) {
@@ -3992,7 +4358,9 @@ function needsBgmStreamWarm(videoId) {
 
 async function prewarmBgmStreams({ includeNext = true } = {}) {
   if (bgmPrewarmRunning) return;
-  if (state.current && state.current.source === "stream") return;
+  if (hasPreparingQueueWork() || Boolean(state.intro) || (state.current && state.current.source === "stream")) {
+    return;
+  }
   const bgm = ensureBgm();
   const ready = getReadyBgmTracks();
   if (!ready.length) return;
@@ -4013,7 +4381,9 @@ async function prewarmBgmStreams({ includeNext = true } = {}) {
   bgmPrewarmRunning = true;
   try {
     for (const track of toWarm) {
-      if (state.current && state.current.source === "stream") break;
+      if (hasPreparingQueueWork() || Boolean(state.intro) || (state.current && state.current.source === "stream")) {
+        break;
+      }
       await resolveRemoteStreamUrl(track.videoId, { profile: "bgm" }).catch(() => {});
     }
   } finally {
@@ -4619,11 +4989,11 @@ function findNext() {
     for (const slot of slots) {
       if (slot.status === "playing") continue;
       if (slot.status === "ready") {
-        if (slot.pending) return { wait: true, ticket };
+        if (slot.pending) return { wait: true, ticket, slot };
         return { ticket, slot };
       }
       if (slot.status === "preparing" || slot.pending) {
-        return { wait: true, ticket };
+        return { wait: true, ticket, slot };
       }
     }
 
@@ -4641,6 +5011,7 @@ function findNext() {
 }
 
 let advanceTimer = null;
+let advanceScheduledAt = 0;
 let advanceDeadline = 0;
 let introTimer = null;
 let lastStageTicketId = null;
@@ -4652,6 +5023,7 @@ function introView() {
   if (!ticket || !slot) return null;
   const songNumber =
     visibleTicketSlots(ticket).findIndex((item) => item.slotNo === slot.slotNo) + 1 || slot.slotNo;
+  const isReady = slot.status === "ready";
   const source = resolvePlaybackSource(state.intro, slot);
   return {
     ticketId: ticket.id,
@@ -4662,11 +5034,14 @@ function introView() {
     title: slot.title,
     duration: slot.duration,
     thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
-    mediaUrl: `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`,
+    mediaUrl: isReady
+      ? `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`
+      : null,
     hlsUrl:
-      source === "stream" && slot.streamProtocol !== "progressive"
+      isReady && source === "stream" && slot.streamProtocol !== "progressive"
         ? hlsManifestUrlFor(ticket.id, slot.slotNo, slot.videoId)
         : null,
+    preparing: !isReady,
     sameTicket: Boolean(state.intro.sameTicket),
     totalSec: state.intro.totalSec,
     remainingMs: Math.max(0, Number(state.intro.endsAt) - Date.now()),
@@ -4727,7 +5102,7 @@ function startIntro(ticket, slot, totalSec) {
   };
   if (source === "stream") {
     cancelDownload(slot.videoId);
-    if (slot.streamProtocol !== "progressive") {
+    if (slot.status === "ready" && slot.streamProtocol !== "progressive") {
       void prewarmHlsVideo(slot.videoId);
     }
   }
@@ -4752,19 +5127,41 @@ function startIntro(ticket, slot, totalSec) {
       return;
     }
     if (nextTicket && nextSlot && nextTicket.status === "playing" && nextSlot.status === "ready") {
-      startSlot(nextTicket, nextSlot, { source: intro.source });
+      nextSlot.introCompleted = false;
+      startSlot(nextTicket, nextSlot, { source: resolvePlaybackSource(intro, nextSlot) });
       return;
+    }
+    if (nextTicket && nextSlot && nextSlot.status === "preparing") {
+      nextSlot.introCompleted = true;
+      if (nextTicket.status === "playing") nextTicket.status = "waiting";
+      saveState();
+      broadcast();
+      scheduleAdvance(250);
+      return;
+    }
+    if (nextTicket && nextTicket.status === "playing") {
+      nextTicket.status = "waiting";
+      saveState();
+      broadcast();
     }
     scheduleAdvance(0);
   }, totalSec * 1000);
 }
 
 function scheduleAdvance(delay = 0) {
-  if (advanceTimer) return;
+  const safeDelay = Math.max(0, delay);
+  const targetAt = Date.now() + safeDelay;
+  if (advanceTimer) {
+    if (targetAt >= advanceScheduledAt) return;
+    clearTimeout(advanceTimer);
+    advanceTimer = null;
+  }
+  advanceScheduledAt = targetAt;
   advanceTimer = setTimeout(() => {
     advanceTimer = null;
+    advanceScheduledAt = 0;
     advance();
-  }, Math.max(0, delay));
+  }, safeDelay);
 }
 
 function advance({ immediate = false } = {}) {
@@ -4783,6 +5180,24 @@ function advance({ immediate = false } = {}) {
     return;
   }
   if (next.wait) {
+    const waitingSlot = next.slot;
+    const hasMeta =
+      waitingSlot &&
+      waitingSlot.status === "preparing" &&
+      !waitingSlot.streamDeferred &&
+      !waitingSlot.pending &&
+      !waitingSlot.introCompleted &&
+      Boolean(waitingSlot.title) &&
+      waitingSlot.title !== "Menyiapkan..." &&
+      Number(waitingSlot.duration) > 0;
+    if (!immediate && hasMeta) {
+      const introSec = getIntroSeconds(next.ticket.id);
+      if (introSec > 0) {
+        advanceDeadline = 0;
+        startIntro(next.ticket, waitingSlot, introSec);
+        return;
+      }
+    }
     pumpDeferredSlotPreparations();
     if (!advanceDeadline) {
       advanceDeadline = Date.now() + 120_000;
@@ -4790,7 +5205,7 @@ function advance({ immediate = false } = {}) {
       broadcast();
     }
     if (Date.now() < advanceDeadline) {
-      scheduleAdvance(1000);
+      scheduleAdvance(hasMeta || waitingSlot?.introCompleted ? 250 : 1000);
       return;
     }
     advanceDeadline = 0;
@@ -4803,7 +5218,8 @@ function advance({ immediate = false } = {}) {
     return;
   }
   advanceDeadline = 0;
-  const introSec = immediate ? 0 : getIntroSeconds(next.ticket.id);
+  const introSec = immediate || next.slot.introCompleted ? 0 : getIntroSeconds(next.ticket.id);
+  next.slot.introCompleted = false;
   if (introSec > 0) {
     startIntro(next.ticket, next.slot, introSec);
     return;
@@ -4852,6 +5268,20 @@ function startSlot(ticket, slot, { source } = {}) {
   standbyHlsQuietUntil = 0;
   removeQueuedSlotCacheDownload(ticket.id, slot.slotNo);
   touchCacheFile(slot.file);
+  if (parseLoudnessDb(slot.loudnessDb) === null && slot.videoId) {
+    const startedTicketId = ticket.id;
+    const startedSlotNo = slot.slotNo;
+    const startedVideoId = slot.videoId;
+    ensureVideoLoudness(startedVideoId, (db) => {
+      const curTicket = findTicket(startedTicketId);
+      const curSlot = curTicket?.slots.find((item) => item.slotNo === startedSlotNo);
+      if (!curSlot || curSlot.videoId !== startedVideoId || curSlot.status === "removed") return;
+      if (parseLoudnessDb(curSlot.loudnessDb) === db) return;
+      curSlot.loudnessDb = db;
+      saveState();
+      broadcast();
+    });
+  }
   logEvent("slot.started", {
     ticketId: ticket.id,
     number: ticket.number,
@@ -5922,6 +6352,7 @@ async function handleRequest(request, response) {
       ((method === "GET" && ["/api/state", "/api/search", "/api/suggest", "/api/config"].includes(pathname)) ||
         (method === "GET" && /^\/api\/preview\/[A-Za-z0-9_-]{11}$/.test(pathname)) ||
         (method === "GET" && pathname === "/api/events" && url.searchParams.get("role") === "customer") ||
+        (method === "POST" && pathname === "/api/prewarm") ||
         (method === "POST" && pathname === "/api/tickets") ||
         (method === "POST" && /^\/api\/tickets\/[^/]+\/slots\/[^/]+\/replace$/.test(pathname)));
 
@@ -6065,6 +6496,60 @@ async function handleRequest(request, response) {
     return;
   }
 
+  if (method === "POST" && pathname === "/api/prewarm") {
+    const body = await readJsonBody(request);
+    const videoId = parseYouTubeId(body?.videoId || "");
+    if (!videoId) {
+      return sendJson(response, 400, { ok: false, error: "ID video tidak valid." });
+    }
+    const cachedProtocol = getFreshPlayableStreamProtocol(videoId);
+    const metaCached = metadataCache.get(videoId);
+    const hasFreshMeta = Boolean(metaCached && Date.now() - metaCached.at < METADATA_TTL_MS);
+    if (hasFreshMeta && (cachedProtocol || findUsableCacheFile(videoId))) {
+      return sendJson(response, 200, { ok: true, skipped: "cached" });
+    }
+    const now = Date.now();
+    if (now - lastSpeculativePrewarmAt < 1500) {
+      return sendJson(response, 200, { ok: true, skipped: "cooldown" });
+    }
+    if (activeSpeculativePrewarmId) {
+      return sendJson(response, 200, { ok: true, skipped: "in_flight" });
+    }
+    if (
+      activeYtDlpProcs > 0 ||
+      activeStreamResolveCount > 0 ||
+      hasPreparingQueueWork() ||
+      Boolean(state.intro)
+    ) {
+      return sendJson(response, 200, { ok: true, skipped: "busy" });
+    }
+    if (os.freemem() < LOW_FREE_MEM_BYTES) {
+      return sendJson(response, 200, { ok: true, skipped: "low_mem" });
+    }
+    activeSpeculativePrewarmId = videoId;
+    lastSpeculativePrewarmAt = now;
+    void (async () => {
+      try {
+        const tasks = [];
+        if (!hasFreshMeta) {
+          tasks.push(resolveMetadata(videoId).catch(() => null));
+        }
+        if (
+          !getFreshPlayableStreamProtocol(videoId) &&
+          !findUsableCacheFile(videoId) &&
+          !hasPreparingQueueWork() &&
+          !state.intro
+        ) {
+          tasks.push(resolvePlayableStream(videoId, { urgent: false }).catch(() => null));
+        }
+        if (tasks.length) await Promise.allSettled(tasks);
+      } finally {
+        if (activeSpeculativePrewarmId === videoId) activeSpeculativePrewarmId = "";
+      }
+    })();
+    return sendJson(response, 202, { ok: true, started: true });
+  }
+
   if (method === "POST" && pathname === "/api/tickets") {
     const body = await readJsonBody(request);
     const label = String(body?.label || "").trim().replace(/\s+/g, " ").slice(0, 60);
@@ -6115,20 +6600,27 @@ async function handleRequest(request, response) {
       recapCycle: getTableCycle(ticketLabel),
       status: "waiting",
       createdAt: nowIso(),
-      slots: ids.map((videoId, index) => ({
-        id: `sl_${crypto.randomUUID().slice(0, 8)}`,
-        slotNo: index + 1,
-        videoId,
-        url: `https://www.youtube.com/watch?v=${videoId}`,
-        title: "Menyiapkan...",
-        duration: 0,
-        thumbnail: "",
-        file: null,
-        status: "preparing",
-        streamDeferred: false,
-        error: null,
-        pending: null,
-      })),
+      slots: ids.map((videoId, index) => {
+        const cachedMeta = metadataCache.get(videoId);
+        const freshMeta =
+          cachedMeta && Date.now() - cachedMeta.at < METADATA_TTL_MS ? cachedMeta : null;
+        return {
+          id: `sl_${crypto.randomUUID().slice(0, 8)}`,
+          slotNo: index + 1,
+          videoId,
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          title: freshMeta ? freshMeta.title : "Menyiapkan...",
+          duration: freshMeta ? freshMeta.duration : 0,
+          thumbnail: freshMeta ? freshMeta.thumbnail : "",
+          loudnessDb: parseLoudnessDb(freshMeta?.loudnessDb),
+          file: null,
+          status: "preparing",
+          streamDeferred: false,
+          introCompleted: false,
+          error: null,
+          pending: null,
+        };
+      }),
     };
 
     state.tickets.push(ticket);
@@ -6141,9 +6633,22 @@ async function handleRequest(request, response) {
     saveState();
     broadcast();
 
-    for (const slot of ticket.slots) {
-      void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId);
-    }
+    const idleStage =
+      !state.current &&
+      !state.intro &&
+      activeTicketsInQueueOrder()[0]?.id === ticket.id;
+    ticket.slots.forEach((slot, index) => {
+      if (idleStage) {
+        if (index === 0) {
+          void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId, { forceStream: true });
+        } else {
+          void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId, { deferStream: true });
+        }
+      } else {
+        void prepareNewSlot(ticket.id, slot.slotNo, slot.videoId);
+      }
+    });
+    if (idleStage) scheduleAdvance(0);
 
     return sendJson(response, 201, {
       ticket: ticketView(ticket),
@@ -6185,6 +6690,7 @@ async function handleRequest(request, response) {
     }
 
     // Batalkan persiapan lagu awal yang masih berjalan; pengganti mengambil alih slot.
+    slot.introCompleted = false;
     if (slot.status === "preparing") {
       slot.prepareToken = null;
       slot.streamDeferred = false;
@@ -6252,6 +6758,7 @@ async function handleRequest(request, response) {
     slot.file = null;
     slot.streamProtocol = null;
     slot.streamDeferred = false;
+    slot.introCompleted = false;
     slot.prepareToken = null;
     logEvent("slot.retry", {
       ticketId: ticket.id,
@@ -6317,8 +6824,26 @@ async function handleRequest(request, response) {
     const ticket = findTicket(intro.ticketId);
     const slot = ticket?.slots.find((item) => item.slotNo === intro.slotNo);
     if (ticket && slot && ticket.status === "playing" && slot.status === "ready") {
-      startSlot(ticket, slot, { source: intro.source });
+      slot.introCompleted = false;
+      startSlot(ticket, slot, { source: resolvePlaybackSource(intro, slot) });
       return sendJson(response, 200, { ok: true, current: currentView() });
+    }
+    if (ticket && slot && slot.status === "preparing") {
+      slot.introCompleted = true;
+      if (ticket.status === "playing") ticket.status = "waiting";
+      saveState();
+      broadcast();
+      scheduleAdvance(0);
+      return sendJson(response, 202, {
+        ok: true,
+        waiting: true,
+        message: "Menyiapkan aliran lagu, segera diputar otomatis.",
+      });
+    }
+    if (ticket && ticket.status === "playing") {
+      ticket.status = "waiting";
+      saveState();
+      broadcast();
     }
     scheduleAdvance(0);
     return sendJson(response, 200, { ok: true, current: currentView() });
@@ -6659,12 +7184,22 @@ async function handleRequest(request, response) {
 
   if (method === "POST" && pathname === "/api/play/volume") {
     const body = await readJsonBody(request);
-    const volume = Number(body?.volume);
+    const hasVolume = body?.volume !== undefined && body?.volume !== null && body?.volume !== "";
+    const volume = hasVolume ? Number(body.volume) : NaN;
     if (Number.isFinite(volume)) {
-      state.settings.volume = Math.max(0, Math.min(100, Math.round(volume)));
+      const nextVolume = Math.max(0, Math.min(100, Math.round(volume)));
+      state.settings.volume = nextVolume;
+      if (nextVolume > 0) lastAudibleVolume = nextVolume;
     }
     if (typeof body?.muted === "boolean") {
       state.settings.muted = body.muted;
+      if (
+        body.muted === false &&
+        !Number.isFinite(volume) &&
+        (Number(state.settings.volume) || 0) <= 0
+      ) {
+        state.settings.volume = Math.max(10, Math.min(100, lastAudibleVolume || 50));
+      }
     }
     saveState();
     broadcastPlayback();
