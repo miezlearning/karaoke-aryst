@@ -7849,9 +7849,11 @@ async function handleRequest(request, response) {
       }
     }
     let bgCacheChanged = false;
+    let cacheLimitChanged = false;
     if (body?.cacheLimitMb !== undefined) {
       const limitMb = Number(body.cacheLimitMb);
       if (CACHE_LIMIT_PRESETS.has(limitMb)) {
+        cacheLimitChanged = state.settings.cacheLimitMb !== limitMb;
         state.settings.cacheLimitMb = limitMb;
       }
     }
@@ -7860,7 +7862,7 @@ async function handleRequest(request, response) {
       state.settings.backgroundCacheEnabled = body.backgroundCacheEnabled;
     }
     state.settings.settingsVersion = 2;
-    pruneCache();
+    if (cacheLimitChanged) pruneCache();
     saveState();
     broadcast();
     if (bgCacheChanged) applyBackgroundCachePolicy();
