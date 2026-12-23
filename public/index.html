@@ -475,6 +475,119 @@
                     </div>
                   </div>
                 </div>
+                <div class="settings-row">
+                  <div class="settings-copy">
+                    <strong>Latar Transisi Antrian</strong>
+                    <p class="muted settings-desc" id="intro-bg-desc">
+                      Latar gelap polos saat hitung mundur pergantian lagu dan antrian
+                    </p>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="Latar Transisi Antrian">
+                    <button class="seg-btn" type="button" data-intro-bg-mode="default">Polos</button>
+                    <button class="seg-btn" type="button" data-intro-bg-mode="stage">Panggung</button>
+                    <button class="seg-btn" type="button" data-intro-bg-mode="thumbnail">Sampul Lagu</button>
+                    <button class="seg-btn" type="button" data-intro-bg-mode="custom">Kustom</button>
+                  </div>
+                  <div id="intro-bg-box" class="intro-custom-box intro-bg-box" hidden>
+                    <div id="intro-bg-preview" class="intro-bg-preview" data-dim="medium">
+                      <img id="intro-bg-preview-img" class="intro-bg-preview-media" alt="" decoding="async" hidden />
+                      <video id="intro-bg-preview-video" class="intro-bg-preview-media" muted loop playsinline preload="metadata" hidden></video>
+                      <div class="intro-bg-preview-scrim" aria-hidden="true"></div>
+                      <div id="intro-bg-preview-stage" class="intro-bg-preview-stage" aria-hidden="true">
+                        <span class="intro-bg-preview-kicker">Antrian Berikutnya</span>
+                        <span class="intro-bg-preview-num">004</span>
+                        <span class="intro-bg-preview-label">Meja 3</span>
+                        <span class="intro-bg-preview-title">Judul Lagu Berikutnya</span>
+                      </div>
+                      <div id="intro-bg-preview-empty" class="intro-bg-preview-empty" hidden>
+                        <strong>Belum ada file latar</strong>
+                        <span>Pilih gambar atau video dari perangkat ini</span>
+                      </div>
+                    </div>
+                    <div class="intro-bg-preview-bar">
+                      <span id="intro-bg-framing-meta" class="muted intro-bg-framing-meta">Penuh · Zoom 100% · Gelap 72%</span>
+                      <button class="btn surface small" type="button" id="intro-bg-edit-btn" hidden>Atur Bingkai &amp; Efek</button>
+                    </div>
+                    <div id="intro-bg-upload-row" class="intro-bg-upload-row" hidden>
+                      <input type="file" id="intro-bg-file-input" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" hidden />
+                      <p id="intro-bg-file-meta" class="muted intro-bg-file-meta">Format: JPG, PNG, WebP, MP4, WebM (maks. 15 MB)</p>
+                      <p id="intro-bg-error" class="auth-error intro-bg-error" role="alert" hidden></p>
+                      <div class="intro-bg-actions">
+                        <button class="btn primary small" type="button" id="intro-bg-upload-btn">Unggah Gambar / Video</button>
+                        <button class="btn ghost small" type="button" id="intro-bg-delete-btn" hidden>Hapus Latar</button>
+                      </div>
+                    </div>
+                    <div id="intro-bg-dim-row" class="intro-bg-dim-row">
+                      <div class="intro-custom-label">
+                        <span>Kegelapan Latar</span>
+                        <small class="muted">Menjaga nomor antrian tetap jelas terbaca di TV</small>
+                      </div>
+                      <div class="seg-group" role="group" aria-label="Kegelapan Latar Transisi">
+                        <button class="seg-btn" type="button" data-intro-bg-dim="light">Cerah</button>
+                        <button class="seg-btn" type="button" data-intro-bg-dim="medium">Normal</button>
+                        <button class="seg-btn" type="button" data-intro-bg-dim="dark">Redup</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="settings-row">
+                  <div class="settings-copy">
+                    <strong>Latar Layar Siaga</strong>
+                    <p class="muted settings-desc" id="idle-bg-desc">
+                      Foto panggung studio bawaan saat layar TV sedang tidak memutar lagu
+                    </p>
+                  </div>
+                  <div class="seg-group" role="group" aria-label="Latar Layar Siaga">
+                    <button class="seg-btn" type="button" data-idle-bg-mode="default">Panggung</button>
+                    <button class="seg-btn" type="button" data-idle-bg-mode="plain">Polos</button>
+                    <button class="seg-btn" type="button" data-idle-bg-mode="same">Ikuti Transisi</button>
+                    <button class="seg-btn" type="button" data-idle-bg-mode="custom">Kustom</button>
+                  </div>
+                  <div id="idle-bg-box" class="intro-custom-box intro-bg-box">
+                    <div id="idle-bg-preview" class="intro-bg-preview idle-bg-preview" data-dim="medium">
+                      <img id="idle-bg-preview-img" class="intro-bg-preview-media" alt="" decoding="async" hidden />
+                      <video id="idle-bg-preview-video" class="intro-bg-preview-media" muted loop playsinline preload="metadata" hidden></video>
+                      <div class="idle-bg-preview-scrim" aria-hidden="true"></div>
+                      <div id="idle-bg-preview-stage" class="idle-bg-preview-stage" aria-hidden="true">
+                        <div class="idle-preview-left">
+                          <span class="idle-preview-brand">Karist</span>
+                          <span class="idle-preview-clock">20:45</span>
+                          <span class="idle-preview-title">Silakan Pilih Lagu</span>
+                          <span class="idle-preview-sub">Sebutkan judul &amp; meja ke operator</span>
+                        </div>
+                        <span class="idle-preview-vinyl" aria-hidden="true"></span>
+                      </div>
+                      <div id="idle-bg-preview-empty" class="intro-bg-preview-empty" hidden>
+                        <strong id="idle-bg-empty-title">Belum ada file latar</strong>
+                        <span id="idle-bg-empty-sub">Pilih gambar atau video dari perangkat ini</span>
+                      </div>
+                    </div>
+                    <div class="intro-bg-preview-bar">
+                      <span id="idle-bg-framing-meta" class="muted intro-bg-framing-meta">Penuh · Zoom 100% · Gelap 72%</span>
+                      <button class="btn surface small" type="button" id="idle-bg-edit-btn">Atur Bingkai &amp; Efek</button>
+                    </div>
+                    <div id="idle-bg-upload-row" class="intro-bg-upload-row" hidden>
+                      <input type="file" id="idle-bg-file-input" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" hidden />
+                      <p id="idle-bg-file-meta" class="muted intro-bg-file-meta">Format: JPG, PNG, WebP, MP4, WebM (maks. 15 MB)</p>
+                      <p id="idle-bg-error" class="auth-error intro-bg-error" role="alert" hidden></p>
+                      <div class="intro-bg-actions">
+                        <button class="btn primary small" type="button" id="idle-bg-upload-btn">Unggah Gambar / Video</button>
+                        <button class="btn ghost small" type="button" id="idle-bg-delete-btn" hidden>Hapus Latar</button>
+                      </div>
+                    </div>
+                    <div id="idle-bg-dim-row" class="intro-bg-dim-row">
+                      <div class="intro-custom-label">
+                        <span>Kegelapan Latar</span>
+                        <small class="muted">Menjaga jam dan antrian tetap jelas terbaca di TV</small>
+                      </div>
+                      <div class="seg-group" role="group" aria-label="Kegelapan Latar Layar Siaga">
+                        <button class="seg-btn" type="button" data-idle-bg-dim="light">Cerah</button>
+                        <button class="seg-btn" type="button" data-idle-bg-dim="medium">Normal</button>
+                        <button class="seg-btn" type="button" data-idle-bg-dim="dark">Redup</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <div class="settings-row settings-row-inline">
                   <div class="settings-copy">
                     <strong>Bel Panggil Otomatis</strong>
@@ -938,6 +1051,146 @@
       </div>
       <div class="dialog-actions">
         <button class="btn ghost" type="button" id="bgm-close">Tutup</button>
+      </div>
+    </dialog>
+
+    <dialog id="intro-bg-editor-dialog" class="intro-bg-editor-dialog" aria-labelledby="intro-bg-editor-title">
+      <div class="dialog-body intro-bg-editor-body">
+        <div class="search-dialog-head">
+          <h2 id="intro-bg-editor-title">Atur Latar Transisi</h2>
+          <div id="intro-bg-overlay-toggle" class="seg-group intro-bg-overlay-toggle" role="group" aria-label="Pratinjau teks TV">
+            <button class="seg-btn is-active" type="button" data-editor-overlay="new" aria-pressed="true">Antrian Baru</button>
+            <button class="seg-btn" type="button" data-editor-overlay="same" aria-pressed="false">Lagu ke-2</button>
+            <button class="seg-btn" type="button" data-editor-overlay="none" aria-pressed="false">Tanpa Teks</button>
+          </div>
+        </div>
+        <p class="muted intro-bg-editor-hint">
+          Seret gambar langsung di layar 16:9 untuk geser posisi, atau putar roda mouse untuk zoom
+        </p>
+
+        <div
+          id="intro-bg-editor-stage"
+          class="intro-bg-editor-stage"
+          data-fit="cover"
+          data-target="intro"
+          tabindex="0"
+          role="application"
+          aria-label="Area atur posisi dan zoom latar"
+        >
+          <img id="intro-bg-editor-img" class="intro-bg-editor-media" alt="" draggable="false" hidden />
+          <video id="intro-bg-editor-video" class="intro-bg-editor-media" muted loop playsinline preload="metadata" hidden></video>
+          <div class="intro-bg-editor-scrim" aria-hidden="true"></div>
+          <div class="intro-bg-editor-grid" aria-hidden="true"></div>
+          <div id="intro-bg-editor-overlay" class="intro-bg-editor-overlay" data-mode="new" aria-hidden="true">
+            <span class="intro-bg-editor-kicker" id="intro-bg-editor-kicker">Antrian Berikutnya</span>
+            <span class="intro-bg-editor-num" id="intro-bg-editor-num">004</span>
+            <span class="intro-bg-editor-label" id="intro-bg-editor-label">Meja 3</span>
+            <span class="intro-bg-editor-title-sample" id="intro-bg-editor-title-sample">Judul Lagu Berikutnya</span>
+          </div>
+          <div id="intro-bg-editor-idle-overlay" class="intro-bg-editor-idle-overlay" data-mode="idle" aria-hidden="true" hidden>
+            <div class="idle-editor-left">
+              <span class="idle-editor-brand">Karist</span>
+              <span class="idle-editor-clock">20:45</span>
+              <span class="idle-editor-title" id="idle-editor-title">Silakan Pilih Lagu</span>
+              <span class="idle-editor-sub" id="idle-editor-sub">Sebutkan Judul Lagu dan Nomor Meja ke Operator</span>
+              <div class="idle-editor-queue" id="idle-editor-queue" hidden>
+                <span class="idle-editor-qrow"><strong>004</strong> Meja 3 · Judul Lagu Pertama</span>
+                <span class="idle-editor-qrow"><strong>005</strong> Meja 7 · Judul Lagu Kedua</span>
+              </div>
+            </div>
+            <span class="idle-editor-vinyl" aria-hidden="true"></span>
+          </div>
+          <span id="intro-bg-editor-hud" class="intro-bg-editor-hud" aria-live="polite">100% · Tengah</span>
+        </div>
+
+        <div class="intro-bg-editor-controls">
+          <div class="intro-bg-ctrl-row">
+            <div class="intro-bg-ctrl-head">
+              <label for="intro-bg-zoom-slider">Zoom</label>
+              <span id="intro-bg-zoom-val" class="intro-bg-ctrl-val">100%</span>
+            </div>
+            <div class="intro-bg-zoom-bar">
+              <button class="btn small surface intro-step-btn" type="button" id="intro-bg-zoom-out" aria-label="Perkecil zoom 10%">&minus;</button>
+              <input
+                id="intro-bg-zoom-slider"
+                class="custom-slider intro-bg-slider"
+                type="range"
+                min="100"
+                max="250"
+                step="1"
+                value="100"
+                style="--pct: 0%"
+              />
+              <button class="btn small surface intro-step-btn" type="button" id="intro-bg-zoom-in" aria-label="Perbesar zoom 10%">+</button>
+            </div>
+          </div>
+
+          <div class="intro-bg-ctrl-split">
+            <div class="intro-bg-ctrl-row">
+              <div class="intro-bg-ctrl-head">
+                <span>Mode Bingkai</span>
+              </div>
+              <div class="seg-group" role="group" aria-label="Mode Bingkai Latar">
+                <button class="seg-btn is-active" type="button" data-editor-fit="cover" aria-pressed="true">Penuh (Cover)</button>
+                <button class="seg-btn" type="button" data-editor-fit="contain" aria-pressed="false">Utuh (Contain)</button>
+              </div>
+            </div>
+
+            <div class="intro-bg-ctrl-row">
+              <div class="intro-bg-ctrl-head">
+                <span>Posisi Cepat</span>
+              </div>
+              <div class="intro-bg-pos-btns" role="group" aria-label="Posisi Cepat Latar">
+                <button class="btn small surface" type="button" data-editor-pos="top">Atas</button>
+                <button class="btn small surface" type="button" data-editor-pos="center">Tengah</button>
+                <button class="btn small surface" type="button" data-editor-pos="bottom">Bawah</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="intro-bg-ctrl-split">
+            <div class="intro-bg-ctrl-row">
+              <div class="intro-bg-ctrl-head">
+                <label for="intro-bg-opacity-slider">Kegelapan Latar</label>
+                <span id="intro-bg-opacity-val" class="intro-bg-ctrl-val">72%</span>
+              </div>
+              <input
+                id="intro-bg-opacity-slider"
+                class="custom-slider intro-bg-slider"
+                type="range"
+                min="50"
+                max="88"
+                step="1"
+                value="72"
+                style="--pct: 58%"
+              />
+            </div>
+
+            <div class="intro-bg-ctrl-row">
+              <div class="intro-bg-ctrl-head">
+                <label for="intro-bg-blur-slider">Blur Latar</label>
+                <span id="intro-bg-blur-val" class="intro-bg-ctrl-val">Tajam</span>
+              </div>
+              <input
+                id="intro-bg-blur-slider"
+                class="custom-slider intro-bg-slider"
+                type="range"
+                min="0"
+                max="20"
+                step="1"
+                value="0"
+                style="--pct: 0%"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-actions intro-bg-editor-actions">
+        <button class="btn ghost" type="button" id="intro-bg-editor-reset">Reset Default</button>
+        <div class="intro-bg-editor-actions-right">
+          <button class="btn ghost" type="button" id="intro-bg-editor-cancel">Batal</button>
+          <button class="btn primary" type="button" id="intro-bg-editor-save">Simpan Tampilan</button>
+        </div>
       </div>
     </dialog>
 
