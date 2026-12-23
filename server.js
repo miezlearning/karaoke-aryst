@@ -277,6 +277,30 @@ function freshState() {
       introMode: "smart",
       introTableSec: 8,
       introSongSec: 4,
+      introBgMode: "default",
+      introBgDim: "medium",
+      introBgFit: "cover",
+      introBgZoom: 1,
+      introBgPanX: 0,
+      introBgPanY: 0,
+      introBgBlur: 0,
+      introBgOpacity: 72,
+      introBgFile: null,
+      introBgKind: null,
+      introBgName: "",
+      introBgUpdatedAt: 0,
+      idleBgMode: "default",
+      idleBgDim: "medium",
+      idleBgFit: "cover",
+      idleBgZoom: 1,
+      idleBgPanX: 0,
+      idleBgPanY: 0,
+      idleBgBlur: 0,
+      idleBgOpacity: 72,
+      idleBgFile: null,
+      idleBgKind: null,
+      idleBgName: "",
+      idleBgUpdatedAt: 0,
       cacheLimitMb: DEFAULT_CACHE_LIMIT_MB,
       backgroundCacheEnabled: !LOW_MEM_HOST,
     },
@@ -353,6 +377,281 @@ function getCacheLimitMb() {
 
 function getBackgroundCacheEnabled() {
   return state?.settings?.backgroundCacheEnabled !== false;
+}
+
+const INTRO_BG_MODES = new Set(["default", "stage", "thumbnail", "custom"]);
+const IDLE_BG_MODES = new Set(["default", "plain", "same", "custom"]);
+const INTRO_BG_DIMS = new Set(["light", "medium", "dark"]);
+const INTRO_BG_FITS = new Set(["cover", "contain"]);
+const INTRO_BG_DIM_TO_OPACITY = { light: 58, medium: 72, dark: 84 };
+const INTRO_BG_MAX_BYTES = 15 * 1024 * 1024;
+const INTRO_BG_FILE_RE = /^intro-bg(?:-[a-z0-9]+)?\.(jpg|png|webp|mp4|webm)$/;
+const IDLE_BG_FILE_RE = /^idle-bg(?:-[a-z0-9]+)?\.(jpg|png|webp|mp4|webm)$/;
+
+function detectIntroBgFormat(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: ".jpg", kind: "image", mime: "image/jpeg" };
+  }
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    return { ext: ".png", kind: "image", mime: "image/png" };
+  }
+  if (
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { ext: ".webp", kind: "image", mime: "image/webp" };
+  }
+  if (buf.subarray(4, 8).toString("ascii") === "ftyp") {
+    return { ext: ".mp4", kind: "video", mime: "video/mp4" };
+  }
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { ext: ".webm", kind: "video", mime: "video/webm" };
+  }
+  return null;
+}
+
+function opacityToIntroBgDim(opacity) {
+  if (opacity <= 64) return "light";
+  if (opacity >= 80) return "dark";
+  return "medium";
+}
+
+function getBgSettings(target = "intro") {
+  const isIdle = target === "idle";
+  const prefix = isIdle ? "idle" : "intro";
+  const modes = isIdle ? IDLE_BG_MODES : INTRO_BG_MODES;
+  const s = state?.settings || {};
+  const rawMode = s[`${prefix}BgMode`];
+  const mode = modes.has(rawMode) ? rawMode : "default";
+  const rawDim = s[`${prefix}BgDim`];
+  const dim = INTRO_BG_DIMS.has(rawDim) ? rawDim : "medium";
+  const rawFit = s[`${prefix}BgFit`];
+  const fit = INTRO_BG_FITS.has(rawFit) ? rawFit : "cover";
+  const rawZoom = Number(s[`${prefix}BgZoom`]);
+  const zoom = Number.isFinite(rawZoom) ? Math.round(Math.max(1, Math.min(2.5, rawZoom)) * 100) / 100 : 1;
+  const rawPanX = Number(s[`${prefix}BgPanX`]);
+  const panX = Number.isFinite(rawPanX) ? Math.round(Math.max(-100, Math.min(100, rawPanX)) * 10) / 10 : 0;
+  const rawPanY = Number(s[`${prefix}BgPanY`]);
+  const panY = Number.isFinite(rawPanY) ? Math.round(Math.max(-100, Math.min(100, rawPanY)) * 10) / 10 : 0;
+  const rawBlur = Number(s[`${prefix}BgBlur`]);
+  const blur = Number.isFinite(rawBlur) ? Math.max(0, Math.min(20, Math.round(rawBlur))) : 0;
+  const rawOp = s[`${prefix}BgOpacity`];
+  const opNum = rawOp === undefined || rawOp === null || rawOp === "" ? NaN : Number(rawOp);
+  const opacity = Number.isFinite(opNum)
+    ? Math.max(50, Math.min(88, Math.round(opNum)))
+    : (INTRO_BG_DIM_TO_OPACITY[dim] || 72);
+  return { mode, dim, fit, zoom, panX, panY, blur, opacity };
+}
+
+const bgCustomStatCache = { intro: null, idle: null };
+
+function getBgCustomInfo(target = "intro", { fresh = false } = {}) {
+  const isIdle = target === "idle";
+  const keySlot = isIdle ? "idle" : "intro";
+  const prefix = keySlot;
+  const fileRe = isIdle ? IDLE_BG_FILE_RE : INTRO_BG_FILE_RE;
+  const fallbackBase = isIdle ? "latar-siaga" : "latar-transisi";
+  const rawFile = String(state?.settings?.[`${prefix}BgFile`] || "").trim();
+  const updatedAt = Math.max(0, Number(state?.settings?.[`${prefix}BgUpdatedAt`]) || 0);
+  const name = String(state?.settings?.[`${prefix}BgName`] || "").trim();
+  const cacheKey = `${rawFile}|${updatedAt}|${name}`;
+  if (!fresh && bgCustomStatCache[keySlot]?.cacheKey === cacheKey) {
+    return bgCustomStatCache[keySlot].value;
+  }
+  let value;
+  if (!fileRe.test(rawFile)) {
+    value = { exists: false, fileName: null, filePath: null, kind: null, size: 0, name, updatedAt };
+  } else {
+    const filePath = path.join(DATA_DIR, rawFile);
+    try {
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile() || stat.size <= 0) {
+        value = { exists: false, fileName: null, filePath: null, kind: null, size: 0, name, updatedAt };
+      } else {
+        const ext = path.extname(rawFile).toLowerCase();
+        const kind = ext === ".mp4" || ext === ".webm" ? "video" : "image";
+        value = {
+          exists: true,
+          fileName: rawFile,
+          filePath,
+          ext,
+          kind,
+          size: stat.size,
+          name: name || `${fallbackBase}${ext}`,
+          updatedAt,
+        };
+      }
+    } catch {
+      value = { exists: false, fileName: null, filePath: null, kind: null, size: 0, name, updatedAt };
+    }
+  }
+  bgCustomStatCache[keySlot] = { cacheKey, value };
+  return value;
+}
+
+function cleanupOldBgFiles(target = "intro", keepFileName = null) {
+  const fileRe = target === "idle" ? IDLE_BG_FILE_RE : INTRO_BG_FILE_RE;
+  let entries;
+  try {
+    entries = fs.readdirSync(DATA_DIR);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name === keepFileName || !fileRe.test(name)) continue;
+    try {
+      fs.unlinkSync(path.join(DATA_DIR, name));
+    } catch {
+      // Abaikan file yang masih terkunci oleh pemutar atau browser.
+    }
+  }
+}
+
+function applyBgSettingsPatch(body, target = "intro") {
+  const isIdle = target === "idle";
+  const prefix = isIdle ? "idle" : "intro";
+  const modes = isIdle ? IDLE_BG_MODES : INTRO_BG_MODES;
+  if (modes.has(body?.[`${prefix}BgMode`])) {
+    state.settings[`${prefix}BgMode`] = body[`${prefix}BgMode`];
+  }
+  if (INTRO_BG_FITS.has(body?.[`${prefix}BgFit`])) {
+    state.settings[`${prefix}BgFit`] = body[`${prefix}BgFit`];
+  }
+  if (body?.[`${prefix}BgZoom`] !== undefined) {
+    const z = Number(body[`${prefix}BgZoom`]);
+    if (Number.isFinite(z)) {
+      state.settings[`${prefix}BgZoom`] = Math.round(Math.max(1, Math.min(2.5, z)) * 100) / 100;
+    }
+  }
+  if (body?.[`${prefix}BgPanX`] !== undefined) {
+    const px = Number(body[`${prefix}BgPanX`]);
+    if (Number.isFinite(px)) {
+      state.settings[`${prefix}BgPanX`] = Math.round(Math.max(-100, Math.min(100, px)) * 10) / 10;
+    }
+  }
+  if (body?.[`${prefix}BgPanY`] !== undefined) {
+    const py = Number(body[`${prefix}BgPanY`]);
+    if (Number.isFinite(py)) {
+      state.settings[`${prefix}BgPanY`] = Math.round(Math.max(-100, Math.min(100, py)) * 10) / 10;
+    }
+  }
+  if (body?.[`${prefix}BgBlur`] !== undefined) {
+    const bl = Number(body[`${prefix}BgBlur`]);
+    if (Number.isFinite(bl)) {
+      state.settings[`${prefix}BgBlur`] = Math.max(0, Math.min(20, Math.round(bl)));
+    }
+  }
+  if (body?.[`${prefix}BgOpacity`] !== undefined) {
+    const op = Number(body[`${prefix}BgOpacity`]);
+    if (Number.isFinite(op)) {
+      const clampedOp = Math.max(50, Math.min(88, Math.round(op)));
+      state.settings[`${prefix}BgOpacity`] = clampedOp;
+      state.settings[`${prefix}BgDim`] = opacityToIntroBgDim(clampedOp);
+    }
+  } else if (INTRO_BG_DIMS.has(body?.[`${prefix}BgDim`])) {
+    const dim = body[`${prefix}BgDim`];
+    state.settings[`${prefix}BgDim`] = dim;
+    state.settings[`${prefix}BgOpacity`] = INTRO_BG_DIM_TO_OPACITY[dim];
+  }
+}
+
+async function handleCustomBgUpload(request, response, target = "intro") {
+  const isIdle = target === "idle";
+  const prefix = isIdle ? "idle" : "intro";
+  const fallbackBase = isIdle ? "latar-siaga" : "latar-transisi";
+  const buffer = await readRawBody(request, INTRO_BG_MAX_BYTES);
+  if (!buffer.length) {
+    return sendJson(response, 400, { error: "File latar belum dipilih." });
+  }
+  const fmt = detectIntroBgFormat(buffer);
+  if (!fmt) {
+    return sendJson(response, 400, {
+      error: "Format tidak didukung. Pilih gambar (JPG, PNG, WebP) atau video pendek (MP4, WebM).",
+    });
+  }
+  const rawHeaderName = String(request.headers["x-file-name"] || "");
+  let decodedName = rawHeaderName;
+  try {
+    decodedName = decodeURIComponent(rawHeaderName);
+  } catch {
+    decodedName = rawHeaderName;
+  }
+  const cleanName = path
+    .basename(decodedName)
+    .replace(/[\x00-\x1f\x7f]+/g, "")
+    .trim()
+    .slice(0, 80) || `${fallbackBase}${fmt.ext}`;
+  const stamp = Date.now();
+  const newFileName = `${prefix}-bg-${stamp}${fmt.ext}`;
+  const targetPath = path.join(DATA_DIR, newFileName);
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, buffer);
+    fs.renameSync(tmpPath, targetPath);
+  } catch (error) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Abaikan kegagalan hapus file temp.
+    }
+    throw error;
+  }
+  state.settings[`${prefix}BgFile`] = newFileName;
+  state.settings[`${prefix}BgKind`] = fmt.kind;
+  state.settings[`${prefix}BgName`] = cleanName;
+  state.settings[`${prefix}BgUpdatedAt`] = stamp;
+  state.settings[`${prefix}BgMode`] = "custom";
+  state.settings[`${prefix}BgFit`] = "cover";
+  state.settings[`${prefix}BgZoom`] = 1;
+  state.settings[`${prefix}BgPanX`] = 0;
+  state.settings[`${prefix}BgPanY`] = 0;
+  state.settings[`${prefix}BgBlur`] = 0;
+  bgCustomStatCache[isIdle ? "idle" : "intro"] = null;
+  cleanupOldBgFiles(target, newFileName);
+  saveState();
+  broadcast();
+  const view = settingsView();
+  return sendJson(response, 200, { ok: true, settings: view, displayPrefs: view });
+}
+
+function handleCustomBgDelete(response, target = "intro") {
+  const prefix = target === "idle" ? "idle" : "intro";
+  state.settings[`${prefix}BgFile`] = null;
+  state.settings[`${prefix}BgKind`] = null;
+  state.settings[`${prefix}BgName`] = "";
+  state.settings[`${prefix}BgUpdatedAt`] = 0;
+  if (state.settings[`${prefix}BgMode`] === "custom") {
+    state.settings[`${prefix}BgMode`] = "default";
+  }
+  bgCustomStatCache[prefix] = null;
+  cleanupOldBgFiles(target, null);
+  saveState();
+  broadcast();
+  const view = settingsView();
+  return sendJson(response, 200, { ok: true, settings: view, displayPrefs: view });
+}
+
+function serveCustomBgMedia(request, response, method, target = "intro") {
+  const info = getBgCustomInfo(target, { fresh: true });
+  if (!info.exists) {
+    return sendJson(response, 404, { error: "Latar kustom belum tersedia." });
+  }
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  if (info.kind === "video") {
+    return streamLocalFileRange(request, response, info.filePath);
+  }
+  response.writeHead(200, {
+    "Content-Type": STATIC_TYPES[info.ext] || "application/octet-stream",
+    "Content-Length": info.size,
+    "Cache-Control": "private, max-age=300",
+    "X-Content-Type-Options": "nosniff",
+  });
+  if (method === "HEAD") return response.end();
+  pipeFileStream(fs.createReadStream(info.filePath), request, response);
 }
 
 function loadState() {
@@ -868,6 +1167,8 @@ function recoverAfterRestart() {
     state.intro = null;
     changed = true;
   }
+  cleanupOldBgFiles("intro", state?.settings?.introBgFile || null);
+  cleanupOldBgFiles("idle", state?.settings?.idleBgFile || null);
   if (!state.bgm || typeof state.bgm !== "object") {
     state.bgm = freshState().bgm;
     changed = true;
@@ -4294,6 +4595,10 @@ function playbackView() {
 
 function settingsView() {
   const tickerMode = getTickerMode();
+  const introBg = getBgSettings("intro");
+  const introBgCustom = getBgCustomInfo("intro");
+  const idleBg = getBgSettings("idle");
+  const idleBgCustom = getBgCustomInfo("idle");
   return {
     tables: getTables(),
     tickerMode,
@@ -4303,6 +4608,40 @@ function settingsView() {
     introMode: getIntroMode(),
     introTableSec: getIntroTableSec(),
     introSongSec: getIntroSongSec(),
+    introBgMode: introBg.mode,
+    introBgDim: introBg.dim,
+    introBgFit: introBg.fit,
+    introBgZoom: introBg.zoom,
+    introBgPanX: introBg.panX,
+    introBgPanY: introBg.panY,
+    introBgBlur: introBg.blur,
+    introBgOpacity: introBg.opacity,
+    introBgCustom: introBgCustom.exists
+      ? {
+          url: `/media/intro-bg?v=${introBgCustom.updatedAt}`,
+          kind: introBgCustom.kind,
+          name: introBgCustom.name,
+          size: introBgCustom.size,
+          updatedAt: introBgCustom.updatedAt,
+        }
+      : null,
+    idleBgMode: idleBg.mode,
+    idleBgDim: idleBg.dim,
+    idleBgFit: idleBg.fit,
+    idleBgZoom: idleBg.zoom,
+    idleBgPanX: idleBg.panX,
+    idleBgPanY: idleBg.panY,
+    idleBgBlur: idleBg.blur,
+    idleBgOpacity: idleBg.opacity,
+    idleBgCustom: idleBgCustom.exists
+      ? {
+          url: `/media/idle-bg?v=${idleBgCustom.updatedAt}`,
+          kind: idleBgCustom.kind,
+          name: idleBgCustom.name,
+          size: idleBgCustom.size,
+          updatedAt: idleBgCustom.updatedAt,
+        }
+      : null,
     maxHeight: getMaxHeight(),
     maxSongSeconds: getMaxSongSeconds(),
     cacheLimitMb: getCacheLimitMb(),
@@ -4905,6 +5244,10 @@ function syncNativePlayer() {
       }
     : null;
   const queueCount = state.tickets.filter((ticket) => ["waiting", "playing"].includes(ticket.status)).length;
+  const introBg = getBgSettings("intro");
+  const introBgCustom = getBgCustomInfo("intro");
+  const idleBg = getBgSettings("idle");
+  const idleBgCustom = getBgCustomInfo("idle");
   nativePlayer.syncState({
     current: cur,
     intro: introView(),
@@ -4915,6 +5258,27 @@ function syncNativePlayer() {
     settings: {
       tickerMode: getTickerMode(),
       chimeEnabled: state.settings.chimeEnabled !== false,
+      introBgMode: introBg.mode,
+      introBgDim: introBg.dim,
+      introBgFit: introBg.fit,
+      introBgZoom: introBg.zoom,
+      introBgPanX: introBg.panX,
+      introBgPanY: introBg.panY,
+      introBgBlur: introBg.blur,
+      introBgOpacity: introBg.opacity,
+      introBgCustomFile: introBgCustom.exists ? introBgCustom.filePath : null,
+      introBgCustomKind: introBgCustom.exists ? introBgCustom.kind : null,
+      introBgStageFile: path.join(PUBLIC_DIR, "stage-backdrop.jpg"),
+      idleBgMode: idleBg.mode,
+      idleBgDim: idleBg.dim,
+      idleBgFit: idleBg.fit,
+      idleBgZoom: idleBg.zoom,
+      idleBgPanX: idleBg.panX,
+      idleBgPanY: idleBg.panY,
+      idleBgBlur: idleBg.blur,
+      idleBgOpacity: idleBg.opacity,
+      idleBgCustomFile: idleBgCustom.exists ? idleBgCustom.filePath : null,
+      idleBgCustomKind: idleBgCustom.exists ? idleBgCustom.kind : null,
     },
     searchMirror,
   });
@@ -5167,6 +5531,7 @@ function introView() {
     songNumber,
     title: slot.title,
     duration: slot.duration,
+    videoId: slot.videoId,
     thumbnail: slot.thumbnail || (slot.videoId ? `https://i.ytimg.com/vi/${slot.videoId}/hqdefault.jpg` : ""),
     mediaUrl: isReady
       ? `/media/${ticket.id}/${slot.slotNo}?v=${encodeURIComponent(slot.videoId)}&src=${source}`
@@ -5714,6 +6079,23 @@ async function readJsonBody(request, limitBytes = 1024 * 1024) {
   } catch {
     throw new HttpError(400, "Format JSON tidak valid.");
   }
+}
+
+async function readRawBody(request, limitBytes) {
+  const declared = Number(request.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > limitBytes) {
+    throw new HttpError(413, "Ukuran file maksimal 15 MB.");
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > limitBytes) {
+      throw new HttpError(413, "Ukuran file maksimal 15 MB.");
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 function pipeFileStream(readStream, request, response) {
@@ -7258,6 +7640,8 @@ async function handleRequest(request, response) {
         state.settings.introSongSec = Math.max(INTRO_SONG_MIN, Math.min(INTRO_SONG_MAX, Math.round(ss)));
       }
     }
+    applyBgSettingsPatch(body, "intro");
+    applyBgSettingsPatch(body, "idle");
     if (body?.maxHeight !== undefined) {
       const mh = Number(body.maxHeight);
       if (mh === 480 || mh === 720 || mh === 1080) {
@@ -7288,6 +7672,22 @@ async function handleRequest(request, response) {
     if (bgCacheChanged) applyBackgroundCachePolicy();
     const view = settingsView();
     return sendJson(response, 200, { ok: true, settings: view, displayPrefs: view });
+  }
+
+  if (method === "POST" && pathname === "/api/settings/intro-bg") {
+    return handleCustomBgUpload(request, response, "intro");
+  }
+
+  if (method === "DELETE" && pathname === "/api/settings/intro-bg") {
+    return handleCustomBgDelete(response, "intro");
+  }
+
+  if (method === "POST" && pathname === "/api/settings/idle-bg") {
+    return handleCustomBgUpload(request, response, "idle");
+  }
+
+  if (method === "DELETE" && pathname === "/api/settings/idle-bg") {
+    return handleCustomBgDelete(response, "idle");
   }
 
   if (method === "POST" && pathname === "/api/cache/clear") {
@@ -8304,6 +8704,14 @@ async function handleRequest(request, response) {
       decodeURIComponent(bgmMediaMatch[1]),
       { refreshToken },
     );
+  }
+
+  if ((method === "GET" || method === "HEAD") && pathname === "/media/intro-bg") {
+    return serveCustomBgMedia(request, response, method, "intro");
+  }
+
+  if ((method === "GET" || method === "HEAD") && pathname === "/media/idle-bg") {
+    return serveCustomBgMedia(request, response, method, "idle");
   }
 
   const mediaMatch =
