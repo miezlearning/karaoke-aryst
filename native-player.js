@@ -372,6 +372,7 @@ export function createNativePlayer({
   let pendingLoadReqId = null;
   let pendingReplaceCount = 0;
   let lastSeekId = -1;
+  let pendingStartSeekPos = 0;
   let lastBgmSeekId = -1;
   let targetVolume = null;
   let targetMuted = null;
@@ -391,6 +392,29 @@ export function createNativePlayer({
   let introTimer = null;
   let idleTimer = null;
   let bellTimer = null;
+  let introChimeMuteTimer = null;
+  let bgMediaPropsActive = false;
+  let pendingIntroChime = false;
+  const emptyBgState = () => ({
+    active: false,
+    target: null,
+    kind: null,
+    fit: "cover",
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    blur: 0,
+    dim: "medium",
+    opacity: 72,
+  });
+  let activeIntroBg = emptyBgState();
+  let activeIntroBgSig = "";
+  let lastLoadedIntroTarget = "";
+  let activeIdleBg = emptyBgState();
+  let activeIdleBgSig = "";
+  let lastLoadedIdleTarget = "";
+  let lastBgmIdleVideoTarget = "";
+  let pendingBgmIdleVideo = null;
   let idleTick = 0;
   let lastSnapshot = null;
   let lastNextUpKey = "";
@@ -419,6 +443,158 @@ export function createNativePlayer({
     if (bellTimer) {
       clearTimeout(bellTimer);
       bellTimer = null;
+    }
+  }
+
+  function clearIntroChimeMuteTimer() {
+    if (introChimeMuteTimer) {
+      clearTimeout(introChimeMuteTimer);
+      introChimeMuteTimer = null;
+    }
+  }
+
+  function normalizeBgCfg(settings, prefix = "intro", defaultBlur = 0) {
+    const dim = settings?.[`${prefix}BgDim`] || "medium";
+    const fit = settings?.[`${prefix}BgFit`] === "contain" ? "contain" : "cover";
+    const rawZoom = Number(settings?.[`${prefix}BgZoom`]);
+    const zoom = Number.isFinite(rawZoom) ? Math.round(Math.max(1, Math.min(2.5, rawZoom)) * 100) / 100 : 1;
+    const rawPanX = Number(settings?.[`${prefix}BgPanX`]);
+    const panX = Number.isFinite(rawPanX) ? Math.round(Math.max(-100, Math.min(100, rawPanX)) * 10) / 10 : 0;
+    const rawPanY = Number(settings?.[`${prefix}BgPanY`]);
+    const panY = Number.isFinite(rawPanY) ? Math.round(Math.max(-100, Math.min(100, rawPanY)) * 10) / 10 : 0;
+    const rawBlur = settings?.[`${prefix}BgBlur`];
+    const blur = rawBlur !== undefined && rawBlur !== null && rawBlur !== "" && Number.isFinite(Number(rawBlur))
+      ? Math.max(0, Math.min(20, Math.round(Number(rawBlur))))
+      : defaultBlur;
+    const dimOpacity = dim === "light" ? 58 : dim === "dark" ? 84 : 72;
+    const rawOpacity = settings?.[`${prefix}BgOpacity`];
+    const opacity = rawOpacity !== undefined && rawOpacity !== null && rawOpacity !== "" && Number.isFinite(Number(rawOpacity))
+      ? Math.max(50, Math.min(88, Math.round(Number(rawOpacity))))
+      : dimOpacity;
+    return { fit, zoom, panX, panY, blur, dim, opacity };
+  }
+
+  function bgSignature(bg) {
+    return `${bg.active}:${bg.target || ""}:${bg.kind || ""}:${bg.fit}:${bg.zoom}:${bg.panX}:${bg.panY}:${bg.blur}:${bg.dim}:${bg.opacity}`;
+  }
+
+  function resolveIntroBg(intro, settings) {
+    const mode = settings?.introBgMode || "default";
+    const cfg = normalizeBgCfg(settings, "intro", mode === "thumbnail" ? 12 : 0);
+
+    if (mode === "custom" && settings?.introBgCustomFile && isNonEmptyFile(settings.introBgCustomFile)) {
+      return {
+        active: true,
+        target: settings.introBgCustomFile,
+        kind: settings.introBgCustomKind === "video" ? "video" : "image",
+        ...cfg,
+      };
+    }
+    if (mode === "stage" && settings?.introBgStageFile && isNonEmptyFile(settings.introBgStageFile)) {
+      return {
+        active: true,
+        target: settings.introBgStageFile,
+        kind: "image",
+        ...cfg,
+      };
+    }
+    if (mode === "thumbnail" && intro?.thumbnail && /^https?:\/\//i.test(String(intro.thumbnail))) {
+      return {
+        active: true,
+        target: String(intro.thumbnail),
+        kind: "image",
+        ...cfg,
+      };
+    }
+    return { active: false, target: null, kind: null, ...cfg };
+  }
+
+  function resolveIdleBg(settings) {
+    const mode = settings?.idleBgMode || "default";
+    const cfg = normalizeBgCfg(settings, "idle", 0);
+
+    if (mode === "plain") {
+      return { active: false, target: null, kind: null, ...cfg };
+    }
+    if (mode === "same") {
+      const introMode = settings?.introBgMode || "default";
+      const introCfg = normalizeBgCfg(settings, "intro", introMode === "thumbnail" ? 12 : 0);
+      if (introMode === "custom" && settings?.introBgCustomFile && isNonEmptyFile(settings.introBgCustomFile)) {
+        return {
+          active: true,
+          target: settings.introBgCustomFile,
+          kind: settings.introBgCustomKind === "video" ? "video" : "image",
+          ...introCfg,
+        };
+      }
+      if ((introMode === "stage" || introMode === "thumbnail") && settings?.introBgStageFile && isNonEmptyFile(settings.introBgStageFile)) {
+        return {
+          active: true,
+          target: settings.introBgStageFile,
+          kind: "image",
+          ...introCfg,
+        };
+      }
+      return { active: false, target: null, kind: null, ...introCfg };
+    }
+    if (mode === "custom") {
+      if (settings?.idleBgCustomFile && isNonEmptyFile(settings.idleBgCustomFile)) {
+        return {
+          active: true,
+          target: settings.idleBgCustomFile,
+          kind: settings.idleBgCustomKind === "video" ? "video" : "image",
+          ...cfg,
+        };
+      }
+      return { active: false, target: null, kind: null, ...cfg };
+    }
+    // ponytail: mpv default idle uses local stage photo rather than remote BGM thumbnail URLs to avoid network stalls on video-add
+    if (settings?.introBgStageFile && isNonEmptyFile(settings.introBgStageFile)) {
+      return {
+        active: true,
+        target: settings.introBgStageFile,
+        kind: "image",
+        ...cfg,
+      };
+    }
+    return { active: false, target: null, kind: null, ...cfg };
+  }
+
+  function applyBgMediaProps(bg, { isBgmVideoAdd = false } = {}) {
+    bgMediaPropsActive = true;
+    sendCommand(["set_property", "panscan", bg.fit === "contain" ? 0 : 1.0]);
+    sendCommand(["set_property", "video-zoom", bg.zoom > 1 ? Number(Math.log2(bg.zoom).toFixed(4)) : 0]);
+    const mpvPanX = Math.max(-1, Math.min(1, Number(((bg.panX / 100) / bg.zoom).toFixed(4))));
+    const mpvPanY = Math.max(-1, Math.min(1, Number(((bg.panY / 100) / bg.zoom).toFixed(4))));
+    sendCommand(["set_property", "video-pan-x", mpvPanX]);
+    sendCommand(["set_property", "video-pan-y", mpvPanY]);
+    if (!isBgmVideoAdd) {
+      sendCommand(["set_property", "loop-file", bg.kind === "video" ? "inf" : "no"]);
+      sendCommand(["set_property", "aid", "no"]);
+    }
+    // ponytail: skip live video blur on low-mem hosts to avoid CPU stutter
+    const useBlur = bg.blur > 0 && (bg.kind === "image" || !lowMem);
+    const sigma = useBlur ? Math.max(1, Math.min(18, Math.round(bg.blur * 0.85))) : 0;
+    sendCommand(["set_property", "vf", useBlur ? `lavfi=[scale=640:-2,gblur=sigma=${sigma}]` : ""]);
+  }
+
+  function resetBgMediaProps() {
+    clearIntroChimeMuteTimer();
+    pendingIntroChime = false;
+    lastLoadedIntroTarget = "";
+    lastLoadedIdleTarget = "";
+    lastBgmIdleVideoTarget = "";
+    pendingBgmIdleVideo = null;
+    if (bgMediaPropsActive) {
+      sendCommand(["set_property", "panscan", 0]);
+      sendCommand(["set_property", "video-zoom", 0]);
+      sendCommand(["set_property", "video-pan-x", 0]);
+      sendCommand(["set_property", "video-pan-y", 0]);
+      sendCommand(["set_property", "loop-file", "no"]);
+      sendCommand(["set_property", "aid", "auto"]);
+      sendCommand(["set_property", "vid", "auto"]);
+      sendCommand(["set_property", "vf", ""]);
+      bgMediaPropsActive = false;
     }
   }
 
@@ -508,6 +684,7 @@ export function createNativePlayer({
     clearIntroTimer();
     clearIdleTimer();
     clearBellTimer();
+    clearIntroChimeMuteTimer();
     clearVolumeCheckTimer();
     overlayCache.clear();
     for (const [id, entry] of pendingReplies) {
@@ -528,6 +705,7 @@ export function createNativePlayer({
     pendingLoadReqId = null;
     pendingReplaceCount = 0;
     lastSeekId = -1;
+    pendingStartSeekPos = 0;
     lastBgmSeekId = -1;
     targetVolume = null;
     targetMuted = null;
@@ -540,6 +718,16 @@ export function createNativePlayer({
     lastBottomMargin = 0;
     lastDockDrawAt = 0;
     lastDockForceKey = "";
+    bgMediaPropsActive = false;
+    pendingIntroChime = false;
+    activeIntroBg = emptyBgState();
+    activeIntroBgSig = "";
+    lastLoadedIntroTarget = "";
+    activeIdleBg = emptyBgState();
+    activeIdleBgSig = "";
+    lastLoadedIdleTarget = "";
+    lastBgmIdleVideoTarget = "";
+    pendingBgmIdleVideo = null;
     lastSnapshot = null;
     currentLivePos = 0;
     bgmLivePos = 0;
@@ -591,32 +779,36 @@ export function createNativePlayer({
     }
   }
 
+  function drawIdleOverlay(droppable = true) {
+    if (!connected || !lastSnapshot) return;
+    if (lastSnapshot.intro || lastSnapshot.current) {
+      clearIdleTimer();
+      return;
+    }
+    idleTick += 1;
+    const bgmWithPos = lastSnapshot.bgm
+      ? { ...lastSnapshot.bgm, position: bgmLivePos }
+      : null;
+    setOverlay(
+      1,
+      buildIdleOverlay({
+        bgm: bgmWithPos,
+        nextUp: lastSnapshot.nextUp || null,
+        queueCount: lastSnapshot.queueCount || 0,
+        hasBg: activeIdleBg.active,
+        dim: activeIdleBg.dim,
+        opacity: activeIdleBg.opacity,
+        tick: idleTick,
+      }),
+      10,
+      { droppable },
+    );
+  }
+
   function startIdleLoop() {
     if (idleTimer) return;
-    const draw = (droppable = true) => {
-      if (!connected || !lastSnapshot) return;
-      if (lastSnapshot.intro || lastSnapshot.current) {
-        clearIdleTimer();
-        return;
-      }
-      idleTick += 1;
-      const bgmWithPos = lastSnapshot.bgm
-        ? { ...lastSnapshot.bgm, position: bgmLivePos }
-        : null;
-      setOverlay(
-        1,
-        buildIdleOverlay({
-          bgm: bgmWithPos,
-          nextUp: lastSnapshot.nextUp || null,
-          queueCount: lastSnapshot.queueCount || 0,
-          tick: idleTick,
-        }),
-        10,
-        { droppable },
-      );
-    };
-    draw(false);
-    idleTimer = setInterval(() => draw(true), 500);
+    drawIdleOverlay(false);
+    idleTimer = setInterval(() => drawIdleOverlay(true), 500);
   }
 
   function revealKaraokeVideoIfReady() {
@@ -640,9 +832,26 @@ export function createNativePlayer({
         clearIntroTimer();
         return;
       }
-      setOverlay(1, buildIntroOverlay(lastSnapshot.intro), 10, { droppable: true });
+      setOverlay(
+        1,
+        buildIntroOverlay(lastSnapshot.intro, {
+          hasBg: activeIntroBg.active,
+          dim: activeIntroBg.dim,
+          opacity: activeIntroBg.opacity,
+        }),
+        10,
+        { droppable: true },
+      );
     };
-    setOverlay(1, buildIntroOverlay(intro), 10);
+    setOverlay(
+      1,
+      buildIntroOverlay(intro, {
+        hasBg: activeIntroBg.active,
+        dim: activeIntroBg.dim,
+        opacity: activeIntroBg.opacity,
+      }),
+      10,
+    );
     introTimer = setInterval(draw, 150);
   }
 
@@ -695,8 +904,32 @@ export function createNativePlayer({
 
       const mode = activeMode;
       const meta = activeMeta ? { ...activeMeta } : null;
+      if (mode === "idle") {
+        if (reason === "error" && activeIdleBg.active) {
+          activeIdleBg = { ...activeIdleBg, active: false };
+          lastLoadedIdleTarget = "";
+          drawIdleOverlay(false);
+        }
+        return;
+      }
       if (mode === "intro") {
-        // Selesai memutar efek suara chime intro; abaikan agar tidak memicu end-file lagu.
+        if (reason === "error" && activeIntroBg.active) {
+          activeIntroBg = { ...activeIntroBg, active: false };
+          lastLoadedIntroTarget = "";
+          if (lastSnapshot?.intro && !lastSnapshot.current) {
+            setOverlay(1, buildIntroOverlay(lastSnapshot.intro, { hasBg: false }), 10);
+          }
+          if (pendingIntroChime) {
+            pendingIntroChime = false;
+            const chimeFile = ensureChimeWav();
+            if (chimeFile) {
+              issueLoadFile(chimeFile);
+              applyVolume(lastSnapshot?.playback?.volume ?? 100, lastSnapshot?.playback?.muted ?? false, { force: true });
+              sendCommand(["set_property", "pause", false]);
+            }
+          }
+        }
+        // Selesai memutar efek suara chime intro atau error latar; abaikan agar tidak memicu end-file lagu.
         return;
       }
       if (reason === "eof") {
@@ -745,8 +978,41 @@ export function createNativePlayer({
       if (targetVolume !== null) {
         applyVolume(targetVolume, targetMuted, { force: true });
       }
+      if (pendingLoadReqId === null && activeMode === "intro" && pendingIntroChime) {
+        pendingIntroChime = false;
+        const chimeFile = ensureChimeWav();
+        if (chimeFile) {
+          sendCommand(["audio-add", chimeFile, "select"]);
+          applyVolume(lastSnapshot?.playback?.volume ?? 100, lastSnapshot?.playback?.muted ?? false, { force: true });
+        }
+        if (activeIntroBg.kind === "video") {
+          clearIntroChimeMuteTimer();
+          introChimeMuteTimer = setTimeout(() => {
+            introChimeMuteTimer = null;
+            if (activeMode === "intro") sendCommand(["set_property", "aid", "no"]);
+          }, 1100);
+        }
+      }
+      if (pendingLoadReqId === null && activeMode === "bgm") {
+        activeFileLoaded = true;
+        if (pendingBgmIdleVideo && activeIdleBg.active) {
+          const vidTarget = pendingBgmIdleVideo;
+          pendingBgmIdleVideo = null;
+          lastBgmIdleVideoTarget = vidTarget;
+          applyBgMediaProps(activeIdleBg, { isBgmVideoAdd: true });
+          sendCommand(["video-add", vidTarget, "select"]);
+        } else if (!activeIdleBg.active) {
+          bgMediaPropsActive = true;
+          sendCommand(["set_property", "vid", "no"]);
+        }
+      }
       if (pendingLoadReqId === null && activeMode === "karaoke") {
         activeFileLoaded = true;
+        if (pendingStartSeekPos > 0) {
+          const seekTarget = pendingStartSeekPos;
+          pendingStartSeekPos = 0;
+          sendCommand(["seek", seekTarget, "absolute"]);
+        }
       }
       return;
     }
@@ -910,6 +1176,7 @@ export function createNativePlayer({
       "--force-window=yes",
       ...(process.env.KARIST_MPV_WINDOWED === "1" ? [] : ["--fs"]),
       "--keep-open=no",
+      "--image-display-duration=inf",
       "--osc=no",
       "--osd-bar=no",
       "--osd-level=0",
@@ -1062,25 +1329,55 @@ export function createNativePlayer({
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
       applyVideoBottomMargin(0);
       clearOverlay(2);
+      activeIdleBgSig = "";
       const introKey = `intro:${intro.ticketId}:${intro.slotNo}:${intro.startedAt}`;
-      if (activeKey !== introKey) {
-        if (activeMode === "karaoke" || activeMode === "bgm") {
-          issueStop();
+      const bg = resolveIntroBg(intro, settings);
+      const bgSig = bgSignature(bg);
+      const isNewIntro = activeKey !== introKey;
+      if (isNewIntro || bgSig !== activeIntroBgSig) {
+        activeIntroBg = bg;
+        activeIntroBgSig = bgSig;
+        const hadIdleFile = Boolean(lastLoadedIdleTarget);
+        if (isNewIntro) {
+          lastLoadedIdleTarget = "";
+          lastBgmIdleVideoTarget = "";
+          pendingBgmIdleVideo = null;
+          pendingStartSeekPos = 0;
+          if (activeMode === "karaoke" || activeMode === "bgm") {
+            issueStop();
+          }
+          activeMode = "intro";
+          activeKey = introKey;
+          activeMeta = null;
+          activeFileLoaded = false;
+          awaitingFirstFrame = false;
+          lastSeekId = -1;
+          lastPaused = null;
         }
-        activeMode = "intro";
-        activeKey = introKey;
-        activeMeta = null;
-        activeFileLoaded = false;
-        awaitingFirstFrame = false;
-        lastSeekId = -1;
-        lastPaused = null;
-        startIntroLoop(intro);
-        if (settings?.chimeEnabled !== false) {
-          const chimeFile = ensureChimeWav();
-          if (chimeFile) {
-            issueLoadFile(chimeFile);
-            applyVolume(playback?.volume ?? 100, playback?.muted ?? false, { force: true });
+        if (bg.active) {
+          applyBgMediaProps(bg, { isBgmVideoAdd: false });
+          if (isNewIntro && settings?.chimeEnabled !== false) {
+            pendingIntroChime = true;
+          }
+          if (bg.target !== lastLoadedIntroTarget) {
+            lastLoadedIntroTarget = bg.target;
+            issueLoadFile(bg.target);
             sendCommand(["set_property", "pause", false]);
+          }
+          startIntroLoop(intro);
+        } else {
+          const hadLoadedTarget = Boolean(lastLoadedIntroTarget) || hadIdleFile;
+          resetBgMediaProps();
+          startIntroLoop(intro);
+          if (isNewIntro && settings?.chimeEnabled !== false) {
+            const chimeFile = ensureChimeWav();
+            if (chimeFile) {
+              issueLoadFile(chimeFile);
+              applyVolume(playback?.volume ?? 100, playback?.muted ?? false, { force: true });
+              sendCommand(["set_property", "pause", false]);
+            }
+          } else if (hadLoadedTarget) {
+            issueStop();
           }
         }
       }
@@ -1091,6 +1388,10 @@ export function createNativePlayer({
     if (current) {
       clearIntroTimer();
       clearIdleTimer();
+      const hadLoadedBg = Boolean(lastLoadedIntroTarget || lastLoadedIdleTarget);
+      resetBgMediaProps();
+      activeIntroBgSig = "";
+      activeIdleBgSig = "";
       applyLoudnessFilter(current.loudnessDb);
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
@@ -1099,12 +1400,13 @@ export function createNativePlayer({
         clearOverlay(2);
         const errKey = `err:${current.ticketId}:${current.slotNo}:${current.startedAt}:${current.retryCount || 0}`;
         if (activeKey !== errKey) {
-          if (activeMode === "karaoke" || activeMode === "bgm") issueStop();
+          if (activeMode === "karaoke" || activeMode === "bgm" || hadLoadedBg) issueStop();
           activeMode = "idle";
           activeKey = errKey;
           activeMeta = null;
           activeFileLoaded = false;
           awaitingFirstFrame = false;
+          pendingStartSeekPos = 0;
           lastPaused = true;
         }
         setOverlay(1, buildErrorOverlay(current.playbackError, current), 10);
@@ -1133,6 +1435,7 @@ export function createNativePlayer({
           loadSeq: activeLoadSeq,
         };
         currentLivePos = Math.max(0, Number(playback?.position) || 0);
+        pendingStartSeekPos = currentLivePos > 1 ? currentLivePos : 0;
         lastSeekId = seekId;
         lastPaused = paused;
         lastProgressSentAt = 0;
@@ -1171,6 +1474,7 @@ export function createNativePlayer({
 
     // 3. Idle with background music
     clearIntroTimer();
+    activeIntroBgSig = "";
     applyVideoBottomMargin(0);
     clearOverlay(2);
     if (bgm?.playingTrack) {
@@ -1179,7 +1483,12 @@ export function createNativePlayer({
       const track = bgm.playingTrack;
       const bgmKey = `bgm:${track.id}:${bgm.transitionSeq || 0}`;
       const bgmSeekId = Number(bgm.seekId) || 0;
+      const bg = resolveIdleBg(settings);
+      const bgSig = bgSignature(bg);
       if (bgmKey !== activeKey) {
+        resetBgMediaProps();
+        activeIdleBg = bg;
+        activeIdleBgSig = bgSig;
         const target =
           track.localFile && isNonEmptyFile(track.localFile)
             ? track.localFile
@@ -1197,20 +1506,56 @@ export function createNativePlayer({
         };
         activeFileLoaded = false;
         awaitingFirstFrame = false;
+        pendingStartSeekPos = 0;
         bgmLivePos = Math.max(0, Number(bgm.position) || 0);
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
+        if (bg.active) {
+          // ponytail: video-add during BGM plays short custom video once and holds last frame until BGM EOF so BGM track advance stays exact
+          pendingBgmIdleVideo = bg.target;
+        } else {
+          bgMediaPropsActive = true;
+          sendCommand(["set_property", "vid", "no"]);
+        }
         issueLoadFile(target);
         applyVolume(bgm.volume ?? 35, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", false]);
-      } else if (bgmSeekId !== lastBgmSeekId) {
-        lastBgmSeekId = bgmSeekId;
-        const pos = Math.max(0, Number(bgm.position) || 0);
-        bgmLivePos = pos;
-        sendCommand(["seek", pos, "absolute"]);
-      } else if (Math.abs((Number(bgm.position) || 0) - bgmLivePos) > 2) {
-        bgmLivePos = Math.max(0, Number(bgm.position) || 0);
+      } else {
+        if (bgmSeekId !== lastBgmSeekId) {
+          lastBgmSeekId = bgmSeekId;
+          const pos = Math.max(0, Number(bgm.position) || 0);
+          bgmLivePos = pos;
+          sendCommand(["seek", pos, "absolute"]);
+        } else if (Math.abs((Number(bgm.position) || 0) - bgmLivePos) > 2) {
+          bgmLivePos = Math.max(0, Number(bgm.position) || 0);
+        }
+        if (bgSig !== activeIdleBgSig) {
+          activeIdleBg = bg;
+          activeIdleBgSig = bgSig;
+          if (bg.active) {
+            applyBgMediaProps(bg, { isBgmVideoAdd: true });
+            if (bg.target !== lastBgmIdleVideoTarget) {
+              if (activeFileLoaded) {
+                lastBgmIdleVideoTarget = bg.target;
+                sendCommand(["video-add", bg.target, "select"]);
+              } else {
+                pendingBgmIdleVideo = bg.target;
+              }
+            }
+          } else {
+            pendingBgmIdleVideo = null;
+            lastBgmIdleVideoTarget = "";
+            bgMediaPropsActive = true;
+            sendCommand(["set_property", "vid", "no"]);
+            sendCommand(["set_property", "vf", ""]);
+            sendCommand(["set_property", "panscan", 0]);
+            sendCommand(["set_property", "video-zoom", 0]);
+            sendCommand(["set_property", "video-pan-x", 0]);
+            sendCommand(["set_property", "video-pan-y", 0]);
+          }
+          drawIdleOverlay(false);
+        }
       }
       startIdleLoop();
       return;
@@ -1219,16 +1564,41 @@ export function createNativePlayer({
     // 4. Plain idle screen
     applyLoudnessFilter(null);
     applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
-    if (activeMode !== "idle" || activeKey !== "") {
-      if (activeMode === "karaoke" || activeMode === "bgm") {
-        issueStop();
-      }
+    const idleBg = resolveIdleBg(settings);
+    const idleBgSig = bgSignature(idleBg);
+    const enteringPlainIdle = activeMode !== "idle" || activeKey !== "";
+    if (enteringPlainIdle) {
+      const prevMode = activeMode;
       activeMode = "idle";
       activeKey = "";
       activeMeta = null;
       activeFileLoaded = false;
       awaitingFirstFrame = false;
+      pendingStartSeekPos = 0;
       lastPaused = null;
+      lastLoadedIntroTarget = "";
+      lastBgmIdleVideoTarget = "";
+      pendingBgmIdleVideo = null;
+      if (!idleBg.active && (prevMode === "karaoke" || prevMode === "bgm" || prevMode === "intro")) {
+        issueStop();
+      }
+    }
+    if (enteringPlainIdle || idleBgSig !== activeIdleBgSig) {
+      activeIdleBg = idleBg;
+      activeIdleBgSig = idleBgSig;
+      if (idleBg.active) {
+        applyBgMediaProps(idleBg, { isBgmVideoAdd: false });
+        if (idleBg.target !== lastLoadedIdleTarget) {
+          lastLoadedIdleTarget = idleBg.target;
+          issueLoadFile(idleBg.target);
+          sendCommand(["set_property", "pause", false]);
+        }
+      } else {
+        const hadIdleFile = Boolean(lastLoadedIdleTarget);
+        resetBgMediaProps();
+        if (hadIdleFile) issueStop();
+      }
+      drawIdleOverlay(false);
     }
     startIdleLoop();
   }
