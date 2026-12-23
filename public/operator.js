@@ -46,6 +46,66 @@ const els = {
   introCustomBox: document.querySelector("#intro-custom-box"),
   introTableSec: document.querySelector("#intro-table-sec"),
   introSongSec: document.querySelector("#intro-song-sec"),
+  introBgDesc: document.querySelector("#intro-bg-desc"),
+  introBgBox: document.querySelector("#intro-bg-box"),
+  introBgPreview: document.querySelector("#intro-bg-preview"),
+  introBgPreviewImg: document.querySelector("#intro-bg-preview-img"),
+  introBgPreviewVideo: document.querySelector("#intro-bg-preview-video"),
+  introBgPreviewStage: document.querySelector("#intro-bg-preview-stage"),
+  introBgPreviewEmpty: document.querySelector("#intro-bg-preview-empty"),
+  introBgUploadRow: document.querySelector("#intro-bg-upload-row"),
+  introBgFileInput: document.querySelector("#intro-bg-file-input"),
+  introBgFileMeta: document.querySelector("#intro-bg-file-meta"),
+  introBgError: document.querySelector("#intro-bg-error"),
+  introBgUploadBtn: document.querySelector("#intro-bg-upload-btn"),
+  introBgDeleteBtn: document.querySelector("#intro-bg-delete-btn"),
+  introBgFramingMeta: document.querySelector("#intro-bg-framing-meta"),
+  introBgEditBtn: document.querySelector("#intro-bg-edit-btn"),
+  idleBgDesc: document.querySelector("#idle-bg-desc"),
+  idleBgBox: document.querySelector("#idle-bg-box"),
+  idleBgPreview: document.querySelector("#idle-bg-preview"),
+  idleBgPreviewImg: document.querySelector("#idle-bg-preview-img"),
+  idleBgPreviewVideo: document.querySelector("#idle-bg-preview-video"),
+  idleBgPreviewStage: document.querySelector("#idle-bg-preview-stage"),
+  idleBgPreviewEmpty: document.querySelector("#idle-bg-preview-empty"),
+  idleBgEmptyTitle: document.querySelector("#idle-bg-empty-title"),
+  idleBgEmptySub: document.querySelector("#idle-bg-empty-sub"),
+  idleBgDimRow: document.querySelector("#idle-bg-dim-row"),
+  idleBgUploadRow: document.querySelector("#idle-bg-upload-row"),
+  idleBgFileInput: document.querySelector("#idle-bg-file-input"),
+  idleBgFileMeta: document.querySelector("#idle-bg-file-meta"),
+  idleBgError: document.querySelector("#idle-bg-error"),
+  idleBgUploadBtn: document.querySelector("#idle-bg-upload-btn"),
+  idleBgDeleteBtn: document.querySelector("#idle-bg-delete-btn"),
+  idleBgFramingMeta: document.querySelector("#idle-bg-framing-meta"),
+  idleBgEditBtn: document.querySelector("#idle-bg-edit-btn"),
+  introBgEditorDialog: document.querySelector("#intro-bg-editor-dialog"),
+  introBgEditorTitle: document.querySelector("#intro-bg-editor-title"),
+  introBgOverlayToggle: document.querySelector("#intro-bg-overlay-toggle"),
+  introBgEditorStage: document.querySelector("#intro-bg-editor-stage"),
+  introBgEditorImg: document.querySelector("#intro-bg-editor-img"),
+  introBgEditorVideo: document.querySelector("#intro-bg-editor-video"),
+  introBgEditorOverlay: document.querySelector("#intro-bg-editor-overlay"),
+  introBgEditorIdleOverlay: document.querySelector("#intro-bg-editor-idle-overlay"),
+  idleEditorTitle: document.querySelector("#idle-editor-title"),
+  idleEditorSub: document.querySelector("#idle-editor-sub"),
+  idleEditorQueue: document.querySelector("#idle-editor-queue"),
+  introBgEditorKicker: document.querySelector("#intro-bg-editor-kicker"),
+  introBgEditorNum: document.querySelector("#intro-bg-editor-num"),
+  introBgEditorLabel: document.querySelector("#intro-bg-editor-label"),
+  introBgEditorTitleSample: document.querySelector("#intro-bg-editor-title-sample"),
+  introBgEditorHud: document.querySelector("#intro-bg-editor-hud"),
+  introBgZoomSlider: document.querySelector("#intro-bg-zoom-slider"),
+  introBgZoomVal: document.querySelector("#intro-bg-zoom-val"),
+  introBgZoomOut: document.querySelector("#intro-bg-zoom-out"),
+  introBgZoomIn: document.querySelector("#intro-bg-zoom-in"),
+  introBgOpacitySlider: document.querySelector("#intro-bg-opacity-slider"),
+  introBgOpacityVal: document.querySelector("#intro-bg-opacity-val"),
+  introBgBlurSlider: document.querySelector("#intro-bg-blur-slider"),
+  introBgBlurVal: document.querySelector("#intro-bg-blur-val"),
+  introBgEditorReset: document.querySelector("#intro-bg-editor-reset"),
+  introBgEditorCancel: document.querySelector("#intro-bg-editor-cancel"),
+  introBgEditorSave: document.querySelector("#intro-bg-editor-save"),
   cacheModeDesc: document.querySelector("#cache-mode-desc"),
   cacheUsageText: document.querySelector("#cache-usage-text"),
   clearCacheBtn: document.querySelector("#clear-cache-btn"),
@@ -339,6 +399,221 @@ const INTRO_MODE_DESC = {
   short: "5 detik untuk setiap pergantian lagu maupun meja",
   off: "Langsung putar tanpa hitungan mundur",
 };
+const INTRO_BG_MAX_BYTES = 15 * 1024 * 1024;
+const INTRO_BG_MODE_DESC = {
+  default: "Latar gelap polos saat hitung mundur pergantian lagu dan antrian",
+  stage: "Menampilkan foto panggung studio bawaan di belakang nomor antrian",
+  thumbnail: "Menampilkan sampul lagu berikutnya dengan efek blur lembut",
+  custom: "Gunakan gambar atau video pendek milik sendiri (maks. 15 MB)",
+};
+const IDLE_BG_MODE_DESC = {
+  default: "Foto panggung studio bawaan saat layar TV sedang tidak memutar lagu",
+  plain: "Latar gelap polos saat layar TV sedang tidak memutar lagu",
+  same: "Menyesuaikan otomatis dengan pengaturan Latar Transisi Antrian",
+  custom: "Gunakan gambar atau video pendek milik sendiri saat layar siaga (maks. 15 MB)",
+};
+let introBgUploading = false;
+let idleBgUploading = false;
+let lastIntroBgPreviewMediaKey = "";
+let lastIdleBgPreviewMediaKey = "";
+let bgEditorTarget = "intro";
+let introBgEditorDraft = null;
+let introBgEditorOverlayMode = "new";
+let introBgEditorDrag = null;
+let introBgEditorSaving = false;
+
+function normalizeBgCfg(settings, target = "intro", modeOverride = null) {
+  const prefix = target === "idle" ? "idle" : "intro";
+  const mode = modeOverride || settings?.[`${prefix}BgMode`] || "default";
+  const fit = settings?.[`${prefix}BgFit`] === "contain" ? "contain" : "cover";
+  const rawZoom = Number(settings?.[`${prefix}BgZoom`]);
+  const zoom = Number.isFinite(rawZoom) ? Math.round(Math.max(1, Math.min(2.5, rawZoom)) * 100) / 100 : 1;
+  const rawPanX = Number(settings?.[`${prefix}BgPanX`]);
+  const panX = Number.isFinite(rawPanX) ? Math.round(Math.max(-100, Math.min(100, rawPanX)) * 10) / 10 : 0;
+  const rawPanY = Number(settings?.[`${prefix}BgPanY`]);
+  const panY = Number.isFinite(rawPanY) ? Math.round(Math.max(-100, Math.min(100, rawPanY)) * 10) / 10 : 0;
+  const rawBlur = settings?.[`${prefix}BgBlur`];
+  const defaultBlur = prefix === "intro" && mode === "thumbnail" ? 12 : 0;
+  const blur = rawBlur !== undefined && rawBlur !== null && rawBlur !== "" && Number.isFinite(Number(rawBlur))
+    ? Math.max(0, Math.min(20, Math.round(Number(rawBlur))))
+    : defaultBlur;
+  const dim = settings?.[`${prefix}BgDim`] || "medium";
+  const dimOp = dim === "light" ? 58 : dim === "dark" ? 84 : 72;
+  const rawOp = settings?.[`${prefix}BgOpacity`];
+  const opacity = rawOp !== undefined && rawOp !== null && rawOp !== "" && Number.isFinite(Number(rawOp))
+    ? Math.max(50, Math.min(88, Math.round(Number(rawOp))))
+    : dimOp;
+  return { mode, fit, zoom, panX, panY, blur, opacity };
+}
+
+function getIntroBgPreviewSource(state) {
+  const settings = state?.settings || state?.displayPrefs || {};
+  const mode = settings.introBgMode || "default";
+  const custom = settings.introBgCustom || null;
+  if (mode === "stage") return { kind: "image", url: "/stage-backdrop.jpg" };
+  if (mode === "thumbnail") {
+    const nextSlot = state?.queue?.[0]?.slots?.[0];
+    return { kind: "image", url: state?.current?.thumbnail || nextSlot?.thumbnail || "/stage-backdrop.jpg" };
+  }
+  if (mode === "custom" && custom?.url) {
+    return { kind: custom.kind === "video" ? "video" : "image", url: custom.url };
+  }
+  return { kind: "none", url: "" };
+}
+
+function getIdleBgPreviewSource(state) {
+  const settings = state?.settings || state?.displayPrefs || {};
+  const mode = settings.idleBgMode || "default";
+  const custom = settings.idleBgCustom || null;
+  if (mode === "plain") {
+    return { kind: "none", url: "", effectiveTarget: "idle", inheritedPlain: false };
+  }
+  if (mode === "same") {
+    const introSrc = getIntroBgPreviewSource(state);
+    return {
+      kind: introSrc.kind,
+      url: introSrc.url,
+      effectiveTarget: "intro",
+      inheritedPlain: !introSrc.url,
+    };
+  }
+  if (mode === "custom") {
+    if (custom?.url) {
+      return {
+        kind: custom.kind === "video" ? "video" : "image",
+        url: custom.url,
+        effectiveTarget: "idle",
+        inheritedPlain: false,
+      };
+    }
+    return { kind: "none", url: "", effectiveTarget: "idle", inheritedPlain: false };
+  }
+  return { kind: "image", url: "/stage-backdrop.jpg", effectiveTarget: "idle", inheritedPlain: false };
+}
+
+function syncMediaAspectClass(mediaEl, stageEl) {
+  if (!mediaEl || !stageEl) return;
+  const natW = mediaEl.tagName === "VIDEO" ? mediaEl.videoWidth : mediaEl.naturalWidth;
+  const natH = mediaEl.tagName === "VIDEO" ? mediaEl.videoHeight : mediaEl.naturalHeight;
+  if (!natW || !natH) {
+    mediaEl.classList.remove("is-wide", "is-tall");
+    return;
+  }
+  const rect = stageEl.getBoundingClientRect();
+  const stageW = rect.width || 16;
+  const stageH = rect.height || 9;
+  const isWide = natW / natH > stageW / stageH;
+  mediaEl.classList.toggle("is-wide", isWide);
+  mediaEl.classList.toggle("is-tall", !isWide);
+}
+
+function applyBgTransformVars(stageEl, cfg, { directional = false } = {}) {
+  if (!stageEl || !cfg) return;
+  const blurVal = Math.max(0, Math.min(20, Number(cfg.blur) || 0));
+  const zoomVal = Math.max(1, Math.min(2.5, Number(cfg.zoom) || 1));
+  const effectiveZoom = cfg.fit === "cover" && blurVal > 0 ? zoomVal * (1 + blurVal * 0.008) : zoomVal;
+  const op = Math.max(50, Math.min(88, Number(cfg.opacity) || 72));
+  stageEl.dataset.fit = cfg.fit === "contain" ? "contain" : "cover";
+  stageEl.style.setProperty("--bg-zoom", effectiveZoom.toFixed(3));
+  stageEl.style.setProperty("--bg-pan-x", `${Number(cfg.panX) || 0}%`);
+  stageEl.style.setProperty("--bg-pan-y", `${Number(cfg.panY) || 0}%`);
+  stageEl.style.setProperty("--bg-blur", `${blurVal}px`);
+  stageEl.style.setProperty("--intro-preview-scrim", (op / 100).toFixed(2));
+  if (directional) {
+    const left = Math.min(0.96, op / 100 + 0.14);
+    const mid = Math.max(0.32, op / 100);
+    const right = Math.max(0.16, op / 100 - 0.38);
+    stageEl.style.setProperty("--idle-scrim-left", left.toFixed(2));
+    stageEl.style.setProperty("--idle-scrim-mid", mid.toFixed(2));
+    stageEl.style.setProperty("--idle-scrim-right", right.toFixed(2));
+  }
+}
+
+function getEditorPanBounds(draft) {
+  const stage = els.introBgEditorStage;
+  const mediaEl = els.introBgEditorVideo && !els.introBgEditorVideo.hidden
+    ? els.introBgEditorVideo
+    : els.introBgEditorImg;
+  const fallbackX = draft.fit === "contain" ? 35 : Math.max(0, (draft.zoom - 1) * 50);
+  const fallbackY = draft.fit === "contain" ? 35 : Math.max(0, (draft.zoom - 1) * 50);
+  if (!stage || !mediaEl) return { maxX: fallbackX, maxY: fallbackY };
+  const natW = mediaEl.tagName === "VIDEO" ? mediaEl.videoWidth : mediaEl.naturalWidth;
+  const natH = mediaEl.tagName === "VIDEO" ? mediaEl.videoHeight : mediaEl.naturalHeight;
+  const rect = stage.getBoundingClientRect();
+  if (!natW || !natH || !rect.width || !rect.height) {
+    return { maxX: fallbackX, maxY: fallbackY };
+  }
+  const mediaRatio = natW / natH;
+  const stageRatio = rect.width / rect.height;
+  let baseW = rect.width;
+  let baseH = rect.height;
+  if (draft.fit === "cover") {
+    if (mediaRatio > stageRatio) {
+      baseH = rect.height;
+      baseW = rect.height * mediaRatio;
+    } else {
+      baseW = rect.width;
+      baseH = rect.width / mediaRatio;
+    }
+    const scaledW = baseW * draft.zoom;
+    const scaledH = baseH * draft.zoom;
+    return {
+      maxX: Math.min(100, Math.max(0, (scaledW / rect.width - 1) * 50)),
+      maxY: Math.min(100, Math.max(0, (scaledH / rect.height - 1) * 50)),
+    };
+  }
+  if (mediaRatio > stageRatio) {
+    baseW = rect.width;
+    baseH = rect.width / mediaRatio;
+  } else {
+    baseH = rect.height;
+    baseW = rect.height * mediaRatio;
+  }
+  const scaledW = baseW * draft.zoom;
+  const scaledH = baseH * draft.zoom;
+  return {
+    maxX: Math.min(80, Math.max(35, (scaledW / rect.width - 1) * 50)),
+    maxY: Math.min(80, Math.max(35, (scaledH / rect.height - 1) * 50)),
+  };
+}
+
+function clampEditorPan(panX, panY, draft, { magnetic = false } = {}) {
+  const { maxX, maxY } = getEditorPanBounds(draft);
+  let x = Math.max(-maxX, Math.min(maxX, Number(panX) || 0));
+  let y = Math.max(-maxY, Math.min(maxY, Number(panY) || 0));
+  if (magnetic) {
+    if (Math.abs(x) <= 1.8) x = 0;
+    if (Math.abs(y) <= 1.8) y = 0;
+  }
+  return {
+    panX: Math.round(x * 10) / 10,
+    panY: Math.round(y * 10) / 10,
+  };
+}
+
+function formatPanLabel(panX, panY) {
+  if (Math.abs(panX) < 1 && Math.abs(panY) < 1) return "Tengah";
+  const parts = [];
+  if (panY > 1) parts.push("Atas");
+  else if (panY < -1) parts.push("Bawah");
+  if (panX > 1) parts.push("Kiri");
+  else if (panX < -1) parts.push("Kanan");
+  return parts.join(" ") || "Kustom";
+}
+
+function syncIntroBgPreviewPlayback() {
+  for (const [vid, box] of [
+    [els.introBgPreviewVideo, els.introBgBox],
+    [els.idleBgPreviewVideo, els.idleBgBox],
+  ]) {
+    if (!vid) continue;
+    if (els.viewSettings?.hidden || box?.hidden || vid.hidden || !vid.hasAttribute("src")) {
+      if (!vid.paused) vid.pause();
+      continue;
+    }
+    void vid.play().catch(() => {});
+  }
+}
 
 function clampIntroTableSec(val) {
   const num = Number(val);
@@ -465,6 +740,7 @@ function activateTab(tabName) {
   if (activeName === "events" && eventsDirty && latest) {
     renderEvents(latest);
   }
+  syncIntroBgPreviewPlayback();
 }
 
 function paintTableSelection(table) {
@@ -1327,6 +1603,266 @@ function renderSettings(state) {
     } else if (kind === "song") {
       stepBtn.disabled = (delta < 0 && introSongSec <= 0) || (delta > 0 && introSongSec >= 30);
     }
+  }
+
+  const introBgMode = settings.introBgMode || "default";
+  const introBgDim = settings.introBgDim || "medium";
+  const introBgCustom = settings.introBgCustom || null;
+  const introBgCfg = normalizeBgCfg(settings, "intro", introBgMode);
+  for (const btn of document.querySelectorAll("[data-intro-bg-mode]")) {
+    const active = btn.dataset.introBgMode === introBgMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  for (const btn of document.querySelectorAll("[data-intro-bg-dim]")) {
+    const active = btn.dataset.introBgDim === introBgDim;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.introBgDesc) {
+    els.introBgDesc.textContent = INTRO_BG_MODE_DESC[introBgMode] || INTRO_BG_MODE_DESC.default;
+  }
+  if (els.introBgBox) {
+    els.introBgBox.hidden = introBgMode === "default";
+  }
+  if (els.introBgUploadRow) {
+    els.introBgUploadRow.hidden = introBgMode !== "custom";
+  }
+  if (els.introBgFileMeta) {
+    if (introBgUploading) {
+      els.introBgFileMeta.textContent = "Mengunggah latar...";
+    } else if (introBgCustom) {
+      const kindLabel = introBgCustom.kind === "video" ? "Video" : "Gambar";
+      els.introBgFileMeta.textContent = `${introBgCustom.name} (${kindLabel}, ${formatBytes(introBgCustom.size)})`;
+    } else {
+      els.introBgFileMeta.textContent = "Format: JPG, PNG, WebP, MP4, WebM (maks. 15 MB)";
+    }
+  }
+  if (els.introBgUploadBtn) {
+    els.introBgUploadBtn.disabled = introBgUploading;
+    els.introBgUploadBtn.textContent = introBgUploading
+      ? "Mengunggah..."
+      : introBgCustom
+        ? "Ganti File"
+        : "Unggah Gambar / Video";
+  }
+  if (els.introBgDeleteBtn) {
+    els.introBgDeleteBtn.hidden = !introBgCustom;
+    els.introBgDeleteBtn.disabled = introBgUploading;
+  }
+  const previewSrc = getIntroBgPreviewSource(state);
+  const canEditBg = introBgMode !== "default" && Boolean(previewSrc.url);
+  if (els.introBgFramingMeta) {
+    const fitText = introBgCfg.fit === "contain" ? "Utuh" : "Penuh";
+    const blurPart = introBgCfg.blur > 0 ? ` · Blur ${introBgCfg.blur}px` : "";
+    els.introBgFramingMeta.textContent = canEditBg
+      ? `${fitText} · Zoom ${Math.round(introBgCfg.zoom * 100)}% · Gelap ${introBgCfg.opacity}%${blurPart}`
+      : "Unggah gambar atau video untuk mengatur bingkai";
+  }
+  if (els.introBgEditBtn) {
+    els.introBgEditBtn.hidden = !canEditBg;
+    els.introBgEditBtn.disabled = introBgUploading;
+  }
+  if (els.introBgPreview) {
+    els.introBgPreview.dataset.dim = introBgDim;
+    els.introBgPreview.classList.remove("is-thumb");
+    applyBgTransformVars(els.introBgPreview, introBgCfg);
+    const mediaKind = previewSrc.kind;
+    const mediaUrl = previewSrc.url;
+    const mediaKey = `${introBgMode}|${mediaKind}|${mediaUrl}`;
+    if (mediaKey !== lastIntroBgPreviewMediaKey) {
+      lastIntroBgPreviewMediaKey = mediaKey;
+      const showEmpty = introBgMode === "custom" && !introBgCustom?.url;
+      if (els.introBgPreviewEmpty) els.introBgPreviewEmpty.hidden = !showEmpty;
+      if (els.introBgPreviewStage) els.introBgPreviewStage.hidden = showEmpty;
+      if (mediaKind === "video" && mediaUrl) {
+        if (els.introBgPreviewImg) {
+          els.introBgPreviewImg.hidden = true;
+          els.introBgPreviewImg.classList.remove("is-wide", "is-tall");
+          els.introBgPreviewImg.removeAttribute("src");
+        }
+        if (els.introBgPreviewVideo) {
+          els.introBgPreviewVideo.src = mediaUrl;
+          els.introBgPreviewVideo.hidden = false;
+        }
+      } else if (mediaKind === "image" && mediaUrl) {
+        if (els.introBgPreviewVideo) {
+          const hadSrc = els.introBgPreviewVideo.hasAttribute("src");
+          els.introBgPreviewVideo.hidden = true;
+          els.introBgPreviewVideo.classList.remove("is-wide", "is-tall");
+          if (hadSrc) {
+            els.introBgPreviewVideo.pause();
+            els.introBgPreviewVideo.removeAttribute("src");
+            els.introBgPreviewVideo.load();
+          }
+        }
+        if (els.introBgPreviewImg) {
+          els.introBgPreviewImg.src = mediaUrl;
+          els.introBgPreviewImg.hidden = false;
+          if (els.introBgPreviewImg.complete) {
+            syncMediaAspectClass(els.introBgPreviewImg, els.introBgPreview);
+          }
+        }
+      } else {
+        if (els.introBgPreviewImg) {
+          els.introBgPreviewImg.hidden = true;
+          els.introBgPreviewImg.classList.remove("is-wide", "is-tall");
+          els.introBgPreviewImg.removeAttribute("src");
+        }
+        if (els.introBgPreviewVideo) {
+          const hadSrc = els.introBgPreviewVideo.hasAttribute("src");
+          els.introBgPreviewVideo.hidden = true;
+          els.introBgPreviewVideo.classList.remove("is-wide", "is-tall");
+          if (hadSrc) {
+            els.introBgPreviewVideo.pause();
+            els.introBgPreviewVideo.removeAttribute("src");
+            els.introBgPreviewVideo.load();
+          }
+        }
+      }
+    }
+    syncIntroBgPreviewPlayback();
+  }
+
+  const idleBgMode = settings.idleBgMode || "default";
+  const idleBgDim = settings.idleBgDim || "medium";
+  const idleBgCustom = settings.idleBgCustom || null;
+  const idlePreviewSrc = getIdleBgPreviewSource(state);
+  const idleEffectiveCfg = idleBgMode === "same"
+    ? normalizeBgCfg(settings, "intro", settings.introBgMode || "default")
+    : normalizeBgCfg(settings, "idle", idleBgMode);
+  for (const btn of document.querySelectorAll("[data-idle-bg-mode]")) {
+    const active = btn.dataset.idleBgMode === idleBgMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  for (const btn of document.querySelectorAll("[data-idle-bg-dim]")) {
+    const active = btn.dataset.idleBgDim === idleBgDim;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.idleBgDesc) {
+    els.idleBgDesc.textContent = IDLE_BG_MODE_DESC[idleBgMode] || IDLE_BG_MODE_DESC.default;
+  }
+  if (els.idleBgBox) {
+    els.idleBgBox.hidden = idleBgMode === "plain";
+  }
+  if (els.idleBgUploadRow) {
+    els.idleBgUploadRow.hidden = idleBgMode !== "custom";
+  }
+  if (els.idleBgDimRow) {
+    els.idleBgDimRow.hidden = idleBgMode === "same";
+  }
+  if (els.idleBgFileMeta) {
+    if (idleBgUploading) {
+      els.idleBgFileMeta.textContent = "Mengunggah latar...";
+    } else if (idleBgCustom) {
+      const kindLabel = idleBgCustom.kind === "video" ? "Video" : "Gambar";
+      els.idleBgFileMeta.textContent = `${idleBgCustom.name} (${kindLabel}, ${formatBytes(idleBgCustom.size)})`;
+    } else {
+      els.idleBgFileMeta.textContent = "Format: JPG, PNG, WebP, MP4, WebM (maks. 15 MB)";
+    }
+  }
+  if (els.idleBgUploadBtn) {
+    els.idleBgUploadBtn.disabled = idleBgUploading;
+    els.idleBgUploadBtn.textContent = idleBgUploading
+      ? "Mengunggah..."
+      : idleBgCustom
+        ? "Ganti File"
+        : "Unggah Gambar / Video";
+  }
+  if (els.idleBgDeleteBtn) {
+    els.idleBgDeleteBtn.hidden = !idleBgCustom;
+    els.idleBgDeleteBtn.disabled = idleBgUploading;
+  }
+  const canEditIdleBg = idleBgMode !== "plain" && Boolean(idlePreviewSrc.url);
+  if (els.idleBgFramingMeta) {
+    if (idleBgMode === "same") {
+      if (idlePreviewSrc.inheritedPlain) {
+        els.idleBgFramingMeta.textContent = "Mengikuti Latar Transisi (saat ini Polos)";
+      } else {
+        const fitText = idleEffectiveCfg.fit === "contain" ? "Utuh" : "Penuh";
+        const blurPart = idleEffectiveCfg.blur > 0 ? ` · Blur ${idleEffectiveCfg.blur}px` : "";
+        els.idleBgFramingMeta.textContent = `Mengikuti Latar Transisi (${fitText} · Zoom ${Math.round(idleEffectiveCfg.zoom * 100)}% · Gelap ${idleEffectiveCfg.opacity}%${blurPart})`;
+      }
+    } else if (canEditIdleBg) {
+      const fitText = idleEffectiveCfg.fit === "contain" ? "Utuh" : "Penuh";
+      const blurPart = idleEffectiveCfg.blur > 0 ? ` · Blur ${idleEffectiveCfg.blur}px` : "";
+      els.idleBgFramingMeta.textContent = `${fitText} · Zoom ${Math.round(idleEffectiveCfg.zoom * 100)}% · Gelap ${idleEffectiveCfg.opacity}%${blurPart}`;
+    } else {
+      els.idleBgFramingMeta.textContent = "Unggah gambar atau video untuk mengatur bingkai";
+    }
+  }
+  if (els.idleBgEditBtn) {
+    els.idleBgEditBtn.hidden = !canEditIdleBg;
+    els.idleBgEditBtn.disabled = idleBgUploading;
+    els.idleBgEditBtn.textContent = idleBgMode === "same" ? "Ubah Bingkai Transisi" : "Atur Bingkai & Efek";
+  }
+  if (els.idleBgPreview) {
+    els.idleBgPreview.dataset.dim = idleBgMode === "same" ? introBgDim : idleBgDim;
+    applyBgTransformVars(els.idleBgPreview, idleEffectiveCfg, { directional: true });
+    const idleMediaKind = idlePreviewSrc.kind;
+    const idleMediaUrl = idlePreviewSrc.url;
+    const idleMediaKey = `${idleBgMode}|${idleMediaKind}|${idleMediaUrl}|${idlePreviewSrc.inheritedPlain}`;
+    if (idleMediaKey !== lastIdleBgPreviewMediaKey) {
+      lastIdleBgPreviewMediaKey = idleMediaKey;
+      const showEmpty = (idleBgMode === "custom" && !idleBgCustom?.url) || idlePreviewSrc.inheritedPlain;
+      if (els.idleBgPreviewEmpty) els.idleBgPreviewEmpty.hidden = !showEmpty;
+      if (els.idleBgPreviewStage) els.idleBgPreviewStage.hidden = showEmpty;
+      if (idlePreviewSrc.inheritedPlain) {
+        if (els.idleBgEmptyTitle) els.idleBgEmptyTitle.textContent = "Latar Transisi sedang Polos";
+        if (els.idleBgEmptySub) els.idleBgEmptySub.textContent = "Ubah Latar Transisi atau pilih mode lain di atas";
+      } else {
+        if (els.idleBgEmptyTitle) els.idleBgEmptyTitle.textContent = "Belum ada file latar";
+        if (els.idleBgEmptySub) els.idleBgEmptySub.textContent = "Pilih gambar atau video dari perangkat ini";
+      }
+      if (idleMediaKind === "video" && idleMediaUrl) {
+        if (els.idleBgPreviewImg) {
+          els.idleBgPreviewImg.hidden = true;
+          els.idleBgPreviewImg.classList.remove("is-wide", "is-tall");
+          els.idleBgPreviewImg.removeAttribute("src");
+        }
+        if (els.idleBgPreviewVideo) {
+          els.idleBgPreviewVideo.src = idleMediaUrl;
+          els.idleBgPreviewVideo.hidden = false;
+        }
+      } else if (idleMediaKind === "image" && idleMediaUrl) {
+        if (els.idleBgPreviewVideo) {
+          const hadSrc = els.idleBgPreviewVideo.hasAttribute("src");
+          els.idleBgPreviewVideo.hidden = true;
+          els.idleBgPreviewVideo.classList.remove("is-wide", "is-tall");
+          if (hadSrc) {
+            els.idleBgPreviewVideo.pause();
+            els.idleBgPreviewVideo.removeAttribute("src");
+            els.idleBgPreviewVideo.load();
+          }
+        }
+        if (els.idleBgPreviewImg) {
+          els.idleBgPreviewImg.src = idleMediaUrl;
+          els.idleBgPreviewImg.hidden = false;
+          if (els.idleBgPreviewImg.complete) {
+            syncMediaAspectClass(els.idleBgPreviewImg, els.idleBgPreview);
+          }
+        }
+      } else {
+        if (els.idleBgPreviewImg) {
+          els.idleBgPreviewImg.hidden = true;
+          els.idleBgPreviewImg.classList.remove("is-wide", "is-tall");
+          els.idleBgPreviewImg.removeAttribute("src");
+        }
+        if (els.idleBgPreviewVideo) {
+          const hadSrc = els.idleBgPreviewVideo.hasAttribute("src");
+          els.idleBgPreviewVideo.hidden = true;
+          els.idleBgPreviewVideo.classList.remove("is-wide", "is-tall");
+          if (hadSrc) {
+            els.idleBgPreviewVideo.pause();
+            els.idleBgPreviewVideo.removeAttribute("src");
+            els.idleBgPreviewVideo.load();
+          }
+        }
+      }
+    }
+    syncIntroBgPreviewPlayback();
   }
 
   const chimeEnabled = settings.chimeEnabled !== false;
@@ -4149,6 +4685,68 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const introBgModeBtn = event.target.closest("[data-intro-bg-mode]");
+  if (introBgModeBtn) {
+    const mode = introBgModeBtn.dataset.introBgMode;
+    const labelMap = {
+      default: "Latar transisi diatur ke Polos.",
+      stage: "Latar transisi diatur ke foto Panggung.",
+      thumbnail: "Latar transisi diatur ke Sampul Lagu berikutnya.",
+      custom: "Mode latar transisi Kustom dipilih.",
+    };
+    const payload = { introBgMode: mode };
+    if (mode === "thumbnail" && (Number(latest?.settings?.introBgBlur) || 0) === 0) {
+      payload.introBgBlur = 12;
+    }
+    void updateSettings(payload, labelMap[mode] || "Latar transisi diperbarui.");
+    return;
+  }
+
+  const introBgDimBtn = event.target.closest("[data-intro-bg-dim]");
+  if (introBgDimBtn) {
+    const dim = introBgDimBtn.dataset.introBgDim;
+    const opacityMap = { light: 58, medium: 72, dark: 84 };
+    const labelMap = {
+      light: "Kegelapan latar diatur ke Cerah.",
+      medium: "Kegelapan latar diatur ke Normal.",
+      dark: "Kegelapan latar diatur ke Redup.",
+    };
+    void updateSettings(
+      { introBgDim: dim, introBgOpacity: opacityMap[dim] || 72 },
+      labelMap[dim] || "Kegelapan latar diperbarui.",
+    );
+    return;
+  }
+
+  const idleBgModeBtn = event.target.closest("[data-idle-bg-mode]");
+  if (idleBgModeBtn) {
+    const mode = idleBgModeBtn.dataset.idleBgMode;
+    const labelMap = {
+      default: "Latar layar siaga diatur ke foto Panggung.",
+      plain: "Latar layar siaga diatur ke Polos.",
+      same: "Latar layar siaga mengikuti Latar Transisi.",
+      custom: "Mode latar layar siaga Kustom dipilih.",
+    };
+    void updateSettings({ idleBgMode: mode }, labelMap[mode] || "Latar layar siaga diperbarui.");
+    return;
+  }
+
+  const idleBgDimBtn = event.target.closest("[data-idle-bg-dim]");
+  if (idleBgDimBtn) {
+    const dim = idleBgDimBtn.dataset.idleBgDim;
+    const opacityMap = { light: 58, medium: 72, dark: 84 };
+    const labelMap = {
+      light: "Kegelapan latar layar siaga diatur ke Cerah.",
+      medium: "Kegelapan latar layar siaga diatur ke Normal.",
+      dark: "Kegelapan latar layar siaga diatur ke Redup.",
+    };
+    void updateSettings(
+      { idleBgDim: dim, idleBgOpacity: opacityMap[dim] || 72 },
+      labelMap[dim] || "Kegelapan latar layar siaga diperbarui.",
+    );
+    return;
+  }
+
   const startNowBtn = event.target.closest("#op-start-now");
   if (startNowBtn) {
     startNowBtn.disabled = true;
@@ -4225,6 +4823,659 @@ if (els.settingsBgCacheToggle) {
       { backgroundCacheEnabled: next },
       next ? "Unduh cache di latar dinyalakan." : "Unduh cache di latar dimatikan.",
     );
+  });
+}
+
+if (els.introBgUploadBtn && els.introBgFileInput) {
+  els.introBgUploadBtn.addEventListener("click", () => {
+    if (!introBgUploading) els.introBgFileInput.click();
+  });
+
+  els.introBgFileInput.addEventListener("change", async () => {
+    const file = els.introBgFileInput.files?.[0];
+    if (!file) return;
+    if (els.introBgError) {
+      els.introBgError.hidden = true;
+      els.introBgError.textContent = "";
+    }
+    if (file.size > INTRO_BG_MAX_BYTES) {
+      const msg = "Ukuran file maksimal 15 MB.";
+      if (els.introBgError) {
+        els.introBgError.textContent = msg;
+        els.introBgError.hidden = false;
+      }
+      toast(msg, true);
+      els.introBgFileInput.value = "";
+      return;
+    }
+    introBgUploading = true;
+    if (latest) renderSettings(latest);
+    try {
+      const response = await fetch("/api/settings/intro-bg", {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-File-Name": encodeURIComponent(file.name || ""),
+        },
+        body: file,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 402) {
+          void bootOperator();
+        }
+        throw new Error(data.error || "Gagal mengunggah latar.");
+      }
+      if (latest && data?.settings) {
+        latest.settings = data.settings;
+        latest.displayPrefs = data.settings;
+        lastIntroBgPreviewMediaKey = "";
+        render(latest);
+      }
+      toast("Latar transisi kustom tersimpan.");
+      openIntroBgEditor();
+    } catch (error) {
+      const msg = error?.message || "Gagal mengunggah latar.";
+      if (els.introBgError) {
+        els.introBgError.textContent = msg;
+        els.introBgError.hidden = false;
+      }
+      toast(msg, true);
+    } finally {
+      introBgUploading = false;
+      els.introBgFileInput.value = "";
+      if (latest) renderSettings(latest);
+    }
+  });
+}
+
+if (els.introBgDeleteBtn) {
+  els.introBgDeleteBtn.addEventListener("click", async () => {
+    const ok = await openConfirm({
+      title: "Hapus Latar Kustom",
+      message: "File latar kustom akan dihapus dan tampilan kembali ke Polos",
+      confirmLabel: "Hapus Latar",
+      danger: true,
+    });
+    if (!ok) return;
+    els.introBgDeleteBtn.disabled = true;
+    if (els.introBgError) {
+      els.introBgError.hidden = true;
+      els.introBgError.textContent = "";
+    }
+    try {
+      const response = await fetch("/api/settings/intro-bg", { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 402) {
+          void bootOperator();
+        }
+        throw new Error(data.error || "Gagal menghapus latar kustom.");
+      }
+      if (latest && data?.settings) {
+        latest.settings = data.settings;
+        latest.displayPrefs = data.settings;
+        lastIntroBgPreviewMediaKey = "";
+        render(latest);
+      }
+      toast("Latar kustom dihapus.");
+    } catch (error) {
+      toast(error?.message || "Gagal menghapus latar kustom.", true);
+    } finally {
+      if (latest) renderSettings(latest);
+      else els.introBgDeleteBtn.disabled = false;
+    }
+  });
+}
+
+if (els.idleBgUploadBtn && els.idleBgFileInput) {
+  els.idleBgUploadBtn.addEventListener("click", () => {
+    if (!idleBgUploading) els.idleBgFileInput.click();
+  });
+
+  els.idleBgFileInput.addEventListener("change", async () => {
+    const file = els.idleBgFileInput.files?.[0];
+    if (!file) return;
+    if (els.idleBgError) {
+      els.idleBgError.hidden = true;
+      els.idleBgError.textContent = "";
+    }
+    if (file.size > INTRO_BG_MAX_BYTES) {
+      const msg = "Ukuran file maksimal 15 MB.";
+      if (els.idleBgError) {
+        els.idleBgError.textContent = msg;
+        els.idleBgError.hidden = false;
+      }
+      toast(msg, true);
+      els.idleBgFileInput.value = "";
+      return;
+    }
+    idleBgUploading = true;
+    if (latest) renderSettings(latest);
+    try {
+      const response = await fetch("/api/settings/idle-bg", {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-File-Name": encodeURIComponent(file.name || ""),
+        },
+        body: file,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 402) {
+          void bootOperator();
+        }
+        throw new Error(data.error || "Gagal mengunggah latar layar siaga.");
+      }
+      if (latest && data?.settings) {
+        latest.settings = data.settings;
+        latest.displayPrefs = data.settings;
+        lastIdleBgPreviewMediaKey = "";
+        render(latest);
+      }
+      toast("Latar layar siaga kustom tersimpan.");
+      openIntroBgEditor("idle");
+    } catch (error) {
+      const msg = error?.message || "Gagal mengunggah latar layar siaga.";
+      if (els.idleBgError) {
+        els.idleBgError.textContent = msg;
+        els.idleBgError.hidden = false;
+      }
+      toast(msg, true);
+    } finally {
+      idleBgUploading = false;
+      els.idleBgFileInput.value = "";
+      if (latest) renderSettings(latest);
+    }
+  });
+}
+
+if (els.idleBgDeleteBtn) {
+  els.idleBgDeleteBtn.addEventListener("click", async () => {
+    const ok = await openConfirm({
+      title: "Hapus Latar Layar Siaga",
+      message: "File latar kustom layar siaga akan dihapus dan kembali ke foto Panggung",
+      confirmLabel: "Hapus Latar",
+      danger: true,
+    });
+    if (!ok) return;
+    els.idleBgDeleteBtn.disabled = true;
+    if (els.idleBgError) {
+      els.idleBgError.hidden = true;
+      els.idleBgError.textContent = "";
+    }
+    try {
+      const response = await fetch("/api/settings/idle-bg", { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 402) {
+          void bootOperator();
+        }
+        throw new Error(data.error || "Gagal menghapus latar layar siaga.");
+      }
+      if (latest && data?.settings) {
+        latest.settings = data.settings;
+        latest.displayPrefs = data.settings;
+        lastIdleBgPreviewMediaKey = "";
+        render(latest);
+      }
+      toast("Latar layar siaga kustom dihapus.");
+    } catch (error) {
+      toast(error?.message || "Gagal menghapus latar layar siaga.", true);
+    } finally {
+      if (latest) renderSettings(latest);
+      else els.idleBgDeleteBtn.disabled = false;
+    }
+  });
+}
+
+if (els.introBgPreviewImg) {
+  els.introBgPreviewImg.addEventListener("load", () => {
+    syncMediaAspectClass(els.introBgPreviewImg, els.introBgPreview);
+  });
+}
+if (els.introBgPreviewVideo) {
+  els.introBgPreviewVideo.addEventListener("loadedmetadata", () => {
+    syncMediaAspectClass(els.introBgPreviewVideo, els.introBgPreview);
+  });
+}
+if (els.idleBgPreviewImg) {
+  els.idleBgPreviewImg.addEventListener("load", () => {
+    syncMediaAspectClass(els.idleBgPreviewImg, els.idleBgPreview);
+  });
+}
+if (els.idleBgPreviewVideo) {
+  els.idleBgPreviewVideo.addEventListener("loadedmetadata", () => {
+    syncMediaAspectClass(els.idleBgPreviewVideo, els.idleBgPreview);
+  });
+}
+
+function renderIntroBgEditorOverlay() {
+  const isIdle = bgEditorTarget === "idle";
+  if (els.introBgEditorOverlay) {
+    els.introBgEditorOverlay.hidden = isIdle || introBgEditorOverlayMode === "none";
+    if (!isIdle) {
+      els.introBgEditorOverlay.dataset.mode = introBgEditorOverlayMode;
+      if (introBgEditorOverlayMode === "same") {
+        if (els.introBgEditorKicker) els.introBgEditorKicker.textContent = "Lagu Berikutnya";
+        if (els.introBgEditorNum) els.introBgEditorNum.textContent = "4";
+        if (els.introBgEditorLabel) els.introBgEditorLabel.textContent = "Detik";
+        if (els.introBgEditorTitleSample) els.introBgEditorTitleSample.textContent = "Judul Lagu ke-2 · 004 Meja 3";
+      } else {
+        if (els.introBgEditorKicker) els.introBgEditorKicker.textContent = "Antrian Berikutnya";
+        if (els.introBgEditorNum) els.introBgEditorNum.textContent = "004";
+        if (els.introBgEditorLabel) els.introBgEditorLabel.textContent = "Meja 3";
+        if (els.introBgEditorTitleSample) els.introBgEditorTitleSample.textContent = "Judul Lagu Berikutnya";
+      }
+    }
+  }
+  if (els.introBgEditorIdleOverlay) {
+    els.introBgEditorIdleOverlay.hidden = !isIdle || introBgEditorOverlayMode === "none";
+    if (isIdle) {
+      const showQueue = introBgEditorOverlayMode === "idle-queue";
+      if (els.idleEditorTitle) els.idleEditorTitle.textContent = showQueue ? "Lagu Segera Dimulai" : "Silakan Pilih Lagu";
+      if (els.idleEditorSub) {
+        els.idleEditorSub.textContent = showQueue
+          ? "Meja Berikut Bersiap ke Mic Saat Nomor Dipanggil"
+          : "Sebutkan Judul Lagu dan Nomor Meja ke Operator";
+      }
+      if (els.idleEditorQueue) els.idleEditorQueue.hidden = !showQueue;
+    }
+  }
+  for (const btn of document.querySelectorAll("[data-editor-overlay]")) {
+    const active = btn.dataset.editorOverlay === introBgEditorOverlayMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function renderIntroBgEditor() {
+  if (!introBgEditorDraft || !els.introBgEditorStage) return;
+  const d = introBgEditorDraft;
+  const isIdle = bgEditorTarget === "idle";
+  els.introBgEditorStage.dataset.target = isIdle ? "idle" : "intro";
+  applyBgTransformVars(els.introBgEditorStage, d, { directional: isIdle });
+
+  const zoomPct = Math.round(d.zoom * 100);
+  if (els.introBgZoomSlider) {
+    els.introBgZoomSlider.value = String(zoomPct);
+    setSliderFill(els.introBgZoomSlider);
+  }
+  if (els.introBgZoomVal) els.introBgZoomVal.textContent = `${zoomPct}%`;
+  if (els.introBgZoomOut) els.introBgZoomOut.disabled = zoomPct <= 100;
+  if (els.introBgZoomIn) els.introBgZoomIn.disabled = zoomPct >= 250;
+
+  if (els.introBgOpacitySlider) {
+    els.introBgOpacitySlider.value = String(d.opacity);
+    setSliderFill(els.introBgOpacitySlider);
+  }
+  if (els.introBgOpacityVal) els.introBgOpacityVal.textContent = `${d.opacity}%`;
+
+  if (els.introBgBlurSlider) {
+    els.introBgBlurSlider.value = String(d.blur);
+    setSliderFill(els.introBgBlurSlider);
+  }
+  if (els.introBgBlurVal) els.introBgBlurVal.textContent = d.blur === 0 ? "Tajam" : `${d.blur}px`;
+
+  for (const btn of document.querySelectorAll("[data-editor-fit]")) {
+    const active = btn.dataset.editorFit === d.fit;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (els.introBgEditorHud) {
+    els.introBgEditorHud.textContent = `${zoomPct}% · ${formatPanLabel(d.panX, d.panY)}`;
+  }
+  renderIntroBgEditorOverlay();
+}
+
+function setIntroBgEditorZoom(nextPct) {
+  if (!introBgEditorDraft) return;
+  const clampedPct = Math.max(100, Math.min(250, Math.round(Number(nextPct) || 100)));
+  introBgEditorDraft.zoom = clampedPct / 100;
+  const clamped = clampEditorPan(introBgEditorDraft.panX, introBgEditorDraft.panY, introBgEditorDraft);
+  introBgEditorDraft.panX = clamped.panX;
+  introBgEditorDraft.panY = clamped.panY;
+  renderIntroBgEditor();
+}
+
+function closeIntroBgEditor() {
+  introBgEditorDrag = null;
+  els.introBgEditorStage?.classList.remove("is-dragging");
+  if (els.introBgEditorVideo) {
+    const hadSrc = els.introBgEditorVideo.hasAttribute("src");
+    els.introBgEditorVideo.hidden = true;
+    els.introBgEditorVideo.classList.remove("is-wide", "is-tall");
+    if (hadSrc) {
+      els.introBgEditorVideo.pause();
+      els.introBgEditorVideo.removeAttribute("src");
+      els.introBgEditorVideo.load();
+    }
+  }
+  if (els.introBgEditorImg) {
+    els.introBgEditorImg.hidden = true;
+    els.introBgEditorImg.classList.remove("is-wide", "is-tall");
+    els.introBgEditorImg.removeAttribute("src");
+  }
+  introBgEditorDraft = null;
+  if (els.introBgEditorDialog?.open) {
+    els.introBgEditorDialog.close();
+  }
+}
+
+function openIntroBgEditor(target = "intro") {
+  if (!els.introBgEditorDialog || !latest) return;
+  const resolvedTarget = target === "idle" ? "idle" : "intro";
+  const src = resolvedTarget === "idle" ? getIdleBgPreviewSource(latest) : getIntroBgPreviewSource(latest);
+  if (!src.url) {
+    toast("Pilih atau unggah gambar latar terlebih dahulu.", true);
+    return;
+  }
+  bgEditorTarget = resolvedTarget === "idle" && src.effectiveTarget === "intro" ? "intro" : resolvedTarget;
+  const isIdle = bgEditorTarget === "idle";
+  const settings = latest.settings || latest.displayPrefs || {};
+  introBgEditorDraft = normalizeBgCfg(settings, bgEditorTarget);
+  introBgEditorOverlayMode = isIdle ? "idle" : "new";
+  introBgEditorDrag = null;
+  els.introBgEditorStage?.classList.remove("is-dragging");
+  if (els.introBgEditorTitle) {
+    els.introBgEditorTitle.textContent = isIdle ? "Atur Latar Layar Siaga" : "Atur Latar Transisi";
+  }
+  if (els.introBgOverlayToggle) {
+    const btns = els.introBgOverlayToggle.querySelectorAll("[data-editor-overlay]");
+    if (btns.length >= 3) {
+      if (isIdle) {
+        btns[0].dataset.editorOverlay = "idle";
+        btns[0].textContent = "Layar Siaga";
+        btns[1].dataset.editorOverlay = "idle-queue";
+        btns[1].textContent = "Dengan Antrian";
+        btns[2].dataset.editorOverlay = "none";
+        btns[2].textContent = "Tanpa Teks";
+      } else {
+        btns[0].dataset.editorOverlay = "new";
+        btns[0].textContent = "Antrian Baru";
+        btns[1].dataset.editorOverlay = "same";
+        btns[1].textContent = "Lagu ke-2";
+        btns[2].dataset.editorOverlay = "none";
+        btns[2].textContent = "Tanpa Teks";
+      }
+    }
+  }
+
+  if (src.kind === "video") {
+    if (els.introBgEditorImg) {
+      els.introBgEditorImg.hidden = true;
+      els.introBgEditorImg.removeAttribute("src");
+    }
+    if (els.introBgEditorVideo) {
+      els.introBgEditorVideo.src = src.url;
+      els.introBgEditorVideo.hidden = false;
+      els.introBgEditorVideo.muted = true;
+      els.introBgEditorVideo.loop = true;
+      void els.introBgEditorVideo.play().catch(() => {});
+    }
+  } else {
+    if (els.introBgEditorVideo) {
+      const hadSrc = els.introBgEditorVideo.hasAttribute("src");
+      els.introBgEditorVideo.hidden = true;
+      if (hadSrc) {
+        els.introBgEditorVideo.pause();
+        els.introBgEditorVideo.removeAttribute("src");
+        els.introBgEditorVideo.load();
+      }
+    }
+    if (els.introBgEditorImg) {
+      els.introBgEditorImg.src = src.url;
+      els.introBgEditorImg.hidden = false;
+    }
+  }
+
+  renderIntroBgEditor();
+  if (!els.introBgEditorDialog.open) {
+    els.introBgEditorDialog.showModal();
+  }
+  if (els.introBgEditorImg && !els.introBgEditorImg.hidden && els.introBgEditorImg.complete) {
+    syncMediaAspectClass(els.introBgEditorImg, els.introBgEditorStage);
+  }
+  if (els.introBgEditorVideo && !els.introBgEditorVideo.hidden && els.introBgEditorVideo.readyState >= 1) {
+    syncMediaAspectClass(els.introBgEditorVideo, els.introBgEditorStage);
+  }
+  els.introBgEditorStage?.focus();
+}
+
+if (els.introBgEditBtn) {
+  els.introBgEditBtn.addEventListener("click", () => openIntroBgEditor("intro"));
+}
+if (els.idleBgEditBtn) {
+  els.idleBgEditBtn.addEventListener("click", () => {
+    const src = getIdleBgPreviewSource(latest);
+    openIntroBgEditor(src.effectiveTarget === "intro" ? "intro" : "idle");
+  });
+}
+
+if (els.introBgEditorImg) {
+  els.introBgEditorImg.addEventListener("load", () => {
+    syncMediaAspectClass(els.introBgEditorImg, els.introBgEditorStage);
+    if (introBgEditorDraft) {
+      const clamped = clampEditorPan(introBgEditorDraft.panX, introBgEditorDraft.panY, introBgEditorDraft);
+      introBgEditorDraft.panX = clamped.panX;
+      introBgEditorDraft.panY = clamped.panY;
+      renderIntroBgEditor();
+    }
+  });
+}
+
+if (els.introBgEditorVideo) {
+  els.introBgEditorVideo.addEventListener("loadedmetadata", () => {
+    syncMediaAspectClass(els.introBgEditorVideo, els.introBgEditorStage);
+    if (introBgEditorDraft) {
+      const clamped = clampEditorPan(introBgEditorDraft.panX, introBgEditorDraft.panY, introBgEditorDraft);
+      introBgEditorDraft.panX = clamped.panX;
+      introBgEditorDraft.panY = clamped.panY;
+      renderIntroBgEditor();
+    }
+  });
+}
+
+if (els.introBgEditorStage) {
+  els.introBgEditorStage.addEventListener("pointerdown", (event) => {
+    if (!introBgEditorDraft || event.button > 0) return;
+    event.preventDefault();
+    els.introBgEditorStage.setPointerCapture(event.pointerId);
+    els.introBgEditorStage.classList.add("is-dragging");
+    introBgEditorDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origPanX: introBgEditorDraft.panX,
+      origPanY: introBgEditorDraft.panY,
+    };
+  });
+
+  els.introBgEditorStage.addEventListener("pointermove", (event) => {
+    if (!introBgEditorDrag || !introBgEditorDraft || event.pointerId !== introBgEditorDrag.pointerId) return;
+    const rect = els.introBgEditorStage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dxPct = ((event.clientX - introBgEditorDrag.startX) / rect.width) * 100;
+    const dyPct = ((event.clientY - introBgEditorDrag.startY) / rect.height) * 100;
+    const next = clampEditorPan(
+      introBgEditorDrag.origPanX + dxPct,
+      introBgEditorDrag.origPanY + dyPct,
+      introBgEditorDraft,
+      { magnetic: true },
+    );
+    introBgEditorDraft.panX = next.panX;
+    introBgEditorDraft.panY = next.panY;
+    renderIntroBgEditor();
+  });
+
+  const endDrag = (event) => {
+    if (!introBgEditorDrag || (event && event.pointerId !== introBgEditorDrag.pointerId)) return;
+    introBgEditorDrag = null;
+    els.introBgEditorStage.classList.remove("is-dragging");
+  };
+  els.introBgEditorStage.addEventListener("pointerup", endDrag);
+  els.introBgEditorStage.addEventListener("pointercancel", endDrag);
+
+  els.introBgEditorStage.addEventListener("wheel", (event) => {
+    if (!introBgEditorDraft) return;
+    event.preventDefault();
+    const delta = event.deltaY < 0 ? 5 : -5;
+    setIntroBgEditorZoom(Math.round(introBgEditorDraft.zoom * 100) + delta);
+  }, { passive: false });
+
+  els.introBgEditorStage.addEventListener("keydown", (event) => {
+    if (!introBgEditorDraft) return;
+    const step = event.shiftKey ? 6 : 2;
+    let handled = true;
+    if (event.key === "ArrowLeft") introBgEditorDraft.panX -= step;
+    else if (event.key === "ArrowRight") introBgEditorDraft.panX += step;
+    else if (event.key === "ArrowUp") introBgEditorDraft.panY -= step;
+    else if (event.key === "ArrowDown") introBgEditorDraft.panY += step;
+    else if (event.key === "+" || event.key === "=") {
+      setIntroBgEditorZoom(Math.round(introBgEditorDraft.zoom * 100) + 5);
+      event.preventDefault();
+      return;
+    } else if (event.key === "-") {
+      setIntroBgEditorZoom(Math.round(introBgEditorDraft.zoom * 100) - 5);
+      event.preventDefault();
+      return;
+    } else if (event.key === "0") {
+      introBgEditorDraft.panX = 0;
+      introBgEditorDraft.panY = 0;
+    } else {
+      handled = false;
+    }
+    if (!handled) return;
+    event.preventDefault();
+    const next = clampEditorPan(introBgEditorDraft.panX, introBgEditorDraft.panY, introBgEditorDraft);
+    introBgEditorDraft.panX = next.panX;
+    introBgEditorDraft.panY = next.panY;
+    renderIntroBgEditor();
+  });
+}
+
+if (els.introBgZoomSlider) {
+  els.introBgZoomSlider.addEventListener("input", () => {
+    setIntroBgEditorZoom(els.introBgZoomSlider.value);
+  });
+}
+if (els.introBgZoomOut) {
+  els.introBgZoomOut.addEventListener("click", () => {
+    if (!introBgEditorDraft) return;
+    setIntroBgEditorZoom(Math.round(introBgEditorDraft.zoom * 100) - 10);
+  });
+}
+if (els.introBgZoomIn) {
+  els.introBgZoomIn.addEventListener("click", () => {
+    if (!introBgEditorDraft) return;
+    setIntroBgEditorZoom(Math.round(introBgEditorDraft.zoom * 100) + 10);
+  });
+}
+if (els.introBgOpacitySlider) {
+  els.introBgOpacitySlider.addEventListener("input", () => {
+    if (!introBgEditorDraft) return;
+    introBgEditorDraft.opacity = Math.max(50, Math.min(88, Math.round(Number(els.introBgOpacitySlider.value) || 72)));
+    renderIntroBgEditor();
+  });
+}
+if (els.introBgBlurSlider) {
+  els.introBgBlurSlider.addEventListener("input", () => {
+    if (!introBgEditorDraft) return;
+    introBgEditorDraft.blur = Math.max(0, Math.min(20, Math.round(Number(els.introBgBlurSlider.value) || 0)));
+    renderIntroBgEditor();
+  });
+}
+
+if (els.introBgEditorDialog) {
+  els.introBgEditorDialog.addEventListener("click", (event) => {
+    if (event.target === els.introBgEditorDialog) {
+      closeIntroBgEditor();
+      return;
+    }
+    const overlayBtn = event.target.closest("[data-editor-overlay]");
+    if (overlayBtn) {
+      introBgEditorOverlayMode = overlayBtn.dataset.editorOverlay || "new";
+      renderIntroBgEditorOverlay();
+      return;
+    }
+    const fitBtn = event.target.closest("[data-editor-fit]");
+    if (fitBtn && introBgEditorDraft) {
+      introBgEditorDraft.fit = fitBtn.dataset.editorFit === "contain" ? "contain" : "cover";
+      const next = clampEditorPan(introBgEditorDraft.panX, introBgEditorDraft.panY, introBgEditorDraft);
+      introBgEditorDraft.panX = next.panX;
+      introBgEditorDraft.panY = next.panY;
+      renderIntroBgEditor();
+      return;
+    }
+    const posBtn = event.target.closest("[data-editor-pos]");
+    if (posBtn && introBgEditorDraft) {
+      const pos = posBtn.dataset.editorPos;
+      const { maxY } = getEditorPanBounds(introBgEditorDraft);
+      if (pos === "top") {
+        introBgEditorDraft.panX = 0;
+        introBgEditorDraft.panY = Math.round(maxY * 10) / 10;
+      } else if (pos === "bottom") {
+        introBgEditorDraft.panX = 0;
+        introBgEditorDraft.panY = Math.round(-maxY * 10) / 10;
+      } else {
+        introBgEditorDraft.panX = 0;
+        introBgEditorDraft.panY = 0;
+      }
+      renderIntroBgEditor();
+    }
+  });
+
+  els.introBgEditorDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeIntroBgEditor();
+  });
+}
+
+if (els.introBgEditorReset) {
+  els.introBgEditorReset.addEventListener("click", () => {
+    if (!introBgEditorDraft) return;
+    introBgEditorDraft.fit = "cover";
+    introBgEditorDraft.zoom = 1;
+    introBgEditorDraft.panX = 0;
+    introBgEditorDraft.panY = 0;
+    introBgEditorDraft.blur = bgEditorTarget === "intro" && introBgEditorDraft.mode === "thumbnail" ? 12 : 0;
+    introBgEditorDraft.opacity = 72;
+    renderIntroBgEditor();
+  });
+}
+
+if (els.introBgEditorCancel) {
+  els.introBgEditorCancel.addEventListener("click", () => closeIntroBgEditor());
+}
+
+if (els.introBgEditorSave) {
+  els.introBgEditorSave.addEventListener("click", async () => {
+    if (!introBgEditorDraft || introBgEditorSaving) return;
+    introBgEditorSaving = true;
+    els.introBgEditorSave.disabled = true;
+    const d = introBgEditorDraft;
+    const prefix = bgEditorTarget === "idle" ? "idle" : "intro";
+    const msg = bgEditorTarget === "idle"
+      ? "Tampilan latar layar siaga disimpan."
+      : "Tampilan latar transisi disimpan.";
+    try {
+      await updateSettings(
+        {
+          [`${prefix}BgFit`]: d.fit,
+          [`${prefix}BgZoom`]: d.zoom,
+          [`${prefix}BgPanX`]: d.panX,
+          [`${prefix}BgPanY`]: d.panY,
+          [`${prefix}BgBlur`]: d.blur,
+          [`${prefix}BgOpacity`]: d.opacity,
+        },
+        msg,
+      );
+      closeIntroBgEditor();
+    } finally {
+      introBgEditorSaving = false;
+      if (els.introBgEditorSave) els.introBgEditorSave.disabled = false;
+    }
   });
 }
 
