@@ -5520,26 +5520,7 @@ function initNativePlayerIfRequested() {
       if (meta.ticketId !== current.ticketId || Number(meta.slotNo) !== Number(current.slotNo)) return;
       if (meta.startedAt && current.startedAt && meta.startedAt !== current.startedAt) return;
       lastDisplaySeen = Date.now();
-      const message = String(meta.message || "Native Player (mpv) gagal memutar video.").slice(0, 320);
-      const slot = currentSlot();
-      const ticket = findTicket(current.ticketId);
-      current.playbackError = message;
-      current.paused = true;
-      current.displayPlaying = false;
-      if (slot) {
-        slot.error = message;
-        slot.lastError = message;
-        if (slot.videoId) clearHlsSegmentVideoCache(slot.videoId);
-      }
-      logEvent("slot.failed_playback", {
-        ticketId: current.ticketId,
-        number: ticket?.number,
-        slotNo: current.slotNo,
-        title: slot?.title,
-        error: message,
-      });
-      saveState();
-      broadcast();
+      handlePlaybackFailure(meta.message || "Native Player (mpv) gagal memutar video.");
     },
     onBgmProgress: (meta, pos) => {
       const bgm = ensureBgm();
@@ -5956,12 +5937,17 @@ function startSlot(ticket, slot, { source } = {}) {
   pumpDeferredSlotPreparations();
 }
 
-function retryCurrentPlayback() {
+function retryCurrentPlayback({ auto = false } = {}) {
   const current = state.current;
   if (!current) return null;
   const ticket = findTicket(current.ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === current.slotNo);
   if (!ticket || !slot) return null;
+
+  const resumePos =
+    auto && current.displayPlaying && Number(current.position) > 4
+      ? Math.max(0, Math.floor(Number(current.position) - 1))
+      : 0;
 
   current.playbackError = null;
   slot.error = null;
@@ -5991,7 +5977,7 @@ function retryCurrentPlayback() {
   const startedAt = nowIso();
   slot.startedAt = startedAt;
   current.startedAt = startedAt;
-  current.position = 0;
+  current.position = resumePos;
   current.positionAt = null;
   current.paused = false;
   current.seekId = (Number(current.seekId) || 0) + 1;
@@ -6003,7 +5989,7 @@ function retryCurrentPlayback() {
   } else {
     streamResolveQuietUntil = 0;
   }
-  logEvent("slot.playback_retry", {
+  logEvent(auto ? "slot.playback_auto_retry" : "slot.playback_retry", {
     ticketId: ticket.id,
     number: ticket.number,
     slotNo: slot.slotNo,
@@ -6011,11 +5997,58 @@ function retryCurrentPlayback() {
     attempt: current.retryCount,
     mode: current.source,
     progressive: Boolean(current.forceProgressive),
+    resumePos,
   });
   saveState();
   broadcast();
   applyBackgroundCachePolicy();
   return { current: currentView(), playback: playbackView() };
+}
+
+function handlePlaybackFailure(rawMessage) {
+  const current = state.current;
+  if (!current) return { autoRetried: false, held: false };
+  const slot = currentSlot();
+  const ticket = findTicket(current.ticketId);
+  if (slot) {
+    const canSwitchHlsToProg =
+      current.source === "stream" &&
+      !current.forceProgressive &&
+      slot.streamProtocol !== "progressive";
+    const canSwitchStreamToFile =
+      current.source === "stream" && !current.triedFile && isUsableFile(slot.file);
+    const canSwitchFileToStream =
+      current.source === "file" && Boolean(slot.videoId && VIDEO_ID_RE.test(slot.videoId));
+    if (
+      (Number(current.retryCount) || 0) < 1 &&
+      (canSwitchHlsToProg || canSwitchStreamToFile || canSwitchFileToStream)
+    ) {
+      const retried = retryCurrentPlayback({ auto: true });
+      if (retried) return { autoRetried: true, ...retried };
+    }
+  }
+  const message = friendlyYtError(rawMessage).slice(0, 320) || "Video gagal diputar.";
+  if (current.playbackError === message) {
+    return { autoRetried: false, held: true, duplicate: true };
+  }
+  current.playbackError = message;
+  current.paused = true;
+  current.displayPlaying = false;
+  if (slot) {
+    slot.error = message;
+    slot.lastError = message;
+    if (slot.videoId) clearHlsSegmentVideoCache(slot.videoId);
+  }
+  logEvent("slot.failed_playback", {
+    ticketId: current.ticketId,
+    number: ticket?.number,
+    slotNo: current.slotNo,
+    title: slot?.title,
+    error: message,
+  });
+  saveState();
+  broadcast();
+  return { autoRetried: false, held: true };
 }
 
 function finishCurrent(nextStatus, message = "", { log = true } = {}) {
@@ -8021,30 +8054,8 @@ async function handleRequest(request, response) {
       return sendJson(response, 200, { ok: true, ignored: true });
     }
     lastDisplaySeen = Date.now();
-    const message = String(body?.message || "Video gagal diputar.").slice(0, 320);
-    if (state.current.playbackError === message) {
-      return sendJson(response, 200, { ok: true, held: true, duplicate: true });
-    }
-    const slot = currentSlot();
-    const ticket = findTicket(state.current.ticketId);
-    state.current.playbackError = message;
-    state.current.paused = true;
-    state.current.displayPlaying = false;
-    if (slot) {
-      slot.error = message;
-      slot.lastError = message;
-      if (slot.videoId) clearHlsSegmentVideoCache(slot.videoId);
-    }
-    logEvent("slot.failed_playback", {
-      ticketId: state.current.ticketId,
-      number: ticket?.number,
-      slotNo: state.current.slotNo,
-      title: slot?.title,
-      error: message,
-    });
-    saveState();
-    broadcast();
-    return sendJson(response, 200, { ok: true, held: true });
+    const outcome = handlePlaybackFailure(body?.message || "Video gagal diputar.");
+    return sendJson(response, 200, { ok: true, ...outcome });
   }
 
   const slotDeleteMatch =
