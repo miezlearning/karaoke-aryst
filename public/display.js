@@ -7,6 +7,9 @@ const bgmAudio = document.querySelector("#bgm-audio");
 const bgmAudioAlt = document.querySelector("#bgm-audio-alt");
 const bgmDecks = [bgmAudio, bgmAudioAlt].filter(Boolean);
 const idle = document.querySelector("#idle");
+const idleBackdrop = document.querySelector("#idle-backdrop");
+const idleBgImg = document.querySelector("#idle-bg-img");
+const idleBgVideo = document.querySelector("#idle-bg-video");
 const idleClock = document.querySelector("#idle-clock");
 const idleDate = document.querySelector("#idle-date");
 const idleKicker = document.querySelector("#idle-kicker");
@@ -40,6 +43,9 @@ const screenSearchQuery = document.querySelector("#screen-search-query");
 const screenSearchPitch = document.querySelector("#screen-search-pitch");
 const screenSearchList = document.querySelector("#screen-search-list");
 const screenIntro = document.querySelector("#screen-intro");
+const introBackdrop = document.querySelector("#intro-backdrop");
+const introBgImg = document.querySelector("#intro-bg-img");
+const introBgVideo = document.querySelector("#intro-bg-video");
 const introKicker = document.querySelector("#intro-kicker");
 const introTicket = document.querySelector("#intro-ticket");
 const introCallout = document.querySelector("#intro-callout");
@@ -1644,6 +1650,364 @@ let introTickTimer = null;
 let lastIntroDigit = null;
 let introLocalEndsAt = 0;
 let introMaxSec = 8;
+let activeIntroBgKey = "";
+let introBgLoadSeq = 0;
+let activeIdleBgKey = "";
+
+function readBgCfg(prefs, prefix = "intro", defaultBlur = 0) {
+  const fit = prefs?.[`${prefix}BgFit`] === "contain" ? "contain" : "cover";
+  const rawZoom = Number(prefs?.[`${prefix}BgZoom`]);
+  const zoom = Number.isFinite(rawZoom) ? Math.max(1, Math.min(2.5, rawZoom)) : 1;
+  const rawPanX = Number(prefs?.[`${prefix}BgPanX`]);
+  const panX = Number.isFinite(rawPanX) ? Math.max(-100, Math.min(100, rawPanX)) : 0;
+  const rawPanY = Number(prefs?.[`${prefix}BgPanY`]);
+  const panY = Number.isFinite(rawPanY) ? Math.max(-100, Math.min(100, rawPanY)) : 0;
+  const rawBlur = prefs?.[`${prefix}BgBlur`];
+  const blurVal = rawBlur !== undefined && rawBlur !== null && rawBlur !== "" && Number.isFinite(Number(rawBlur))
+    ? Math.max(0, Math.min(20, Math.round(Number(rawBlur))))
+    : defaultBlur;
+  const effectiveBlur = isLowMemDisplay() ? Math.min(10, blurVal) : blurVal;
+  const effectiveZoom = fit === "cover" && effectiveBlur > 0 ? zoom * (1 + effectiveBlur * 0.008) : zoom;
+  const dim = prefs?.[`${prefix}BgDim`] || "medium";
+  const dimOpacity = dim === "light" ? 58 : dim === "dark" ? 84 : 72;
+  const rawOpacity = prefs?.[`${prefix}BgOpacity`];
+  const opacity = rawOpacity !== undefined && rawOpacity !== null && rawOpacity !== "" && Number.isFinite(Number(rawOpacity))
+    ? Math.max(50, Math.min(88, Math.round(Number(rawOpacity))))
+    : dimOpacity;
+  return { fit, zoom, panX, panY, effectiveBlur, effectiveZoom, dim, opacity };
+}
+
+function resolveIdleBackdropConfig(prefs) {
+  const mode = prefs?.idleBgMode || "default";
+  const idleCfg = readBgCfg(prefs, "idle", 0);
+  if (mode === "plain") {
+    return { mode: "plain", kind: "none", url: "", keepBg: false, cfg: idleCfg };
+  }
+  if (mode === "same") {
+    const introMode = prefs?.introBgMode || "default";
+    const introCfg = readBgCfg(prefs, "intro", introMode === "thumbnail" ? 12 : 0);
+    if (introMode === "custom" && prefs?.introBgCustom?.url) {
+      return {
+        mode: "same",
+        kind: prefs.introBgCustom.kind === "video" ? "video" : "image",
+        url: prefs.introBgCustom.url,
+        keepBg: true,
+        cfg: introCfg,
+      };
+    }
+    if (introMode === "stage") {
+      return { mode: "same", kind: "image", url: "/stage-backdrop.jpg", keepBg: true, cfg: introCfg };
+    }
+    if (introMode === "thumbnail") {
+      return { mode: "same", kind: "image", url: "/stage-backdrop.jpg", keepBg: false, cfg: introCfg };
+    }
+    return { mode: "plain", kind: "none", url: "", keepBg: false, cfg: introCfg };
+  }
+  if (mode === "custom") {
+    if (prefs?.idleBgCustom?.url) {
+      return {
+        mode: "custom",
+        kind: prefs.idleBgCustom.kind === "video" ? "video" : "image",
+        url: prefs.idleBgCustom.url,
+        keepBg: true,
+        cfg: idleCfg,
+      };
+    }
+    return { mode: "plain", kind: "none", url: "", keepBg: false, cfg: idleCfg };
+  }
+  return { mode: "default", kind: "image", url: "/stage-backdrop.jpg", keepBg: false, cfg: idleCfg };
+}
+
+function applyIdleBgStyle(resolved) {
+  if (!idleBackdrop || !resolved) return;
+  const { cfg } = resolved;
+  const op = Math.max(50, Math.min(88, Number(cfg.opacity) || 72));
+  const left = Math.min(0.96, op / 100 + 0.14);
+  const mid = Math.max(0.32, op / 100);
+  const right = Math.max(0.16, op / 100 - 0.38);
+  idleBackdrop.dataset.mode = resolved.mode;
+  idleBackdrop.dataset.fit = cfg.fit;
+  idleBackdrop.dataset.dim = cfg.dim;
+  idleBackdrop.dataset.keepBg = resolved.keepBg ? "true" : "false";
+  idleBackdrop.style.setProperty("--bg-zoom", cfg.effectiveZoom.toFixed(3));
+  idleBackdrop.style.setProperty("--bg-pan-x", `${cfg.panX}%`);
+  idleBackdrop.style.setProperty("--bg-pan-y", `${cfg.panY}%`);
+  idleBackdrop.style.setProperty("--bg-blur", `${cfg.effectiveBlur}px`);
+  idleBackdrop.style.setProperty("--idle-scrim-left", left.toFixed(2));
+  idleBackdrop.style.setProperty("--idle-scrim-mid", mid.toFixed(2));
+  idleBackdrop.style.setProperty("--idle-scrim-right", right.toFixed(2));
+}
+
+function pauseIdleBgVideo() {
+  if (idleBgVideo && !idleBgVideo.paused) idleBgVideo.pause();
+}
+
+function stopIdleBgVideo() {
+  if (!idleBgVideo) return;
+  const hadSrc = idleBgVideo.hasAttribute("src") || idleBgVideo.readyState > 0;
+  idleBgVideo.hidden = true;
+  idleBgVideo.classList.remove("is-wide", "is-tall");
+  if (hadSrc) {
+    idleBgVideo.pause();
+    idleBgVideo.removeAttribute("src");
+    idleBgVideo.load();
+  }
+}
+
+function syncIdleBackdrop(prefs) {
+  if (!idleBackdrop) return;
+  const resolved = resolveIdleBackdropConfig(prefs);
+  applyIdleBgStyle(resolved);
+  const bgKey = `${resolved.mode}|${resolved.kind}|${resolved.url}`;
+  if (bgKey !== activeIdleBgKey) {
+    activeIdleBgKey = bgKey;
+    if (resolved.kind === "video" && resolved.url) {
+      if (idleBgImg) {
+        idleBgImg.hidden = true;
+        idleBgImg.classList.remove("is-wide", "is-tall");
+        idleBgImg.removeAttribute("src");
+      }
+      if (idleBgVideo) {
+        idleBgVideo.muted = true;
+        idleBgVideo.loop = true;
+        idleBgVideo.src = resolved.url;
+        idleBgVideo.hidden = false;
+        if (!idle?.hidden) void idleBgVideo.play().catch(() => {});
+      }
+    } else if (resolved.kind === "image" && resolved.url) {
+      stopIdleBgVideo();
+      if (idleBgImg) {
+        idleBgImg.src = resolved.url;
+        idleBgImg.hidden = false;
+        if (idleBgImg.complete) syncIntroMediaAspectClass(idleBgImg, idleBackdrop);
+      }
+    } else {
+      stopIdleBgVideo();
+      if (idleBgImg) {
+        idleBgImg.hidden = true;
+        idleBgImg.classList.remove("is-wide", "is-tall");
+        idleBgImg.removeAttribute("src");
+      }
+    }
+  } else if (resolved.kind === "video" && idleBgVideo && !idleBgVideo.hidden && !idle?.hidden && idleBgVideo.paused) {
+    void idleBgVideo.play().catch(() => {});
+  }
+}
+
+function syncIntroMediaAspectClass(mediaEl, stageEl) {
+  if (!mediaEl || !stageEl) return;
+  const natW = mediaEl.tagName === "VIDEO" ? mediaEl.videoWidth : mediaEl.naturalWidth;
+  const natH = mediaEl.tagName === "VIDEO" ? mediaEl.videoHeight : mediaEl.naturalHeight;
+  if (!natW || !natH) {
+    mediaEl.classList.remove("is-wide", "is-tall");
+    return;
+  }
+  const rect = stageEl.getBoundingClientRect();
+  const stageW = rect.width || window.innerWidth || 16;
+  const stageH = rect.height || window.innerHeight || 9;
+  const isWide = natW / natH > stageW / stageH;
+  mediaEl.classList.toggle("is-wide", isWide);
+  mediaEl.classList.toggle("is-tall", !isWide);
+}
+
+function applyIntroBgStyle(prefs) {
+  if (!introBackdrop) return;
+  const mode = prefs?.introBgMode || "default";
+  const cfg = readBgCfg(prefs, "intro", mode === "thumbnail" ? 12 : 0);
+
+  introBackdrop.dataset.dim = cfg.dim;
+  introBackdrop.dataset.fit = cfg.fit;
+  introBackdrop.style.setProperty("--bg-zoom", cfg.effectiveZoom.toFixed(3));
+  introBackdrop.style.setProperty("--bg-pan-x", `${cfg.panX}%`);
+  introBackdrop.style.setProperty("--bg-pan-y", `${cfg.panY}%`);
+  introBackdrop.style.setProperty("--bg-blur", `${cfg.effectiveBlur}px`);
+  introBackdrop.style.setProperty("--intro-scrim-alpha", (cfg.opacity / 100).toFixed(2));
+}
+
+function clearIntroBackdrop() {
+  introBgLoadSeq += 1;
+  activeIntroBgKey = "";
+  if (introBackdrop) {
+    introBackdrop.hidden = true;
+    introBackdrop.classList.remove("is-thumb");
+  }
+  if (introBgImg) {
+    introBgImg.hidden = true;
+    introBgImg.classList.remove("is-wide", "is-tall");
+    introBgImg.removeAttribute("src");
+  }
+  if (introBgVideo) {
+    const hadSrc = introBgVideo.hasAttribute("src") || introBgVideo.readyState > 0;
+    introBgVideo.hidden = true;
+    introBgVideo.classList.remove("is-wide", "is-tall");
+    if (hadSrc) {
+      introBgVideo.pause();
+      introBgVideo.removeAttribute("src");
+      introBgVideo.load();
+    }
+  }
+}
+
+function stopIntroBgVideo() {
+  if (!introBgVideo) return;
+  const hadSrc = introBgVideo.hasAttribute("src") || introBgVideo.readyState > 0;
+  introBgVideo.hidden = true;
+  introBgVideo.classList.remove("is-wide", "is-tall");
+  if (hadSrc) {
+    introBgVideo.pause();
+    introBgVideo.removeAttribute("src");
+    introBgVideo.load();
+  }
+}
+
+function syncIntroBackdrop(intro, prefs) {
+  if (!introBackdrop) return;
+  const mode = prefs?.introBgMode || "default";
+  const custom = prefs?.introBgCustom || null;
+  applyIntroBgStyle(prefs);
+
+  if (mode === "custom" && custom?.url) {
+    const bgKey = `custom|${custom.kind}|${custom.url}`;
+    if (bgKey === activeIntroBgKey) return;
+    activeIntroBgKey = bgKey;
+    introBgLoadSeq += 1;
+    introBackdrop.classList.remove("is-thumb");
+    introBackdrop.hidden = false;
+    if (custom.kind === "video") {
+      if (introBgImg) {
+        introBgImg.hidden = true;
+        introBgImg.classList.remove("is-wide", "is-tall");
+        introBgImg.removeAttribute("src");
+      }
+      if (introBgVideo) {
+        introBgVideo.muted = true;
+        introBgVideo.loop = true;
+        introBgVideo.src = custom.url;
+        introBgVideo.hidden = false;
+        void introBgVideo.play().catch(() => {});
+      }
+    } else {
+      stopIntroBgVideo();
+      if (introBgImg) {
+        introBgImg.src = custom.url;
+        introBgImg.hidden = false;
+        if (introBgImg.complete) syncIntroMediaAspectClass(introBgImg, introBackdrop);
+      }
+    }
+    return;
+  }
+
+  if (mode === "stage") {
+    const bgKey = "stage|/stage-backdrop.jpg";
+    if (bgKey === activeIntroBgKey) return;
+    activeIntroBgKey = bgKey;
+    introBgLoadSeq += 1;
+    stopIntroBgVideo();
+    introBackdrop.classList.remove("is-thumb");
+    if (introBgImg) {
+      introBgImg.src = "/stage-backdrop.jpg";
+      introBgImg.hidden = false;
+      if (introBgImg.complete) syncIntroMediaAspectClass(introBgImg, introBackdrop);
+    }
+    introBackdrop.hidden = false;
+    return;
+  }
+
+  if (mode === "thumbnail") {
+    const rawVid = String(intro?.videoId || "");
+    const vidMatch = !rawVid && intro?.thumbnail
+      ? String(intro.thumbnail).match(/\/vi\/([A-Za-z0-9_-]{11})\//)
+      : null;
+    const videoId = /^[A-Za-z0-9_-]{11}$/.test(rawVid)
+      ? rawVid
+      : (vidMatch ? vidMatch[1] : "");
+    const bgKey = `thumb|${videoId}|${intro?.thumbnail || ""}`;
+    if (bgKey === activeIntroBgKey) return;
+    stopIntroBgVideo();
+    activeIntroBgKey = bgKey;
+    const candidates = [
+      videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : "",
+      videoId ? `https://i.ytimg.com/vi/${videoId}/sddefault.jpg` : "",
+      intro?.thumbnail || "",
+      videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+    ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+    if (!candidates.length) {
+      clearIntroBackdrop();
+      return;
+    }
+    const seq = ++introBgLoadSeq;
+    const tryCandidate = (index) => {
+      if (seq !== introBgLoadSeq) return;
+      if (index >= candidates.length) {
+        introBackdrop.hidden = true;
+        introBackdrop.classList.remove("is-thumb");
+        return;
+      }
+      const url = candidates[index];
+      const probe = new Image();
+      probe.onload = () => {
+        if (seq !== introBgLoadSeq) return;
+        if (probe.naturalWidth < 200 || probe.naturalHeight < 120) {
+          tryCandidate(index + 1);
+          return;
+        }
+        if (introBgImg) {
+          introBgImg.src = url;
+          introBgImg.hidden = false;
+          if (introBgImg.complete) syncIntroMediaAspectClass(introBgImg, introBackdrop);
+        }
+        introBackdrop.classList.add("is-thumb");
+        introBackdrop.hidden = false;
+      };
+      probe.onerror = () => {
+        tryCandidate(index + 1);
+      };
+      probe.src = url;
+    };
+    tryCandidate(0);
+    return;
+  }
+
+  clearIntroBackdrop();
+}
+
+if (introBgImg) {
+  introBgImg.addEventListener("load", () => syncIntroMediaAspectClass(introBgImg, introBackdrop));
+  introBgImg.addEventListener("error", () => {
+    if (!introBgImg.hidden) clearIntroBackdrop();
+  });
+}
+if (introBgVideo) {
+  introBgVideo.addEventListener("loadedmetadata", () => syncIntroMediaAspectClass(introBgVideo, introBackdrop));
+  introBgVideo.addEventListener("error", () => {
+    if (!introBgVideo.hidden) clearIntroBackdrop();
+  });
+}
+if (idleBgImg) {
+  idleBgImg.addEventListener("load", () => syncIntroMediaAspectClass(idleBgImg, idleBackdrop));
+  idleBgImg.addEventListener("error", () => {
+    if (!idleBgImg.hidden) {
+      idleBgImg.hidden = true;
+      idleBgImg.classList.remove("is-wide", "is-tall");
+    }
+  });
+}
+if (idleBgVideo) {
+  idleBgVideo.addEventListener("loadedmetadata", () => syncIntroMediaAspectClass(idleBgVideo, idleBackdrop));
+  idleBgVideo.addEventListener("error", () => {
+    if (!idleBgVideo.hidden) stopIdleBgVideo();
+  });
+}
+window.addEventListener("resize", () => {
+  if (introBackdrop && !introBackdrop.hidden) {
+    if (introBgImg && !introBgImg.hidden) syncIntroMediaAspectClass(introBgImg, introBackdrop);
+    if (introBgVideo && !introBgVideo.hidden) syncIntroMediaAspectClass(introBgVideo, introBackdrop);
+  }
+  if (idleBackdrop && idle && !idle.hidden) {
+    if (idleBgImg && !idleBgImg.hidden) syncIntroMediaAspectClass(idleBgImg, idleBackdrop);
+    if (idleBgVideo && !idleBgVideo.hidden) syncIntroMediaAspectClass(idleBgVideo, idleBackdrop);
+  }
+}, { passive: true });
 
 function stopIntroOverlay() {
   if (introTickTimer) {
@@ -1653,6 +2017,7 @@ function stopIntroOverlay() {
   activeIntroKey = null;
   lastIntroDigit = null;
   introLocalEndsAt = 0;
+  clearIntroBackdrop();
   if (screenIntro) {
     screenIntro.hidden = true;
     screenIntro.classList.remove("is-same-ticket");
@@ -1683,7 +2048,9 @@ function renderIntro(nextState) {
 
   clearIdleTimer();
   idle.hidden = true;
+  pauseIdleBgVideo();
   screenIntro.hidden = false;
+  syncIntroBackdrop(intro, nextState?.displayPrefs || nextState?.settings);
 
   const isSameTicket = Boolean(intro.sameTicket);
   screenIntro.classList.toggle("is-same-ticket", isSameTicket);
@@ -2050,6 +2417,7 @@ function applyVideoState(nextState) {
     if (current.playbackError) {
       clearIdleTimer();
       idle.hidden = true;
+      pauseIdleBgVideo();
       screenPause.hidden = true;
       cancelMediaFade(video);
       clearSeekBuffering();
@@ -2072,6 +2440,7 @@ function applyVideoState(nextState) {
     }
     clearIdleTimer();
     idle.hidden = true;
+    pauseIdleBgVideo();
     loadCurrent(current);
     applyPlayback(nextState.playback);
   } else if (intro) {
@@ -2140,6 +2509,7 @@ function render(nextState) {
     renderSearchMirror({ active: false, results: [] });
     if (stageLoading) stageLoading.hidden = true;
     if (idleKicker) idleKicker.textContent = "Layar utama sedang aktif di pemutar TV";
+    syncIdleBackdrop(nextState?.displayPrefs || nextState?.settings);
     showIdle();
     return;
   }
@@ -2310,6 +2680,9 @@ function scheduleIdle() {
 function showIdle() {
   clearIdleTimer();
   idle.hidden = false;
+  if (idleBgVideo && !idleBgVideo.hidden && idleBgVideo.hasAttribute("src") && idleBgVideo.paused) {
+    void idleBgVideo.play().catch(() => {});
+  }
 }
 
 function releaseVideo() {
@@ -2335,6 +2708,7 @@ function releaseVideo() {
 }
 
 function renderIdle(nextState) {
+  syncIdleBackdrop(nextState?.displayPrefs || nextState?.settings);
   const queue = Array.isArray(nextState?.queue) ? nextState.queue : [];
   const hasQueue = queue.length > 0;
   idle.classList.toggle("has-queue", hasQueue);

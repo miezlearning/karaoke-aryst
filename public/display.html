@@ -73,6 +73,11 @@
       </div>
 
       <section id="screen-intro" class="screen-intro" hidden aria-live="polite" aria-labelledby="intro-title">
+        <div id="intro-backdrop" class="intro-backdrop" data-dim="medium" aria-hidden="true" hidden>
+          <img id="intro-bg-img" class="intro-bg-media" alt="" decoding="async" hidden />
+          <video id="intro-bg-video" class="intro-bg-media" muted loop playsinline preload="none" hidden></video>
+          <div class="intro-scrim"></div>
+        </div>
         <div class="intro-stage">
           <div class="intro-head">
             <span class="intro-kicker" id="intro-kicker">Antrian Berikutnya</span>
@@ -150,10 +155,10 @@
       </footer>
 
       <div id="idle" class="idle">
-        <div class="idle-backdrop" aria-hidden="true">
+        <div id="idle-backdrop" class="idle-backdrop" data-mode="default" data-fit="cover" data-dim="medium" aria-hidden="true">
           <img
-            id="idle-stage-img"
-            class="idle-stage-img"
+            id="idle-bg-img"
+            class="idle-bg-media"
             src="/stage-backdrop.jpg"
             width="1920"
             height="1080"
@@ -161,6 +166,7 @@
             decoding="async"
             alt=""
           />
+          <video id="idle-bg-video" class="idle-bg-media" muted loop playsinline preload="none" hidden></video>
           <img
             id="idle-bgm-backdrop"
             class="idle-bgm-backdrop"
