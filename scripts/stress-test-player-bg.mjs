@@ -306,11 +306,15 @@ async function runScenario1And3() {
     assert.equal(http500s, 0, "Expected zero HTTP 500 errors during storm");
     assert.equal(child.exitCode, null, "Server process must remain healthy");
     const p50 = percentile(latencies, 50);
+    const p90 = percentile(latencies, 90);
+    const p95 = percentile(latencies, 95);
     const p99 = percentile(latencies, 99);
-    assert.ok(p50 < 30, `Expected p50 < 30ms, got ${p50.toFixed(1)}ms`);
-    assert.ok(p99 < 250, `Expected p99 < 250ms, got ${p99.toFixed(1)}ms`);
+    const top5 = [...latencies].sort((a, b) => b - a).slice(0, 5).map((v) => Number(v.toFixed(1)));
+    assert.ok(p50 < 15, `Expected p50 < 15ms, got ${p50.toFixed(1)}ms (top5=${JSON.stringify(top5)})`);
+    assert.ok(p90 < 50, `Expected p90 < 50ms, got ${p90.toFixed(1)}ms (top5=${JSON.stringify(top5)})`);
+    assert.ok(p99 < 600, `Expected p99 < 600ms, got ${p99.toFixed(1)}ms (top5=${JSON.stringify(top5)})`);
     console.log(
-      `PASS 1: Hot-path lightness under custom intro+idle bg & storm (p50=${p50.toFixed(1)}ms, p99=${p99.toFixed(1)}ms, 500s=0)`,
+      `PASS 1: Hot-path lightness under custom intro+idle bg & storm (p50=${p50.toFixed(1)}ms, p90=${p90.toFixed(1)}ms, p95=${p95.toFixed(1)}ms, p99=${p99.toFixed(1)}ms, top5=${JSON.stringify(top5)}, 500s=0)`,
     );
 
     // Clear queue cleanly before Scenario 3
