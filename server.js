@@ -3,12 +3,19 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { findMpvBinary, verifyMpvBinary, createNativePlayer } from "./native-player.js";
 import { createTelegramReporter } from "./telegram-reporter.js";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+} catch {
+  // Biarkan urutan DNS bawaan jika runtime tidak mendukung.
+}
 
 const execFileP = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -168,14 +175,59 @@ function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const EMBED_DISABLED_ERROR_RE =
+  /playback on other websites has been disabled|embedding disabled|disabled by the video owner/i;
+const CLIENT_RECOVERABLE_ERROR_RE =
+  /playback on other websites has been disabled|embedding disabled|disabled by the video owner|\b403\b|forbidden|sign in|confirm you.?re not a bot|age[- ]?restrict|confirm your age|requested format is not available|sabr|po token/i;
+
+function isEmbedDisabledError(error) {
+  const text = typeof error === "string" ? error : cleanError(error);
+  return Boolean(text && EMBED_DISABLED_ERROR_RE.test(text));
+}
+
+function isClientRecoverableError(error) {
+  const text = typeof error === "string" ? error : cleanError(error);
+  return Boolean(text && CLIENT_RECOVERABLE_ERROR_RE.test(text));
+}
+
 function friendlyYtError(error) {
   const detail = cleanError(error);
-  if (/403|forbidden/i.test(detail)) {
+  if (!detail) return "";
+  if (isEmbedDisabledError(detail)) {
+    return "Pemilik video menonaktifkan pemutaran embed di YouTube. Coba ulangi atau pilih versi lagu lain.";
+  }
+  if (/age[- ]?restrict|confirm your age/i.test(detail)) {
+    return "Video ini dibatasi usia oleh YouTube dan tidak bisa diputar tanpa login. Pilih versi karaoke lain.";
+  }
+  if (/confirm you.?re not a bot|sign in to confirm/i.test(detail)) {
+    return "YouTube meminta verifikasi anti-bot sementara pada jaringan ini. Tunggu sebentar lalu coba ulangi lagu.";
+  }
+  if (/private video|video pribadi|this video is private/i.test(detail)) {
+    return "Video ini disetel pribadi oleh pemiliknya. Pilih versi karaoke lain.";
+  }
+  if (/premiere|live event will begin|upcoming|belum tayang/i.test(detail)) {
+    return "Video ini masih berupa premiere atau siaran langsung yang belum tayang. Pilih video lain.";
+  }
+  if (/not (?:made this video )?available in your country|tidak tersedia di negara|geo[- ]?restrict|blocked it in your country/i.test(detail)) {
+    return "Video ini diblokir di wilayah Indonesia oleh pemilik hak cipta. Pilih versi karaoke lain.";
+  }
+  if (/members[- ]only|join this channel/i.test(detail)) {
+    return "Video ini khusus anggota channel YouTube. Pilih versi karaoke lain.";
+  }
+  if (/removed|copyright|terminated|video telah dihapus|account associated with this video has been terminated/i.test(detail)) {
+    return "Video ini sudah dihapus atau terkena klaim hak cipta di YouTube. Pilih versi karaoke lain.";
+  }
+  if (/requested format is not available|sabr|po token/i.test(detail)) {
+    return "Format video dari YouTube sedang berubah atau tidak tersedia untuk diputar langsung. Coba ulangi atau pilih versi lain.";
+  }
+  if (/\b403\b|forbidden/i.test(detail)) {
     return (
-      "YouTube menolak unduhan lagu ini (403) setelah dicoba beberapa cara. " +
-      "Coba lagi, atau ganti lagu ini dengan versi lain. " +
-      detail.slice(0, 160)
-    ).trim();
+      "YouTube menolak akses video ini (403) setelah dicoba beberapa cara. " +
+      "Coba lagi sebentar, atau ganti lagu ini dengan versi lain."
+    );
+  }
+  if (/\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|502|503|504|429)\b|timed?\s*out|fetch failed|network|socket hang up/i.test(detail)) {
+    return "Koneksi ke YouTube sedang terganggu atau lambat. Periksa internet lalu coba ulangi lagu.";
   }
   return detail;
 }
@@ -1367,8 +1419,18 @@ function replacementStillActive(ticketId, slotNo, token) {
 
 function parseYouTubeId(input) {
   if (typeof input !== "string") return null;
-  const value = input.trim();
-  if (VIDEO_ID_RE.test(value)) return value;
+  const raw = input.trim();
+  if (VIDEO_ID_RE.test(raw)) return raw;
+  const urlMatch = raw.match(/https?:\/\/[^\s<>"]+/i);
+  let value = urlMatch ? urlMatch[0].replace(/[.,);\]!]+$/, "") : raw;
+  if (!/^https?:\/\//i.test(value)) {
+    const bareMatch = value.match(
+      /(?:^|\s)((?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/[^\s<>"]+)/i,
+    );
+    if (bareMatch) {
+      value = `https://${bareMatch[1].replace(/[.,);\]!]+$/, "")}`;
+    }
+  }
   let url;
   try {
     url = new URL(value);
@@ -1728,7 +1790,23 @@ async function fetchFastYoutubeMetadata(videoId) {
     const rawJson = extractBalancedJsonObject(html, markerIdx + marker.length);
     if (!rawJson) return null;
     const parsed = JSON.parse(rawJson);
-    if (parsed?.playabilityStatus?.status !== "OK") return null;
+    const ps = parsed?.playabilityStatus;
+    if (ps?.status === "LIVE_STREAM_OFFLINE") {
+      const err = new Error("Video ini masih berupa premiere atau siaran langsung yang belum tayang.");
+      err.permanentFastFail = true;
+      throw err;
+    }
+    if (
+      ps?.status === "ERROR" ||
+      (ps?.status === "UNPLAYABLE" &&
+        isPermanentPrepareError(ps?.reason || "") &&
+        !isClientRecoverableError(ps?.reason || ""))
+    ) {
+      const err = new Error(friendlyYtError(ps?.reason || "Video tidak tersedia di YouTube."));
+      err.permanentFastFail = true;
+      throw err;
+    }
+    if (ps?.status !== "OK") return null;
     const vd = parsed?.videoDetails;
     if (!vd || typeof vd !== "object") return null;
     const isLiveNow = Boolean(
@@ -1749,7 +1827,7 @@ async function fetchFastYoutubeMetadata(videoId) {
       loudnessDb: parseLoudnessDb(parsed?.playerConfig?.audioConfig?.loudnessDb),
     };
   } catch (error) {
-    if (error?.message === "Live stream tidak didukung.") throw error;
+    if (error?.message === "Live stream tidak didukung." || error?.permanentFastFail) throw error;
     return null;
   } finally {
     clearTimeout(timeout);
@@ -2102,7 +2180,7 @@ function streamCacheKey(videoId, mode) {
 
 async function resolveRemoteStreamUrl(
   videoId,
-  { forceRefresh = false, allowAudioOnly = false, profile = "", priority = false } = {},
+  { forceRefresh = false, allowAudioOnly = false, profile = "", priority = false, excludeClients = [] } = {},
 ) {
   const mode = profile || (allowAudioOnly ? "preview" : "main");
   const key = streamCacheKey(videoId, mode);
@@ -2117,38 +2195,98 @@ async function resolveRemoteStreamUrl(
   }
 
   const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
-  const attempts =
+  const targetFormat = mode === "preview" ? PREVIEW_STREAM_FORMAT : MAIN_STREAM_FORMAT;
+  const allAttempts =
     mode === "bgm"
       ? [
-          [
-            ...YTDLP_BASE_ARGS,
-            "--no-playlist",
-            "--extractor-args",
-            "youtube:player_client=visionos",
-            "-f",
-            BGM_STREAM_FORMAT,
-            "-g",
-            videoUrl,
-          ],
-          [...YTDLP_BASE_ARGS, "--no-playlist", "-f", PREVIEW_STREAM_FORMAT, "-g", videoUrl],
+          {
+            client: "visionos",
+            args: [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              "youtube:player_client=visionos",
+              "-f",
+              BGM_STREAM_FORMAT,
+              "-g",
+              videoUrl,
+            ],
+          },
+          {
+            client: "tv_simply",
+            args: [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              "youtube:player_client=tv_simply",
+              "-f",
+              PREVIEW_STREAM_FORMAT,
+              "-g",
+              videoUrl,
+            ],
+          },
+          {
+            client: "default",
+            args: [...YTDLP_BASE_ARGS, "--no-playlist", "-f", PREVIEW_STREAM_FORMAT, "-g", videoUrl],
+          },
         ]
       : [
-          [
-            ...YTDLP_BASE_ARGS,
-            "--no-playlist",
-            "-f",
-            mode === "preview" ? PREVIEW_STREAM_FORMAT : MAIN_STREAM_FORMAT,
-            "-g",
-            videoUrl,
-          ],
+          {
+            client: "tv_simply",
+            args: [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              "youtube:player_client=tv_simply",
+              "-f",
+              targetFormat,
+              "-g",
+              videoUrl,
+            ],
+          },
+          {
+            client: "default",
+            args: [...YTDLP_BASE_ARGS, "--no-playlist", "-f", targetFormat, "-g", videoUrl],
+          },
+          {
+            client: "android_vr",
+            args: [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              "youtube:player_client=android_vr",
+              "-f",
+              targetFormat,
+              "-g",
+              videoUrl,
+            ],
+          },
+          {
+            client: "mweb",
+            args: [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              "youtube:player_client=mweb",
+              "-f",
+              targetFormat,
+              "-g",
+              videoUrl,
+            ],
+          },
         ];
+
+  const excluded = new Set(Array.isArray(excludeClients) ? excludeClients.filter(Boolean) : []);
+  const filteredAttempts = allAttempts.filter((item) => !excluded.has(item.client));
+  const attempts = filteredAttempts.length ? filteredAttempts : allAttempts;
 
   const job = (async () => {
     let streamUrl = "";
+    let winningClient = "";
     let lastError = null;
-    for (const args of attempts) {
+    for (const attempt of attempts) {
       try {
-        const { stdout } = await execYtDlpP(args, {
+        const { stdout } = await execYtDlpP(attempt.args, {
           maxBuffer: 4 * 1024 * 1024,
           timeout: 25_000,
           windowsHide: true,
@@ -2161,11 +2299,13 @@ async function resolveRemoteStreamUrl(
           .find((line) => /^https?:\/\//i.test(line));
         if (candidate) {
           streamUrl = candidate;
+          winningClient = attempt.client;
           lastError = null;
           break;
         }
       } catch (err) {
         lastError = err;
+        if (isPermanentPrepareError(err)) break;
       }
     }
     if (!streamUrl) {
@@ -2184,6 +2324,7 @@ async function resolveRemoteStreamUrl(
       at: Date.now(),
       expiresAt: computeStreamUrlExpiresAt(streamUrl, mode),
       url: streamUrl,
+      client: winningClient,
     });
     while (streamUrlCache.size > STREAM_URL_CACHE_MAX) {
       const oldest = streamUrlCache.keys().next().value;
@@ -2345,12 +2486,13 @@ function cacheHlsStreamUrl(key, url) {
   }
 }
 
-function cacheMainStreamUrl(key, url) {
+function cacheMainStreamUrl(key, url, client = "tv_simply") {
   streamUrlCache.delete(key);
   streamUrlCache.set(key, {
     at: Date.now(),
     expiresAt: computeStreamUrlExpiresAt(url, "main"),
     url,
+    client,
   });
   while (streamUrlCache.size > STREAM_URL_CACHE_MAX) {
     const oldest = streamUrlCache.keys().next().value;
@@ -2422,7 +2564,7 @@ async function resolvePlayableStream(videoId, { urgent = false, forceRefresh = f
           cacheHlsStreamUrl(hlsKey, streamUrl);
           return "hls";
         }
-        cacheMainStreamUrl(progKey, streamUrl);
+        cacheMainStreamUrl(progKey, streamUrl, "web_embedded");
         return "progressive";
       }
       lastError = new Error("Aliran lagu tidak tersedia.");
@@ -2430,37 +2572,44 @@ async function resolvePlayableStream(videoId, { urgent = false, forceRefresh = f
       lastError = err;
     }
 
-    if (!lastError || !PERMANENT_PREPARE_ERROR_RE.test(cleanError(lastError))) {
-      try {
-        const { stdout } = await execYtDlpP(
-          [
-            ...YTDLP_BASE_ARGS,
-            "--no-playlist",
-            "--extractor-args",
-            "youtube:player_client=android_vr",
-            "-f",
-            MAIN_STREAM_FORMAT,
-            "-g",
-            videoUrl,
-          ],
-          {
-            maxBuffer: 4 * 1024 * 1024,
-            timeout: 18_000,
-            windowsHide: true,
-            env: ytDlpEnv(),
-            priority: urgent,
-          },
-        );
-        const streamUrl = String(stdout || "")
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .find((line) => /^https?:\/\//i.test(line));
-        if (streamUrl) {
-          cacheMainStreamUrl(progKey, streamUrl);
-          return "progressive";
+    if (!lastError || !isPermanentPrepareError(lastError)) {
+      for (const fallbackClient of ["tv_simply", "android_vr"]) {
+        try {
+          const { stdout } = await execYtDlpP(
+            [
+              ...YTDLP_BASE_ARGS,
+              "--no-playlist",
+              "--extractor-args",
+              `youtube:player_client=${fallbackClient}`,
+              "-f",
+              MAIN_STREAM_FORMAT,
+              "-g",
+              videoUrl,
+            ],
+            {
+              maxBuffer: 4 * 1024 * 1024,
+              timeout: 18_000,
+              windowsHide: true,
+              env: ytDlpEnv(),
+              priority: urgent,
+            },
+          );
+          const streamUrl = String(stdout || "")
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find((line) => /^https?:\/\//i.test(line));
+          if (streamUrl) {
+            cacheMainStreamUrl(progKey, streamUrl, fallbackClient);
+            return "progressive";
+          }
+        } catch (err) {
+          if (!lastError || isClientRecoverableError(lastError)) {
+            lastError = err;
+          }
+          if (isPermanentPrepareError(err)) {
+            break;
+          }
         }
-      } catch (err) {
-        lastError = lastError || err;
       }
     }
 
@@ -2500,7 +2649,7 @@ async function fetchUpstreamWithWarmup(targetUrl, { method = "GET", headers = {}
   let upstream = await run();
   const warmupDelays = [150, 300, 500, 800].slice(0, Math.max(0, maxRetries));
   for (const delay of warmupDelays) {
-    if (upstream.status !== 403) return upstream;
+    if (![403, 502, 503, 504].includes(upstream.status)) return upstream;
     try {
       await upstream.body?.cancel();
     } catch {
@@ -3292,20 +3441,23 @@ function downloadAttempts(maxHeight) {
       extra: [],
     },
     {
-      format: `bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b`,
-      extra: [],
-    },
-    {
-      format: `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/bv*[height<=${maxHeight}]+ba/b`,
+      format:
+        `bv*[height<=${maxHeight}][vcodec^=avc1][ext=mp4]+ba[ext=m4a]/` +
+        `bv*[height<=${maxHeight}][ext=mp4]+ba[ext=m4a]/` +
+        `bv*[height<=${maxHeight}]+ba/b`,
       extra: ["--extractor-args", "youtube:player_client=visionos"],
     },
     {
-      format: `bv*[height<=360]+ba/b[height<=360]/b`,
-      extra: [],
+      format: `bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b`,
+      extra: ["--extractor-args", "youtube:player_client=visionos"],
     },
     {
-      // Satu file progressif: tidak perlu ffmpeg untuk menggabung.
-      format: `b[height<=${maxHeight}][ext=mp4]/b[height<=${maxHeight}]/b`,
+      // Satu file progressif via tv_simply: tahan embed-disabled & tidak perlu ffmpeg.
+      format: `18/b[height<=${maxHeight}][ext=mp4]/b[height<=${maxHeight}]/b`,
+      extra: ["--extractor-args", "youtube:player_client=tv_simply"],
+    },
+    {
+      format: `bv*[height<=360]+ba/b[height<=360]/b`,
       extra: [],
     },
   ];
@@ -3384,9 +3536,9 @@ const activeBgmDownloadStates = new Map();
 
 function bgmDownloadAttempts() {
   return [
-    { format: "ba[ext=m4a]/ba[ext=webm]/ba", extra: [] },
     { format: "ba[ext=m4a]/ba[ext=webm]/ba", extra: ["--extractor-args", "youtube:player_client=visionos"] },
-    { format: "ba/b[height<=360]/b", extra: [] },
+    { format: "ba[ext=m4a]/ba[ext=webm]/ba", extra: [] },
+    { format: "18/ba/b[height<=360]/b", extra: ["--extractor-args", "youtube:player_client=tv_simply"] },
   ];
 }
 
@@ -4032,12 +4184,18 @@ function pumpDeferredSlotPreparations() {
 const TRANSIENT_PREPARE_ERROR_RE =
   /\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|502|503|504|429)\b|timed?\s*out|fetch failed|network|socket hang up|connection (reset|aborted|closed)|ssl|eof|temporary|temporarily/i;
 const PERMANENT_PREPARE_ERROR_RE =
-  /melebihi batas|live stream|video tunggal|durasi video tidak diketahui|private|unavailable|removed|copyright|age[- ]?restrict|members[- ]only|tidak tersedia di negara|video telah dihapus|video pribadi|sign in|confirm you.?re not a bot|403|forbidden|unduhan dihentikan/i;
+  /melebihi batas|live stream|video tunggal|durasi video tidak diketahui|private|unavailable|removed|copyright|terminated|premiere|live event will begin|upcoming|belum tayang|members[- ]only|tidak tersedia di negara|not (?:made this video )?available in your country|blocked it in your country|geo[- ]?restrict|video telah dihapus|video pribadi|unduhan dihentikan/i;
+
+function isPermanentPrepareError(error) {
+  const text = typeof error === "string" ? error : cleanError(error);
+  if (!text || isClientRecoverableError(text)) return false;
+  return PERMANENT_PREPARE_ERROR_RE.test(text);
+}
 
 function isTransientPrepareError(error) {
   if (!error || error.cancelled) return false;
   const text = [error.code, error.cause?.code, cleanError(error)].filter(Boolean).join(" ");
-  if (!text || PERMANENT_PREPARE_ERROR_RE.test(text)) return false;
+  if (!text || isPermanentPrepareError(text)) return false;
   return TRANSIENT_PREPARE_ERROR_RE.test(text);
 }
 
@@ -4133,7 +4291,7 @@ async function prepareNewSlot(
       if (!prepareStillActive(ticketId, slotNo, activeToken)) return;
     }
     if (!file && !streamMode) {
-      if (streamError && PERMANENT_PREPARE_ERROR_RE.test(cleanError(streamError))) {
+      if (streamError && isPermanentPrepareError(streamError)) {
         throw streamError;
       }
       if (streamError && isTransientPrepareError(streamError)) {
@@ -4232,7 +4390,7 @@ async function prepareNewSlot(
     slot.status = "failed";
     slot.streamDeferred = false;
     slot.introCompleted = false;
-    slot.error = cleanError(error);
+    slot.error = friendlyYtError(error);
     slot.prepareToken = null;
     if (state.intro && state.intro.ticketId === ticketId && Number(state.intro.slotNo) === Number(slotNo)) {
       clearIntro();
@@ -4300,7 +4458,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       if (!replacementStillActive(ticketId, slotNo, token)) return;
     }
     if (!file && !streamMode) {
-      if (streamError && PERMANENT_PREPARE_ERROR_RE.test(cleanError(streamError))) {
+      if (streamError && isPermanentPrepareError(streamError)) {
         throw streamError;
       }
       if (streamError && isTransientPrepareError(streamError)) {
@@ -4408,7 +4566,7 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       return prepareReplacement(ticketId, slotNo, videoId, token, retryCount + 1);
     }
     slot.pending = null;
-    slot.lastError = cleanError(error);
+    slot.lastError = friendlyYtError(error);
     const isCurrent =
       slot.status === "playing" &&
       state.current?.ticketId === ticketId &&
@@ -6368,7 +6526,9 @@ async function proxyRemoteMediaStream(request, response, {
   try {
     let fetched;
     try {
+      const mode = profile || (allowAudioOnly ? "preview" : "main");
       const streamUrl = await resolveRemoteStreamUrl(videoId, { forceRefresh, allowAudioOnly, profile });
+      const firstClient = streamUrlCache.get(streamCacheKey(videoId, mode))?.client || "";
       fetched = await fetchUpstream(streamUrl);
       if (fetched.upstream && (fetched.upstream.status === 403 || fetched.upstream.status === 410)) {
         await cancelBody(fetched.upstream);
@@ -6376,6 +6536,7 @@ async function proxyRemoteMediaStream(request, response, {
           forceRefresh: true,
           allowAudioOnly,
           profile,
+          excludeClients: firstClient ? [firstClient] : [],
         });
         fetched = await fetchUpstream(refreshedUrl);
       }
