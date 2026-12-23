@@ -357,9 +357,30 @@ export function ensureChimeWav() {
   }
 }
 
+const INTRO_SCRIM_ALPHA = {
+  light: "6B",
+  medium: "47",
+  dark: "29",
+};
+
+function scrimOpacityToAssAlpha(opacityPct, fallbackDim = "medium") {
+  if (opacityPct !== null && opacityPct !== undefined && opacityPct !== "") {
+    const num = Number(opacityPct);
+    if (Number.isFinite(num)) {
+      const pct = Math.max(50, Math.min(88, Math.round(num)));
+      return Math.round(((100 - pct) / 100) * 255)
+        .toString(16)
+        .toUpperCase()
+        .padStart(2, "0");
+    }
+  }
+  return INTRO_SCRIM_ALPHA[fallbackDim] || "47";
+}
+
 // Mirrors docs/preview-display.png: centered Antrian Berikutnya, giant lime 004, Meja 3, hairline, ring + title
-export function buildIntroOverlay(intro) {
+export function buildIntroOverlay(intro, { hasBg = false, dim = "medium", opacity = null } = {}) {
   if (!intro) return "";
+  const bgAlpha = hasBg ? scrimOpacityToAssAlpha(opacity, dim) : "00";
   const totalMs = Math.max(1000, (Number(intro.totalSec) || 8) * 1000);
   const remainingMs = Math.max(0, Number(intro.endsAt) - Date.now());
   const progress = Math.max(0, Math.min(1, remainingMs / totalMs));
@@ -380,7 +401,7 @@ export function buildIntroOverlay(intro) {
     const subY = isTwoLines ? 874 : 832;
     const headLine = `{\\b1\\1c${C_ACCENT}}Lagu Berikutnya    {\\b1\\1c${C_TEXT}\\fs64}${numStr} {\\b0\\1c${C_MUTED}}·{\\b1\\1c${C_TEXT}} ${labelStr}`;
     return [
-      assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
+      assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, bgAlpha),
       assText(CANVAS_W / 2, headY, 5, headLine, { size: 70, color: C_ACCENT, bold: true, shadow: 2 }),
       assRingArc(CANVAS_W / 2, ringCy, 178, 162, 1, C_HAIRLINE_STRONG, "00", 72),
       assRingArc(CANVAS_W / 2, ringCy, 178, 162, progress, ringColor, "00", 72),
@@ -393,7 +414,7 @@ export function buildIntroOverlay(intro) {
 
   const titleOne = truncate(intro.title || "Menyiapkan Lagu", 32);
   return [
-    assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
+    assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, bgAlpha),
     assText(CANVAS_W / 2, 136, 5, "Antrian Berikutnya", { size: 84, color: C_TEXT_2, bold: false, shadow: 2 }),
     assText(CANVAS_W / 2, 404, 5, numStr, { size: 436, color: C_ACCENT, bold: true, shadow: 3, spacing: 6 }),
     assText(CANVAS_W / 2, 636, 5, labelStr, { size: 96, color: C_TEXT, bold: true, shadow: 2 }),
@@ -437,21 +458,23 @@ export function buildLoadingOverlay(current) {
 }
 
 // Mirrors Browser /display idle layout, scaled for 5-10m cafe/venue TV readability
-export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
+export function buildIdleOverlay({ bgm, nextUp, queueCount = 0, hasBg = false, dim = "medium", opacity = null } = {}) {
   const now = new Date();
   const playingTrack = bgm?.playingTrack || null;
+  const bgAlpha = hasBg ? scrimOpacityToAssAlpha(opacity, dim) : "00";
+  const txtShadow = hasBg ? 2 : 0;
 
   const lines = [
-    assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, "00"),
+    assRect(0, 0, CANVAS_W, CANVAS_H, C_BG, bgAlpha),
     // Top bar
     ...assKaristBrand(84, 38),
-    assText(1836, 62, 6, formatDateId(now), { size: 40, color: C_TEXT_2, bold: false }),
+    assText(1836, 62, 6, formatDateId(now), { size: 40, color: C_TEXT_2, bold: false, shadow: txtShadow }),
     assRect(0, 124, CANVAS_W, 1, C_HAIRLINE, "00"),
 
     // Left column
-    assText(84, 284, 4, formatClock(now), { size: 228, color: C_TEXT, bold: true }),
-    assText(84, 496, 4, "Silakan Pilih Lagu", { size: 96, color: C_TEXT, bold: true }),
-    assText(84, 638, 4, "Sebutkan Judul Lagu dan\\NNomor Meja ke Operator", { size: 52, color: C_TEXT_2, bold: false }),
+    assText(84, 284, 4, formatClock(now), { size: 228, color: C_TEXT, bold: true, shadow: txtShadow }),
+    assText(84, 496, 4, "Silakan Pilih Lagu", { size: 96, color: C_TEXT, bold: true, shadow: txtShadow }),
+    assText(84, 638, 4, "Sebutkan Judul Lagu dan\\NNomor Meja ke Operator", { size: 52, color: C_TEXT_2, bold: false, shadow: txtShadow }),
     assRect(84, 764, 980, 1, C_HAIRLINE, "00"),
   ];
 
@@ -460,14 +483,14 @@ export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
     const idleNextTitle = rawIdleTitle && rawIdleTitle !== "Menyiapkan..." ? rawIdleTitle : "Menyiapkan Lagu";
     const queueRow = `{\\b1\\1c${C_ACCENT}\\fs62}${padTicket(nextUp.number)}  {\\b1\\1c${C_TEXT}\\fs50}${truncate(nextUp.label || "Meja", 14)}  {\\b0\\1c${C_MUTED}\\fs40}·  {\\1c${C_TEXT_2}\\fs40}${truncate(idleNextTitle, 20)}`;
     lines.push(
-      assRoundedRect(84, 804, 980, 176, 16, C_SURFACE, "00", C_HAIRLINE_STRONG, 1),
+      assRoundedRect(84, 804, 980, 176, 16, C_SURFACE, hasBg ? "12" : "00", C_HAIRLINE_STRONG, 1),
       assText(124, 846, 4, "Antrian Berikutnya", { size: 30, color: C_MUTED, bold: false }),
       assText(124, 918, 4, queueRow, { size: 50, color: C_TEXT, bold: false }),
     );
   } else {
     lines.push(
-      assText(84, 844, 4, `{\\1c${C_MUTED}\\fs36}Kuota      {\\b1\\1c${C_TEXT}\\fs46}Maksimal 2 Lagu per Tiket`, { size: 46, color: C_TEXT }),
-      assText(84, 932, 4, `{\\1c${C_MUTED}\\fs36}Giliran    {\\b1\\1c${C_TEXT}\\fs46}Nomor Dipanggil di Layar Ini`, { size: 46, color: C_TEXT }),
+      assText(84, 844, 4, `{\\1c${C_MUTED}\\fs36}Kuota      {\\b1\\1c${C_TEXT}\\fs46}Maksimal 2 Lagu per Tiket`, { size: 46, color: C_TEXT, shadow: txtShadow }),
+      assText(84, 932, 4, `{\\1c${C_MUTED}\\fs36}Giliran    {\\b1\\1c${C_TEXT}\\fs46}Nomor Dipanggil di Layar Ini`, { size: 46, color: C_TEXT, shadow: txtShadow }),
     );
   }
 
@@ -483,21 +506,22 @@ export function buildIdleOverlay({ bgm, nextUp, queueCount = 0 } = {}) {
     const titleLines = wrapLines(playingTrack.title || "Musik Latar", 28, 2);
 
     lines.push(
-      assText(discCx, 704, 5, "Musik Latar", { size: 34, color: C_MUTED, bold: false }),
-      assText(discCx, 804, 5, titleLines, { size: 48, color: C_TEXT, bold: true }),
+      assText(discCx, 704, 5, "Musik Latar", { size: 34, color: C_MUTED, bold: false, shadow: txtShadow }),
+      assText(discCx, 804, 5, titleLines, { size: 48, color: C_TEXT, bold: true, shadow: txtShadow }),
       assRoundedRect(discCx - 210, 916, 420, 8, 4, C_HAIRLINE_STRONG, "00"),
       progress > 0.005 ? assRoundedRect(discCx - 210, 916, Math.max(12, Math.round(420 * progress)), 8, 4, C_ACCENT, "00") : "",
       assText(discCx, 964, 5, duration > 0 ? `${formatSec(position)} / ${formatSec(duration)}` : formatSec(position), {
         size: 34,
         color: C_TEXT_2,
         bold: false,
+        shadow: txtShadow,
       }),
     );
   } else {
     const sub = queueCount > 0 ? `${queueCount} Tiket dalam Antrian` : "Musik Latar Siap Diputar";
     lines.push(
-      assText(discCx, 744, 5, "Panggung Siap", { size: 52, color: C_TEXT, bold: true }),
-      assText(discCx, 816, 5, sub, { size: 36, color: C_TEXT_2, bold: false }),
+      assText(discCx, 744, 5, "Panggung Siap", { size: 52, color: C_TEXT, bold: true, shadow: txtShadow }),
+      assText(discCx, 816, 5, sub, { size: 36, color: C_TEXT_2, bold: false, shadow: txtShadow }),
     );
   }
 
