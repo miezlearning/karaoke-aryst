@@ -117,25 +117,33 @@ function spawnYtDlpFile(args, options, cb) {
 }
 
 function acquireYtDlpSlot({ priority = false } = {}) {
-  if (activeYtDlpProcs < MAX_PARALLEL_YTDLP) {
+  const limit = priority ? MAX_PARALLEL_YTDLP + 1 : MAX_PARALLEL_YTDLP;
+  if (activeYtDlpProcs < limit) {
     activeYtDlpProcs += 1;
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    if (priority) {
-      ytDlpWaiters.unshift(resolve);
+    const entry = { resolve, priority: Boolean(priority) };
+    if (entry.priority) {
+      ytDlpWaiters.unshift(entry);
     } else {
-      ytDlpWaiters.push(resolve);
+      ytDlpWaiters.push(entry);
     }
   });
 }
 
 function releaseYtDlpSlot() {
   activeYtDlpProcs = Math.max(0, activeYtDlpProcs - 1);
-  if (ytDlpWaiters.length && activeYtDlpProcs < MAX_PARALLEL_YTDLP) {
+  while (ytDlpWaiters.length) {
+    const nextIdx = activeYtDlpProcs < MAX_PARALLEL_YTDLP
+      ? 0
+      : activeYtDlpProcs < MAX_PARALLEL_YTDLP + 1
+        ? ytDlpWaiters.findIndex((w) => w.priority)
+        : -1;
+    if (nextIdx < 0) break;
+    const [next] = ytDlpWaiters.splice(nextIdx, 1);
     activeYtDlpProcs += 1;
-    const next = ytDlpWaiters.shift();
-    next();
+    next.resolve();
   }
 }
 
@@ -1395,7 +1403,8 @@ function logEvent(type, data = {}) {
   if (state.events.length > 200) {
     state.events.splice(0, state.events.length - 200);
   }
-  errorReporter.appendLog("event", `${type}${data?.message ? `: ${data.message}` : ""}`);
+  const detail = data?.error || data?.message || "";
+  errorReporter.appendLog("event", `${type}${detail ? `: ${detail}` : ""}`);
 }
 
 function findTicket(id) {
@@ -2707,9 +2716,28 @@ function getVideoSegmentCache(videoId) {
   }
   videoCache = new Map();
   hlsSegmentCaches.set(videoId, videoCache);
+  const currentVideoId = state.current ? currentSlot()?.videoId : "";
+  const introSlot = state.intro ? findSlot(state.intro.ticketId, state.intro.slotNo) : null;
+  const introVideoId = introSlot?.videoId || "";
   while (hlsSegmentCaches.size > HLS_SEG_CACHE_MAX_VIDEOS) {
-    const oldestVideoId = hlsSegmentCaches.keys().next().value;
-    clearHlsSegmentVideoCache(oldestVideoId);
+    let victimId = null;
+    for (const candidateId of hlsSegmentCaches.keys()) {
+      if (candidateId === videoId) continue;
+      if (currentVideoId && candidateId === currentVideoId) continue;
+      if (introVideoId && candidateId === introVideoId) continue;
+      victimId = candidateId;
+      break;
+    }
+    if (!victimId) {
+      for (const candidateId of hlsSegmentCaches.keys()) {
+        if (candidateId === videoId) continue;
+        if (currentVideoId && candidateId === currentVideoId) continue;
+        victimId = candidateId;
+        break;
+      }
+    }
+    if (!victimId) break;
+    clearHlsSegmentVideoCache(victimId);
   }
   return videoCache;
 }
@@ -3690,6 +3718,12 @@ function ensureDownload(videoId, { background = false } = {}) {
       for (let attempt = 0; attempt < attempts.length; attempt += 1) {
         if (state.cancelled) break;
         if (attempt > 0) cleanStalePartials(videoId);
+        const throttleForStream = Boolean(
+          background ||
+          (currentSlot()?.videoId !== videoId &&
+            playbackMediaSource() === "stream" &&
+            !state.current?.paused),
+        );
         try {
           await runTrackedYtDlp(
             state,
@@ -3704,7 +3738,7 @@ function ensureDownload(videoId, { background = false } = {}) {
               attempts[attempt].format,
               "--merge-output-format",
               "mp4",
-              ...(background && BG_CACHE_LIMIT_RATE ? ["--limit-rate", BG_CACHE_LIMIT_RATE] : []),
+              ...(throttleForStream && BG_CACHE_LIMIT_RATE ? ["--limit-rate", BG_CACHE_LIMIT_RATE] : []),
               ...attempts[attempt].extra,
               "-o",
               template,
@@ -4402,6 +4436,13 @@ async function prepareNewSlot(
       slotNo,
       error: slot.error,
     });
+    errorReporter.reportError("slot.failed", error, {
+      ticket: ticket?.number,
+      table: ticket?.label,
+      slotNo,
+      videoId: slot.videoId,
+      title: slot.title,
+    });
     saveState();
     broadcast();
     triggerPostPrepScheduling();
@@ -4582,6 +4623,12 @@ async function prepareReplacement(ticketId, slotNo, videoId, token, retryCount =
       number: ticket.number,
       slotNo,
       error: slot.lastError,
+    });
+    errorReporter.reportError("slot.replace_failed", error, {
+      ticket: ticket?.number,
+      table: ticket?.label,
+      slotNo,
+      videoId,
     });
     saveState();
     broadcast();
@@ -4960,6 +5007,7 @@ async function prepareBgmTrack(trackId, videoId) {
     if (!still || error?.cancelled) return;
     still.status = "failed";
     still.error = cleanError(error);
+    errorReporter.reportError("bgm.failed", error, { videoId });
     saveState();
     broadcast();
   }
@@ -5511,6 +5559,14 @@ function initNativePlayerIfRequested() {
       if (!current || current.playbackError) return;
       if (meta.ticketId !== current.ticketId || Number(meta.slotNo) !== Number(current.slotNo)) return;
       if (meta.startedAt && current.startedAt && meta.startedAt !== current.startedAt) return;
+      const check = isPrematureTrackEnd(current, currentSlot(), meta?.position, meta?.duration);
+      if (check.premature) {
+        handlePlaybackFailure(
+          `Aliran video terputus lebih awal di ${formatDuration(check.pos)} / ${formatDuration(check.duration)} (EOF).`,
+          { tag: "playback.premature_eof", position: check.pos, duration: check.duration },
+        );
+        return;
+      }
       finishCurrent("played");
       scheduleAdvance(400);
     },
@@ -5937,16 +5993,24 @@ function startSlot(ticket, slot, { source } = {}) {
   pumpDeferredSlotPreparations();
 }
 
-function retryCurrentPlayback({ auto = false } = {}) {
+function retryCurrentPlayback({ auto = false, resetPosition = false, resumePosition = null } = {}) {
   const current = state.current;
   if (!current) return null;
   const ticket = findTicket(current.ticketId);
   const slot = ticket?.slots.find((item) => item.slotNo === current.slotNo);
   if (!ticket || !slot) return null;
 
+  const cachedFile = isUsableFile(slot.file) ? slot.file : findUsableCacheFile(slot.videoId);
+  if (cachedFile) slot.file = cachedFile;
+
+  const basePos = Math.max(
+    0,
+    Number(current.position) || 0,
+    resumePosition !== null && Number.isFinite(Number(resumePosition)) ? Number(resumePosition) : 0,
+  );
   const resumePos =
-    auto && current.displayPlaying && Number(current.position) > 4
-      ? Math.max(0, Math.floor(Number(current.position) - 1))
+    !resetPosition && (auto || Boolean(current.playbackError)) && basePos > 4
+      ? Math.max(0, Math.floor(basePos - 1))
       : 0;
 
   current.playbackError = null;
@@ -5957,7 +6021,7 @@ function retryCurrentPlayback({ auto = false } = {}) {
 
   if (current.source === "file" && slot.videoId && VIDEO_ID_RE.test(slot.videoId)) {
     current.source = "stream";
-    current.forceProgressive = true;
+    current.forceProgressive = auto ? true : (slot.streamProtocol === "progressive");
     current.triedFile = true;
   } else if (
     current.source === "stream" &&
@@ -5969,6 +6033,13 @@ function retryCurrentPlayback({ auto = false } = {}) {
     current.source = "file";
     current.triedFile = true;
     touchCacheFile(slot.file);
+  } else if (
+    !auto &&
+    current.source === "stream" &&
+    current.forceProgressive &&
+    slot.streamProtocol !== "progressive"
+  ) {
+    current.forceProgressive = false;
   } else {
     current.source = isUsableFile(slot.file) && !slot.videoId ? "file" : "stream";
     current.forceProgressive = true;
@@ -6005,7 +6076,22 @@ function retryCurrentPlayback({ auto = false } = {}) {
   return { current: currentView(), playback: playbackView() };
 }
 
-function handlePlaybackFailure(rawMessage) {
+function isPrematureTrackEnd(current, slot, reportedPos, observedDuration = 0) {
+  if (!current || current.source !== "stream") return { premature: false };
+  const slotDur = Number(slot?.duration) || 0;
+  const obsDur = Number(observedDuration) || 0;
+  const effectiveDuration =
+    obsDur > 0 && slotDur > 0 ? Math.min(slotDur, obsDur) : (obsDur || slotDur);
+  if (effectiveDuration < 30) return { premature: false };
+  const pos = Math.max(0, Number(reportedPos) || 0, Number(current.position) || 0);
+  const margin = Math.max(15, Math.min(25, effectiveDuration * 0.12));
+  if (pos < effectiveDuration - margin) {
+    return { premature: true, pos, duration: effectiveDuration };
+  }
+  return { premature: false };
+}
+
+function handlePlaybackFailure(rawMessage, opts = {}) {
   const current = state.current;
   if (!current) return { autoRetried: false, held: false };
   const slot = currentSlot();
@@ -6023,8 +6109,26 @@ function handlePlaybackFailure(rawMessage) {
       (Number(current.retryCount) || 0) < 1 &&
       (canSwitchHlsToProg || canSwitchStreamToFile || canSwitchFileToStream)
     ) {
-      const retried = retryCurrentPlayback({ auto: true });
-      if (retried) return { autoRetried: true, ...retried };
+      const retried = retryCurrentPlayback({
+        auto: true,
+        resumePosition: opts.position !== undefined ? opts.position : null,
+      });
+      if (retried) {
+        errorReporter.reportError(
+          opts.tag || "playback.auto_retry",
+          new Error(String(rawMessage || "Auto-retry pemutaran")),
+          {
+            ticket: ticket?.number,
+            table: ticket?.label,
+            videoId: slot?.videoId,
+            title: slot?.title,
+            pos: Math.round(Number(opts.position ?? current.position) || 0),
+            mode: current.source,
+            player: activePlayerMode,
+          },
+        );
+        return { autoRetried: true, ...retried };
+      }
     }
   }
   const message = friendlyYtError(rawMessage).slice(0, 320) || "Video gagal diputar.";
@@ -6045,6 +6149,15 @@ function handlePlaybackFailure(rawMessage) {
     slotNo: current.slotNo,
     title: slot?.title,
     error: message,
+  });
+  errorReporter.reportError("playback.failed", new Error(message), {
+    ticket: ticket?.number,
+    table: ticket?.label,
+    videoId: slot?.videoId,
+    title: slot?.title,
+    raw: String(rawMessage || "").slice(0, 120),
+    retryCount: current.retryCount,
+    player: activePlayerMode,
   });
   saveState();
   broadcast();
@@ -6477,6 +6590,8 @@ async function proxyRemoteMediaStream(request, response, {
 }) {
   const controller = new AbortController();
   let usedFallback = false;
+  let clientClosed = false;
+  let hdrTimedOut = false;
   let activeNodeStream = null;
   let listenersCleaned = false;
   const cleanupListeners = () => {
@@ -6486,6 +6601,7 @@ async function proxyRemoteMediaStream(request, response, {
     response.removeListener("close", abortUpstream);
   };
   const abortUpstream = () => {
+    clientClosed = true;
     cleanupListeners();
     if (!response.writableEnded && !controller.signal.aborted) controller.abort();
     if (activeNodeStream && !activeNodeStream.destroyed) activeNodeStream.destroy();
@@ -6523,7 +6639,9 @@ async function proxyRemoteMediaStream(request, response, {
       "User-Agent": INNERTUBE_HEADERS["User-Agent"],
     };
     if (!chunk && request.headers.range) headers.Range = request.headers.range;
+    hdrTimedOut = false;
     const hdrTimeout = setTimeout(() => {
+      hdrTimedOut = true;
       if (!controller.signal.aborted) controller.abort();
     }, 15_000);
     try {
@@ -6548,6 +6666,12 @@ async function proxyRemoteMediaStream(request, response, {
 
   const failResponse = (detail) => {
     if (useFallback()) return;
+    if (!clientClosed && profile !== "preview") {
+      errorReporter.reportError("stream.proxy", new Error(detail || errorMessage), {
+        videoId,
+        profile: profile || "main",
+      });
+    }
     if (response.destroyed || response.writableEnded) return;
     if (!response.headersSent) {
       sendJson(response, 502, { error: detail || errorMessage });
@@ -6556,11 +6680,18 @@ async function proxyRemoteMediaStream(request, response, {
     }
   };
 
+  const isActivePriority = profile !== "preview" && Boolean(state.current && currentSlot()?.videoId === videoId);
+
   try {
     let fetched;
     try {
       const mode = profile || (allowAudioOnly ? "preview" : "main");
-      const streamUrl = await resolveRemoteStreamUrl(videoId, { forceRefresh, allowAudioOnly, profile });
+      const streamUrl = await resolveRemoteStreamUrl(videoId, {
+        forceRefresh,
+        allowAudioOnly,
+        profile,
+        priority: isActivePriority,
+      });
       const firstClient = streamUrlCache.get(streamCacheKey(videoId, mode))?.client || "";
       fetched = await fetchUpstream(streamUrl);
       if (fetched.upstream && (fetched.upstream.status === 403 || fetched.upstream.status === 410)) {
@@ -6569,6 +6700,7 @@ async function proxyRemoteMediaStream(request, response, {
           forceRefresh: true,
           allowAudioOnly,
           profile,
+          priority: isActivePriority,
           excludeClients: firstClient ? [firstClient] : [],
         });
         fetched = await fetchUpstream(refreshedUrl);
@@ -6582,12 +6714,17 @@ async function proxyRemoteMediaStream(request, response, {
         const fallbackUrl = await resolveRemoteStreamUrl(videoId, {
           forceRefresh: true,
           profile: "preview",
+          priority: isActivePriority,
         });
         fetched = await fetchUpstream(fallbackUrl);
       }
     } catch (error) {
-      if (error?.name === "AbortError" || controller.signal.aborted) return;
-      failResponse(cleanError(error) || errorMessage);
+      if (clientClosed) return;
+      failResponse(
+        hdrTimedOut
+          ? "Waktu muat aliran video habis (timeout)."
+          : (cleanError(error) || errorMessage),
+      );
       return;
     }
 
@@ -6652,8 +6789,12 @@ async function proxyRemoteMediaStream(request, response, {
     nodeStream.pipe(response);
   } catch (error) {
     cleanupListeners();
-    if (error?.name === "AbortError" || controller.signal.aborted) return;
-    failResponse(cleanError(error) || errorMessage);
+    if (clientClosed) return;
+    failResponse(
+      hdrTimedOut
+        ? "Waktu muat aliran video habis (timeout)."
+        : (cleanError(error) || errorMessage),
+    );
   }
 }
 
@@ -6679,14 +6820,21 @@ async function serveHlsManifest(request, response, ticketId, slotNo, expectedVid
   noteStandbyHlsActivity(ticketId, slot.slotNo, 8000);
 
   let data;
+  const introSlot = state.intro ? findSlot(state.intro.ticketId, state.intro.slotNo) : null;
+  const isActivePlayback = Boolean(
+    (state.current && currentSlot()?.videoId === videoId) ||
+    (introSlot?.videoId === videoId),
+  );
   try {
-    const introSlot = state.intro ? findSlot(state.intro.ticketId, state.intro.slotNo) : null;
-    const isActivePlayback = Boolean(
-      (state.current && currentSlot()?.videoId === videoId) ||
-      (introSlot?.videoId === videoId),
-    );
     data = await loadHlsPlaylistData(videoId, { priority: isActivePlayback });
   } catch (error) {
+    if (isActivePlayback) {
+      errorReporter.reportError("stream.hls_manifest", error, {
+        videoId,
+        ticketId,
+        slotNo: slot.slotNo,
+      });
+    }
     if (!response.headersSent) {
       sendJson(response, 502, {
         error: cleanError(error) || "Playlist streaming tidak tersedia.",
@@ -6814,9 +6962,21 @@ async function serveHlsSegment(request, response, ticketId, slotNo, sessionId, i
     if (request.method === "HEAD") return response.end();
     return response.end(buf);
   } catch (error) {
-    if (closed || error?.name === "AbortError") return;
+    if (closed) return;
+    const isTimeout = error?.name === "AbortError";
+    const msg = isTimeout
+      ? "Waktu muat segmen streaming habis (timeout)."
+      : (cleanError(error) || "Segmen streaming tidak tersedia.");
+    if (state.current && currentSlot()?.videoId === slot.videoId) {
+      errorReporter.reportError("stream.hls_segment", isTimeout ? new Error(msg) : error, {
+        videoId: slot.videoId,
+        ticketId,
+        slotNo: slot.slotNo,
+        index,
+      });
+    }
     if (!response.headersSent && !response.destroyed) {
-      sendJson(response, 502, { error: cleanError(error) || "Segmen streaming tidak tersedia." });
+      sendJson(response, 502, { error: msg });
     } else if (!response.destroyed) {
       response.destroy();
     }
@@ -7223,6 +7383,7 @@ async function handleRequest(request, response) {
       });
       return sendJson(response, 200, result);
     } catch (error) {
+      errorReporter.reportError("search.failed", error, { query: query.slice(0, 60) });
       return sendJson(response, 502, { error: cleanError(error) });
     }
   }
@@ -7981,7 +8142,7 @@ async function handleRequest(request, response) {
       return sendJson(response, 409, { error: "Tidak ada lagu yang sedang diputar." });
     }
     if (state.current.playbackError || !state.current.displayPlaying) {
-      const result = retryCurrentPlayback();
+      const result = retryCurrentPlayback({ resetPosition: true });
       return sendJson(response, 200, { ok: true, playback: result?.playback || playbackView(), retried: true });
     }
     return sendJson(response, 200, { ok: true, playback: seekCurrent(0, { play: true }) });
@@ -8041,6 +8202,21 @@ async function handleRequest(request, response) {
     const body = await readJsonBody(request);
     if (isStaleCurrentReport(body) || state.current.playbackError) {
       return sendJson(response, 200, { ok: true, ignored: true });
+    }
+    if (body?.position !== undefined && Number.isFinite(Number(body.position))) {
+      const check = isPrematureTrackEnd(
+        state.current,
+        currentSlot(),
+        Number(body.position),
+        Number(body?.duration) || 0,
+      );
+      if (check.premature) {
+        const outcome = handlePlaybackFailure(
+          `Aliran video terputus lebih awal di ${formatDuration(check.pos)} / ${formatDuration(check.duration)} (EOF).`,
+          { tag: "playback.premature_eof", position: check.pos, duration: check.duration },
+        );
+        return sendJson(response, 200, { ok: true, prematureEof: true, ...outcome });
+      }
     }
     finishCurrent("played");
     scheduleAdvance(400);
