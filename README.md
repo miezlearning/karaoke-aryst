@@ -141,6 +141,7 @@ Catatan awal:
 
 - Perangkat baru memerlukan aktivasi lisensi offline dan kode akses dari `data/kode-akses.txt`.
 - Jika tablet atau HP tamu tidak bisa membuka server, izinkan port `3000` (TCP inbound) di Windows Firewall untuk jaringan Private.
+- Agar alamat IP server tidak berubah-ubah, ikuti [docs/PANDUAN-IP-STATIS.md](docs/PANDUAN-IP-STATIS.md) (DHCP Reservation MAC Address di router, IP statis Windows, atau nama `.local`).
 
 ## Referensi
 
