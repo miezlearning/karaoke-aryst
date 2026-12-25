@@ -270,6 +270,24 @@ async function runServerTests() {
   const mockYtDlp = createMockYtDlpScript(tmpDir);
   const mockFetch = createMockFetchPreload(tmpDir);
 
+  // Local mock Telegram Bot API server to verify operational error reporting without touching real Telegram
+  const tgRequests = [];
+  const tgServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      tgRequests.push({
+        method: req.method,
+        url: req.url,
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, result: {} }));
+    });
+  });
+  await new Promise((resolve) => tgServer.listen(0, "127.0.0.1", resolve));
+  const tgPort = tgServer.address().port;
+
   const child = spawn(process.execPath, ["--import", pathToFileURL(mockFetch).href, SERVER_PATH], {
     cwd: REPO_ROOT,
     env: {
@@ -281,6 +299,10 @@ async function runServerTests() {
       KARIST_LOW_MEM: "1",
       KARIST_PLAYER: "browser",
       YTDLP_PATH: mockYtDlp,
+      KARIST_TELEGRAM_BOT_TOKEN: "123456:MOCK_TG_TOKEN_FOR_TEST",
+      KARIST_TELEGRAM_CHAT_ID: "999999",
+      KARIST_TELEGRAM_API_BASE: `http://127.0.0.1:${tgPort}`,
+      KARIST_TELEGRAM_RELAY_URL: "",
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -441,11 +463,87 @@ async function runServerTests() {
     assert.equal(finalState.current.retryCount, 1);
 
     console.log("[PASS] 3. POST /api/play/error auto-recovery (HLS -> progressive) & hold without loop");
+
+    // 4. Manual retry after held progressive error must rotate BACK to HLS (no permanent lock-in)
+    const manualRetryRes = await fetch(`${baseUrl}/api/play/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opCookie },
+      body: JSON.stringify({}),
+    });
+    assert.equal(manualRetryRes.status, 200);
+    const manualRetry = await manualRetryRes.json();
+    assert.equal(manualRetry.ok, true);
+    assert.ok(manualRetry.current.hlsUrl, "Manual retry from held progressive must rotate back to HLS");
+    assert.equal(manualRetry.current.playbackError, null);
+    console.log("[PASS] 4. Manual POST /api/play/retry rotates back from progressive to HLS");
+
+    // 5. Premature EOF via POST /api/play/ended with position << duration triggers recovery (not played)
+    const curForEof = (await getState()).current;
+    // Skip current and enqueue a fresh streaming track so retryCount starts at 0
+    await fetch(`${baseUrl}/api/tickets/${curForEof.ticketId}/skip`, {
+      method: "POST",
+      headers: { Cookie: opCookie },
+    });
+    const eofTicketRes = await fetch(`${baseUrl}/api/tickets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: opCookie },
+      body: JSON.stringify({ label: "Meja EOF", songs: ["https://www.youtube.com/watch?v=SIMHLS00002"] }),
+    });
+    assert.equal(eofTicketRes.status, 201);
+    const eofState = await waitFor(async () => {
+      const s = await getState();
+      return s.current && s.current.videoId === "SIMHLS00002" ? s : null;
+    });
+    const eofEndedRes = await fetch(`${baseUrl}/api/play/ended`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: dispCookie },
+      body: JSON.stringify({
+        ticketId: eofState.current.ticketId,
+        slotNo: eofState.current.slotNo,
+        startedAt: eofState.current.startedAt,
+        position: 25,
+        duration: 210,
+      }),
+    });
+    assert.equal(eofEndedRes.status, 200);
+    const eofOutcome = await eofEndedRes.json();
+    assert.equal(eofOutcome.prematureEof, true, "Early EOF must be flagged prematureEof");
+    assert.equal(eofOutcome.autoRetried, true, "Early EOF must auto-retry instead of marking played");
+    assert.equal(eofOutcome.current.hlsUrl, null, "Early EOF auto-retry must switch HLS to progressive");
+    assert.equal(eofOutcome.playback.position, 24, "Early EOF auto-retry must resume near stopped position");
+    const afterEofState = await getState();
+    assert.equal(afterEofState.current?.videoId, "SIMHLS00002", "Song must stay active after premature EOF");
+    console.log("[PASS] 5. Premature EOF triggers auto-recovery & resumes at stopped position");
+
+    // 6. Verify operational errors were sent to mock Telegram Bot API
+    await waitFor(
+      () =>
+        tgRequests.some((r) => r.body.includes("playback.failed")) &&
+        tgRequests.some((r) => r.body.includes("playback.premature_eof")),
+      5000,
+      80,
+    );
+    const tgTexts = tgRequests
+      .filter((r) => r.url.endsWith("/sendMessage"))
+      .map((r) => JSON.parse(r.body).text);
+    assert.ok(tgTexts.some((t) => t.includes("playback.auto_retry")), "Expected playback.auto_retry alert");
+    assert.ok(tgTexts.some((t) => t.includes("playback.failed")), "Expected playback.failed alert");
+    assert.ok(tgTexts.some((t) => t.includes("playback.premature_eof")), "Expected playback.premature_eof alert");
+    assert.ok(tgTexts.every((t) => !t.includes("MOCK_TG_TOKEN_FOR_TEST")), "Bot token must never leak");
+    console.log(`[PASS] 6. Operational errors forwarded to Telegram (${tgTexts.length} alerts sent)`);
+
+    // 7. Verify karist.log recorded data.error from slot.failed_playback
+    const logPath = path.join(dataDir, "logs", "karist.log");
+    const logContent = fs.readFileSync(logPath, "utf8");
+    assert.match(logContent, /slot\.failed_playback:/, "karist.log must include error detail for slot.failed_playback");
+    console.log("[PASS] 7. karist.log captures data.error details in logEvent");
   } finally {
     for (const req of sseReqs) req.destroy();
     child.kill("SIGTERM");
     await sleep(300);
     if (child.exitCode === null) child.kill("SIGKILL");
+    tgServer.closeAllConnections?.();
+    await new Promise((resolve) => tgServer.close(resolve));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {
