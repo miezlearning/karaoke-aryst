@@ -1259,6 +1259,34 @@ function recoverAfterRestart() {
     }
   }
   if (pruneFinishedTickets()) changed = true;
+  const readyBgm = getReadyBgmTracks();
+  if (readyBgm.length > 0) {
+    const normalizedIdx = ((Number(state.bgm.activeIndex) || 0) % readyBgm.length + readyBgm.length) % readyBgm.length;
+    if (state.bgm.activeIndex !== normalizedIdx) {
+      state.bgm.activeIndex = normalizedIdx;
+      changed = true;
+    }
+    const activeTrack = readyBgm[normalizedIdx];
+    const dur = Math.max(0, Number(activeTrack?.duration) || 0);
+    const pos = Math.max(0, Number(state.bgm.position) || 0);
+    const nearEnd = (dur > 15 && pos >= dur - 10) || (dur > 0 && dur <= 15 && pos >= dur - 2);
+    if (nearEnd) {
+      if (readyBgm.length > 1) {
+        state.bgm.activeIndex = (normalizedIdx + 1) % readyBgm.length;
+      }
+      state.bgm.position = 0;
+      state.bgm.seekId = (Number(state.bgm.seekId) || 0) + 1;
+      state.bgm.transitionSeq = (Number(state.bgm.transitionSeq) || 0) + 1;
+      changed = true;
+    } else if (dur > 0 && pos > dur) {
+      state.bgm.position = 0;
+      changed = true;
+    }
+  } else if (Number(state.bgm.position) > 0) {
+    state.bgm.position = 0;
+    changed = true;
+  }
+  lastSavedBgmPos = Math.max(0, Number(state.bgm.position) || 0);
   if (changed) {
     logEvent("server.recovered", { message: "State dipulihkan setelah restart." });
     saveState();
@@ -4866,6 +4894,36 @@ function displayPrefsView() {
 const BGM_MAX_SECONDS = 6 * 3600;
 let lastSavedBgmPos = 0;
 
+function recordBgmProgress(trackId, rawPos, { syncNative = false } = {}) {
+  const bgm = ensureBgm();
+  const hasKaraoke =
+    Boolean(state.current) ||
+    Boolean(state.intro) ||
+    state.tickets.some((ticket) => ["waiting", "playing"].includes(ticket.status));
+  const active = getActiveBgmTrack();
+  if (!bgm.enabled || hasKaraoke || !active || trackId !== active.id) {
+    return false;
+  }
+  const pos = Math.max(0, Number(rawPos) || 0);
+  bgm.position = active.duration ? Math.min(pos, active.duration) : pos;
+  if (Math.abs(bgm.position - lastSavedBgmPos) >= 3) {
+    lastSavedBgmPos = bgm.position;
+    saveState();
+  }
+  if (pos > 3) {
+    const ready = getReadyBgmTracks();
+    if (ready.length > 1) {
+      const nextIdx = ((Number(bgm.activeIndex) || 0) + 1) % ready.length;
+      const nextTrack = ready[nextIdx];
+      if (nextTrack && !isUsableBgmFile(nextTrack.file) && needsBgmStreamWarm(nextTrack.videoId)) {
+        void prewarmBgmStreams({ includeNext: true });
+      }
+    }
+  }
+  broadcastBgm({ syncNative });
+  return true;
+}
+
 function ensureBgm() {
   if (!state.bgm || typeof state.bgm !== "object") {
     state.bgm = freshState().bgm;
@@ -5579,12 +5637,7 @@ function initNativePlayerIfRequested() {
       handlePlaybackFailure(meta.message || "Native Player (mpv) gagal memutar video.");
     },
     onBgmProgress: (meta, pos) => {
-      const bgm = ensureBgm();
-      const curTrack = getActiveBgmTrack();
-      if (!curTrack || curTrack.id !== meta.trackId) return;
-      const duration = Math.max(0, Number(curTrack.duration) || 0);
-      bgm.position = duration > 0 ? Math.min(pos, duration) : pos;
-      broadcastBgm({ syncNative: false });
+      recordBgmProgress(meta?.trackId, pos, { syncNative: false });
     },
     onBgmEnded: (meta) => {
       const bgm = ensureBgm();
@@ -5594,6 +5647,7 @@ function initNativePlayerIfRequested() {
       if (meta?.trackId && curTrack && curTrack.id !== meta.trackId) return;
       bgm.activeIndex = (Math.max(0, Number(bgm.activeIndex) || 0) + 1) % ready.length;
       bgm.position = 0;
+      lastSavedBgmPos = 0;
       bgm.seekId = (Number(bgm.seekId) || 0) + 1;
       bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
       saveState();
@@ -8829,10 +8883,12 @@ async function handleRequest(request, response) {
       bgm.enabled = false;
       bgm.activeIndex = 0;
       bgm.position = 0;
+      lastSavedBgmPos = 0;
     } else {
       bgm.activeIndex = bgm.activeIndex % getReadyBgmTracks().length;
       if (wasActive) {
         bgm.position = 0;
+        lastSavedBgmPos = 0;
         bgm.seekId = (Number(bgm.seekId) || 0) + 1;
         bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
       }
@@ -8854,6 +8910,7 @@ async function handleRequest(request, response) {
     if (nextEnabled && active?.duration && Number(bgm.position) >= active.duration - 2) {
       bgm.position = 0;
     }
+    lastSavedBgmPos = Math.max(0, Number(bgm.position) || 0);
     bgm.enabled = nextEnabled;
     saveState();
     broadcast();
@@ -8870,6 +8927,7 @@ async function handleRequest(request, response) {
     }
     bgm.activeIndex = ((Math.max(0, Number(bgm.activeIndex) || 0) - 1) + ready.length) % ready.length;
     bgm.position = 0;
+    lastSavedBgmPos = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
     bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     if (body?.enable !== false) bgm.enabled = true;
@@ -8895,6 +8953,7 @@ async function handleRequest(request, response) {
     }
     bgm.activeIndex = (Math.max(0, Number(bgm.activeIndex) || 0) + 1) % ready.length;
     bgm.position = 0;
+    lastSavedBgmPos = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
     bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     if (body?.enable === true) bgm.enabled = true;
@@ -8915,6 +8974,7 @@ async function handleRequest(request, response) {
     }
     bgm.activeIndex = idx;
     bgm.position = 0;
+    lastSavedBgmPos = 0;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
     bgm.transitionSeq = (Number(bgm.transitionSeq) || 0) + 1;
     bgm.enabled = true;
@@ -8937,6 +8997,7 @@ async function handleRequest(request, response) {
     }
     const dur = Number(active.duration) || 0;
     bgm.position = dur > 0 ? Math.min(pos, Math.max(0, dur - 1)) : pos;
+    lastSavedBgmPos = bgm.position;
     bgm.seekId = (Number(bgm.seekId) || 0) + 1;
     saveState();
     broadcastBgm();
@@ -8945,32 +9006,8 @@ async function handleRequest(request, response) {
 
   if (method === "POST" && pathname === "/api/bgm/progress") {
     const body = await readJsonBody(request);
-    const bgm = ensureBgm();
-    const hasKaraoke =
-      Boolean(state.current) ||
-      state.tickets.some((ticket) => ["waiting", "playing"].includes(ticket.status));
-    const active = getActiveBgmTrack();
-    if (!bgm.enabled || hasKaraoke || !active || body?.trackId !== active.id) {
-      return sendJson(response, 200, { ok: true, ignored: true });
-    }
-    const pos = Math.max(0, Number(body?.position) || 0);
-    bgm.position = active.duration ? Math.min(pos, active.duration) : pos;
-    if (Math.abs(bgm.position - lastSavedBgmPos) >= 5) {
-      lastSavedBgmPos = bgm.position;
-      saveState();
-    }
-    if (pos > 3) {
-      const ready = getReadyBgmTracks();
-      if (ready.length > 1) {
-        const nextIdx = ((Number(bgm.activeIndex) || 0) + 1) % ready.length;
-        const nextTrack = ready[nextIdx];
-        if (nextTrack && !isUsableBgmFile(nextTrack.file) && needsBgmStreamWarm(nextTrack.videoId)) {
-          void prewarmBgmStreams({ includeNext: true });
-        }
-      }
-    }
-    broadcastBgm();
-    return sendJson(response, 200, { ok: true });
+    const updated = recordBgmProgress(body?.trackId, body?.position, { syncNative: false });
+    return sendJson(response, 200, updated ? { ok: true } : { ok: true, ignored: true });
   }
 
   if (method === "POST" && pathname === "/api/bgm/volume") {
@@ -9292,6 +9329,11 @@ function shutdownServer() {
     // Abaikan kegagalan penutupan native player.
   }
   try {
+    const finalBgmPos = Math.max(0, Number(state.bgm?.position) || 0);
+    if (Math.abs(finalBgmPos - lastSavedBgmPos) >= 0.5) {
+      lastSavedBgmPos = finalBgmPos;
+      saveStateDirty = true;
+    }
     flushStateNow();
   } catch {
     // Abaikan kegagalan simpan akhir saat keluar.
