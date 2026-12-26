@@ -375,6 +375,10 @@ export function createNativePlayer({
   let pendingStartSeekPos = 0;
   let awaitingStartSeekTarget = 0;
   let startSeekDeadline = 0;
+  let appliedStartProp = "none";
+  let bgmAwaitingStartSeekTarget = 0;
+  let bgmStartSeekDeadline = 0;
+  let bgmFallbackSeekSent = false;
   let lastBgmSeekId = -1;
   let targetVolume = null;
   let targetMuted = null;
@@ -676,7 +680,12 @@ export function createNativePlayer({
     }
   }
 
-  function issueLoadFile(target) {
+  function issueLoadFile(target, { startPos = 0 } = {}) {
+    const safeStart = Number.isFinite(startPos) && startPos > 0.5 ? startPos.toFixed(2) : "none";
+    if (appliedStartProp !== safeStart) {
+      appliedStartProp = safeStart;
+      sendCommand(["set_property", "start", safeStart]);
+    }
     loadFileCount += 1;
     const reqId = sendCommand(["loadfile", target, "replace"]);
     pendingLoadReqId = reqId || null;
@@ -773,6 +782,10 @@ export function createNativePlayer({
     pendingStartSeekPos = 0;
     awaitingStartSeekTarget = 0;
     startSeekDeadline = 0;
+    appliedStartProp = "none";
+    bgmAwaitingStartSeekTarget = 0;
+    bgmStartSeekDeadline = 0;
+    bgmFallbackSeekSent = false;
     lastBgmSeekId = -1;
     targetVolume = null;
     targetMuted = null;
@@ -1035,6 +1048,9 @@ export function createNativePlayer({
           onTrackEnded?.({ ...meta, position: endedPos, duration: endedDur });
         } else if (mode === "bgm" && meta && bgmEofSentSeq !== meta.loadSeq) {
           bgmEofSentSeq = meta.loadSeq;
+          bgmAwaitingStartSeekTarget = 0;
+          bgmStartSeekDeadline = 0;
+          bgmFallbackSeekSent = false;
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
@@ -1058,6 +1074,9 @@ export function createNativePlayer({
           onTrackError?.({ ...meta, message });
         } else if (mode === "bgm" && meta && bgmEofSentSeq !== meta.loadSeq) {
           bgmEofSentSeq = meta.loadSeq;
+          bgmAwaitingStartSeekTarget = 0;
+          bgmStartSeekDeadline = 0;
+          bgmFallbackSeekSent = false;
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
@@ -1216,6 +1235,9 @@ export function createNativePlayer({
         bgmEofSentSeq !== activeMeta.loadSeq
       ) {
         bgmEofSentSeq = activeMeta.loadSeq;
+        bgmAwaitingStartSeekTarget = 0;
+        bgmStartSeekDeadline = 0;
+        bgmFallbackSeekSent = false;
         const meta = { ...activeMeta };
         activeFileLoaded = false;
         onBgmEnded?.(meta);
@@ -1241,8 +1263,25 @@ export function createNativePlayer({
           onProgress?.({ ...activeMeta }, pos);
         }
       } else if (activeMode === "bgm" && activeMeta) {
+        if (bgmAwaitingStartSeekTarget > 0.5) {
+          if (pos >= Math.max(0, bgmAwaitingStartSeekTarget - 2)) {
+            bgmAwaitingStartSeekTarget = 0;
+            bgmStartSeekDeadline = 0;
+            bgmFallbackSeekSent = false;
+          } else if (Date.now() < bgmStartSeekDeadline) {
+            if (activeFileLoaded && !bgmFallbackSeekSent) {
+              bgmFallbackSeekSent = true;
+              sendCommand(["seek", bgmAwaitingStartSeekTarget, "absolute"]);
+            }
+            return;
+          } else {
+            bgmAwaitingStartSeekTarget = 0;
+            bgmStartSeekDeadline = 0;
+            bgmFallbackSeekSent = false;
+          }
+        }
         bgmLivePos = pos;
-        if (now - lastBgmProgressSentAt >= 1200) {
+        if (now - lastBgmProgressSentAt >= 1000) {
           lastBgmProgressSentAt = now;
           onBgmProgress?.({ ...activeMeta }, pos);
         }
@@ -1511,6 +1550,9 @@ export function createNativePlayer({
           bgmVideoTarget = "";
           pendingBgmVideoAdd = null;
           bgmBgReady = false;
+          bgmAwaitingStartSeekTarget = 0;
+          bgmStartSeekDeadline = 0;
+          bgmFallbackSeekSent = false;
           pendingStartSeekPos = 0;
           awaitingStartSeekTarget = 0;
           startSeekDeadline = 0;
@@ -1601,6 +1643,9 @@ export function createNativePlayer({
       }
       const hadLoadedBg = Boolean(loadedPrimaryBgTarget || bgmVideoTarget);
       resetBgMediaProps();
+      bgmAwaitingStartSeekTarget = 0;
+      bgmStartSeekDeadline = 0;
+      bgmFallbackSeekSent = false;
       activeIntroBgSig = "";
       activeIdleBgSig = "";
       if (isNewKaraoke) {
@@ -1758,12 +1803,19 @@ export function createNativePlayer({
         activeFileLoaded = false;
         awaitingFirstFrame = false;
         pendingStartSeekPos = 0;
-        bgmLivePos = Math.max(0, Number(bgm.position) || 0);
+        const rawPos = Math.max(0, Number(bgm.position) || 0);
+        const trackDur = Math.max(0, Number(track.duration) || 0);
+        const clampedPos = trackDur > 0 ? Math.min(rawPos, Math.max(0, trackDur - 2)) : rawPos;
+        const resumePos = clampedPos > 0.5 ? clampedPos : 0;
+        bgmLivePos = resumePos;
+        bgmAwaitingStartSeekTarget = resumePos;
+        bgmStartSeekDeadline = resumePos > 0 ? Date.now() + 2500 : 0;
+        bgmFallbackSeekSent = false;
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
         applyLoudnessFilter(track.loudnessDb);
-        issueLoadFile(target);
+        issueLoadFile(target, { startPos: resumePos });
         applyVolume(bgm.volume ?? 35, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", false]);
         drawIdleOverlay(false);
@@ -1771,6 +1823,9 @@ export function createNativePlayer({
         applyVolume(bgm.volume ?? 35, playback?.muted ?? false);
         if (bgmSeekId !== lastBgmSeekId) {
           lastBgmSeekId = bgmSeekId;
+          bgmAwaitingStartSeekTarget = 0;
+          bgmStartSeekDeadline = 0;
+          bgmFallbackSeekSent = false;
           const pos = Math.max(0, Number(bgm.position) || 0);
           bgmLivePos = pos;
           sendCommand(["seek", pos, "absolute"]);
@@ -1840,6 +1895,9 @@ export function createNativePlayer({
       bgmVideoTarget = "";
       pendingBgmVideoAdd = null;
       bgmBgReady = false;
+      bgmAwaitingStartSeekTarget = 0;
+      bgmStartSeekDeadline = 0;
+      bgmFallbackSeekSent = false;
       loadedPrimaryBgTarget = "";
       loadedPrimaryBgReady = false;
       const nextTarget = snapshot.nextUp || {
@@ -1893,6 +1951,9 @@ export function createNativePlayer({
       bgmVideoTarget = "";
       pendingBgmVideoAdd = null;
       bgmBgReady = false;
+      bgmAwaitingStartSeekTarget = 0;
+      bgmStartSeekDeadline = 0;
+      bgmFallbackSeekSent = false;
       if (!idleBg.active && (prevMode === "karaoke" || prevMode === "bgm" || prevMode === "intro")) {
         loadedPrimaryBgReady = false;
         drawIdleOverlay(false);
@@ -2004,6 +2065,8 @@ export function createNativePlayer({
       videoAddCount,
       vfSetCount,
       appliedBgProps: { ...appliedBgProps },
+      bgmLivePos,
+      appliedStartProp,
     }),
   };
 }
