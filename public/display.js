@@ -192,16 +192,25 @@ function getLoudnessFactor(loudnessDb) {
   return Math.max(0.2, Math.min(1, Math.pow(10, Math.max(-14, -raw) / 20)));
 }
 
+let lockedVideoLoudnessDb = null;
+let lockedBgmLoudnessDb = null;
+
 function getVideoSettingVolume(playback = state?.playback, current = state?.current) {
   const volume = Number(playback?.volume);
   const base = Number.isFinite(volume) ? Math.max(0, Math.min(100, volume)) / 100 : 1;
-  return base * getLoudnessFactor(current?.loudnessDb);
+  const db = currentKey && current && getCurrentKeyFor(current) === currentKey
+    ? lockedVideoLoudnessDb
+    : current?.loudnessDb;
+  return base * getLoudnessFactor(db);
 }
 
 function getBgmSettingVolume(bgm = state?.bgm) {
   const volume = Number(bgm?.volume);
   const base = Number.isFinite(volume) ? Math.max(0.1, Math.min(1, volume / 100)) : 0.35;
-  return base * getLoudnessFactor(bgm?.playingTrack?.loudnessDb);
+  const db = appliedBgmTrackId && bgm?.playingTrack?.id === appliedBgmTrackId
+    ? lockedBgmLoudnessDb
+    : bgm?.playingTrack?.loudnessDb;
+  return base * getLoudnessFactor(db);
 }
 
 function cancelMediaFade(el) {
@@ -1391,6 +1400,7 @@ function resetBgmDeck(deck) {
 function resetAllBgmDecks() {
   for (const deck of bgmDecks) resetBgmDeck(deck);
   appliedBgmTrackId = null;
+  lockedBgmLoudnessDb = null;
   bgmEndedKey = null;
   bgmNaturalNextPending = false;
 }
@@ -1571,7 +1581,6 @@ function syncBgm(nextState) {
   if (!bgmDecks.length) return;
   const bgm = nextState?.bgm || {};
   const track = !nextState?.current ? bgm.playingTrack : null;
-  const targetVol = getBgmSettingVolume(bgm);
   const muted = Boolean(nextState?.playback?.muted);
   for (const deck of bgmDecks) deck.muted = muted;
 
@@ -1596,6 +1605,11 @@ function syncBgm(nextState) {
     hasLoaded &&
     (activeMeta.trackId !== track.id ||
       (appliedBgmTransitionSeq >= 0 && nextTransitionSeq !== appliedBgmTransitionSeq));
+  if (!hasLoaded || activeMeta.trackId !== track.id || (appliedBgmTransitionSeq >= 0 && nextTransitionSeq !== appliedBgmTransitionSeq)) {
+    lockedBgmLoudnessDb = track?.loudnessDb ?? null;
+    appliedBgmTrackId = track.id;
+  }
+  const targetVol = getBgmSettingVolume(bgm);
 
   if (isTrackSwitch && bgmDecks.length > 1 && isCrossfadeEnabled() && !muted && isDeckAudible(activeDeck)) {
     const oldDeck = activeDeck;
@@ -2800,6 +2814,7 @@ function loadCurrent(current) {
   videoNeedsFadeIn = isCrossfadeEnabled();
   firstFrameKey = "";
   currentKey = key;
+  lockedVideoLoudnessDb = current?.loudnessDb ?? null;
   endingChimedKey = null;
   endedKey = null;
   errorKey = null;
@@ -2907,6 +2922,7 @@ function releaseVideo() {
   videoNeedsFadeIn = false;
   firstFrameKey = "";
   currentKey = null;
+  lockedVideoLoudnessDb = null;
   endedKey = null;
   errorKey = null;
   decodeRetryKey = null;

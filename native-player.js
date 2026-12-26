@@ -1439,20 +1439,13 @@ export function createNativePlayer({
   function computeLoudnessGainDb(loudnessDb) {
     if (loudnessDb === null || loudnessDb === undefined || loudnessDb === "") return 0;
     const raw = Number(loudnessDb);
-    if (!Number.isFinite(raw)) return 0;
-    const gain = Math.max(-14, Math.min(6, -raw));
-    if (Math.abs(gain) < 0.25) return 0;
-    return Math.round(gain * 10) / 10;
+    if (!Number.isFinite(raw) || raw <= 0.25) return 0;
+    return Math.round(Math.max(-14, -raw) * 10) / 10;
   }
 
   function applyLoudnessFilter(loudnessDb, { force = false } = {}) {
     const gain = computeLoudnessGainDb(loudnessDb);
-    const af =
-      gain === 0
-        ? ""
-        : gain > 0
-          ? `lavfi=[volume=${gain}dB,alimiter=limit=0.95:attack=5:release=50:level=disabled]`
-          : `lavfi=[volume=${gain}dB]`;
+    const af = gain < 0 ? `lavfi=[volume=${gain}dB]` : "";
     if (force || af !== targetAf) {
       targetAf = af;
       sendCommand(["set_property", "af", af]);
@@ -1493,8 +1486,6 @@ export function createNativePlayer({
     // 1. Intro countdown screen
     if (intro && !current) {
       clearIdleGraceTimer();
-      applyLoudnessFilter(null);
-      applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
       applyVideoBottomMargin(0);
       clearOverlay(2);
       activeIdleBgSig = "";
@@ -1502,6 +1493,10 @@ export function createNativePlayer({
       const bg = resolveIntroBg(intro, settings);
       const bgSig = bgSignature(bg);
       const isNewIntro = activeKey !== introKey;
+      if (!isNewIntro) {
+        applyLoudnessFilter(null);
+        applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
+      }
       if (isNewIntro || bgSig !== activeIntroBgSig) {
         activeIntroBg = bg;
         activeIntroBgSig = bgSig;
@@ -1583,6 +1578,10 @@ export function createNativePlayer({
             issueStop();
           }
         }
+        if (isNewIntro) {
+          applyLoudnessFilter(null);
+          applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
+        }
       }
       return;
     }
@@ -1604,7 +1603,9 @@ export function createNativePlayer({
       resetBgMediaProps();
       activeIntroBgSig = "";
       activeIdleBgSig = "";
-      applyLoudnessFilter(current.loudnessDb);
+      if (isNewKaraoke) {
+        applyLoudnessFilter(current.loudnessDb);
+      }
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
       if (current.playbackError) {
@@ -1614,6 +1615,7 @@ export function createNativePlayer({
         if (activeKey !== errKey) {
           setOverlay(1, buildErrorOverlay(current.playbackError, current), 10);
           if (activeMode === "karaoke" || activeMode === "bgm" || hadLoadedBg) issueStop();
+          applyLoudnessFilter(null);
           activeMode = "idle";
           activeKey = errKey;
           activeMeta = null;
@@ -1695,8 +1697,6 @@ export function createNativePlayer({
     applyVideoBottomMargin(0);
     clearOverlay(2);
     if (bgm?.playingTrack) {
-      applyLoudnessFilter(bgm.playingTrack.loudnessDb);
-      applyVolume(bgm.volume ?? 35, playback?.muted ?? false);
       const track = bgm.playingTrack;
       const bgmKey = `bgm:${track.id}:${bgm.transitionSeq || 0}`;
       const bgmSeekId = Number(bgm.seekId) || 0;
@@ -1762,11 +1762,13 @@ export function createNativePlayer({
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
+        applyLoudnessFilter(track.loudnessDb);
         issueLoadFile(target);
         applyVolume(bgm.volume ?? 35, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", false]);
         drawIdleOverlay(false);
       } else {
+        applyVolume(bgm.volume ?? 35, playback?.muted ?? false);
         if (bgmSeekId !== lastBgmSeekId) {
           lastBgmSeekId = bgmSeekId;
           const pos = Math.max(0, Number(bgm.position) || 0);
@@ -1871,8 +1873,6 @@ export function createNativePlayer({
     }
 
     clearIdleGraceTimer();
-    applyLoudnessFilter(null);
-    applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
     const idleBg = resolveIdleBg(settings);
     const idleBgSig = bgSignature(idleBg);
     const prevMode = activeMode;
@@ -1939,6 +1939,8 @@ export function createNativePlayer({
       }
       drawIdleOverlay(false);
     }
+    applyLoudnessFilter(null);
+    applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
     startIdleLoop();
   }
 
