@@ -3321,6 +3321,8 @@ for (const deck of bgmDecks) {
       }
     }
 
+    if (meta.pendingSeek > 0.5) return;
+
     if (deck.currentTime > 0) {
       meta.lastPosition = deck.currentTime;
     }
