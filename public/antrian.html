@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0e12" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Antrian Live" />
+    <title>Karist - Antrian Live</title>
+    <link rel="manifest" href="/manifest-antrian.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/karist-logo.svg" />
+    <link rel="apple-touch-icon" href="/karist-logo.svg" />
+    <script>
+      try {
+        var t = localStorage.getItem("karaoke_ui_theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/antrian.css" />
+  </head>
+  <body class="public-queue">
+    <a class="q-skip-link" href="#queue-section">Langsung ke daftar antrian</a>
+
+    <header class="q-topbar">
+      <div class="q-topbar-inner">
+        <div class="q-brand">
+          <span class="q-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="18" height="18" fill="none" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="2.4" height="11.6" rx="1.2" fill="#C8F526"/>
+              <path d="M6.4 8L12.6 2.8M6.4 8L12.8 13.2" stroke="#F8FAFC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="13.2" cy="8" r="1.4" fill="#C8F526"/>
+            </svg>
+          </span>
+          <div class="q-brand-copy">
+            <h1 class="q-brand-title">Antrian Live</h1>
+            <span class="q-brand-sub">Karist</span>
+          </div>
+        </div>
+
+        <div class="q-top-actions">
+          <div class="q-live" id="q-live" data-status="connecting" role="status" aria-live="polite">
+            <span class="q-live-dot" aria-hidden="true"></span>
+            <span id="q-live-text">Menghubungkan</span>
+          </div>
+          <span class="q-clock" id="q-clock" aria-label="Jam sekarang">--:--</span>
+          <button
+            class="q-theme-btn"
+            type="button"
+            id="theme-toggle"
+            aria-label="Ganti ke tema gelap"
+            aria-pressed="false"
+          >
+            <svg id="theme-icon-sun" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" hidden>
+              <circle cx="8" cy="8" r="2.8"/>
+              <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>
+            </svg>
+            <svg id="theme-icon-moon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M13 9.8A5.2 5.2 0 0 1 6.2 3a5.2 5.2 0 1 0 6.8 6.8Z"/>
+            </svg>
+            <span class="q-theme-label" id="theme-label">Gelap</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="q-shell">
+      <div id="q-error-banner" class="q-error-banner" role="alert" hidden>
+        <div class="q-error-copy">
+          <strong>Koneksi ke server terputus</strong>
+          <p id="q-error-text">Pastikan HP terhubung ke Wi-Fi lokasi lalu coba muat ulang.</p>
+        </div>
+        <button class="q-btn q-btn-surface" type="button" id="q-retry-btn">Coba Muat Ulang</button>
+      </div>
+
+      <div class="q-grid">
+        <section id="stage-card" class="q-stage-card" aria-labelledby="stage-title" data-state="idle">
+          <div class="q-stage-backdrop" aria-hidden="true">
+            <img id="stage-art" class="q-stage-art" alt="" decoding="async" referrerpolicy="no-referrer" hidden />
+            <div class="q-stage-scrim"></div>
+          </div>
+
+          <div class="q-stage-content">
+            <div class="q-stage-head">
+              <span class="q-stage-kicker" id="stage-kicker">Panggung Siap</span>
+              <span class="q-stage-countdown" id="stage-countdown" hidden>8 dtk</span>
+            </div>
+
+            <div class="q-stage-now">
+              <div class="q-stage-ticket-row" id="stage-ticket-row" hidden>
+                <span class="q-ticket-badge q-ticket-badge-lg" id="stage-num">000</span>
+                <span class="q-stage-table" id="stage-table">Meja</span>
+              </div>
+              <h2 class="q-stage-title" id="stage-title">Menunggu lagu berikutnya</h2>
+              <p class="q-stage-sub" id="stage-sub">Sebutkan judul lagu dan nomor meja ke operator</p>
+            </div>
+
+            <div class="q-stage-progress-wrap" id="stage-progress-wrap" hidden>
+              <div class="q-stage-progress-track" aria-hidden="true">
+                <span class="q-stage-progress-bar" id="stage-progress-bar"></span>
+              </div>
+              <div class="q-stage-time-row">
+                <span class="q-time" id="stage-elapsed">0:00</span>
+                <span class="q-time" id="stage-duration">0:00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="q-stage-next" id="stage-next">
+            <span class="q-next-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M3.2 3.5v9L10.2 8 3.2 3.5Z"/>
+                <rect x="11.2" y="3.5" width="1.8" height="9" rx="0.6"/>
+              </svg>
+            </span>
+            <div class="q-next-body">
+              <span class="q-next-kicker" id="next-kicker">Berikutnya</span>
+              <div class="q-next-main" id="next-main">
+                <span class="q-ticket-badge q-ticket-badge-sm" id="next-num" hidden>000</span>
+                <strong class="q-next-table" id="next-table">Belum ada antrian</strong>
+                <span class="q-next-title" id="next-title"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside id="pin-card" class="q-pin-card" aria-labelledby="pin-title">
+          <div class="q-pin-head">
+            <div>
+              <h2 id="pin-title" class="q-pin-heading">Pantau Meja Anda</h2>
+              <p class="q-pin-desc" id="pin-desc">Pilih meja agar giliran Anda langsung disorot</p>
+            </div>
+            <button
+              class="q-btn q-btn-primary"
+              type="button"
+              id="pin-toggle-btn"
+              aria-expanded="false"
+              aria-controls="pin-picker-wrap"
+            >
+              Pilih Meja Saya
+            </button>
+          </div>
+
+          <div id="pin-status-box" class="q-pin-status" hidden aria-live="polite">
+            <div class="q-pin-status-copy">
+              <strong id="pin-status-title">Meja</strong>
+              <p id="pin-status-detail"></p>
+            </div>
+            <div class="q-pin-actions">
+              <button class="q-btn q-btn-surface" type="button" id="pin-change-btn">Ganti Meja</button>
+              <button class="q-btn q-btn-ghost" type="button" id="pin-clear-btn">Hapus</button>
+            </div>
+          </div>
+
+          <div id="pin-picker-wrap" class="q-pin-picker-wrap" hidden>
+            <div class="q-pin-picker-head">
+              <span class="q-pin-picker-label">Pilih nomor atau nama meja Anda</span>
+              <button class="q-btn q-btn-ghost" type="button" id="pin-close-btn">Tutup</button>
+            </div>
+            <div id="pin-table-grid" class="q-table-grid" role="group" aria-label="Daftar meja"></div>
+          </div>
+        </aside>
+
+        <section id="queue-section" class="q-list-section" aria-labelledby="queue-heading">
+          <div class="q-list-head">
+            <div class="q-list-title-wrap">
+              <h2 id="queue-heading">Daftar Antrian</h2>
+              <span class="q-count" id="queue-count">0</span>
+            </div>
+
+            <div class="q-filter-tabs" id="queue-filter" role="tablist" aria-label="Saring daftar antrian" hidden>
+              <button class="q-filter-tab" type="button" role="tab" id="filter-all" aria-selected="true" tabindex="0">Semua</button>
+              <button class="q-filter-tab" type="button" role="tab" id="filter-mine" aria-selected="false" tabindex="-1">Meja Saya</button>
+            </div>
+          </div>
+
+          <div id="queue-loading" class="q-state-card" role="status">
+            <p class="q-state-title">Memuat antrian langsung...</p>
+            <p class="q-state-copy">Menghubungkan ke server Karist di jaringan lokasi</p>
+          </div>
+
+          <div id="queue-empty" class="q-state-card" hidden>
+            <p class="q-state-title" id="queue-empty-title">Belum ada antrian lagu</p>
+            <p class="q-state-copy" id="queue-empty-copy">Sebutkan judul lagu dan nomor meja ke operator untuk masuk antrian.</p>
+            <button class="q-btn q-btn-surface" type="button" id="empty-show-all" hidden>Tampilkan Semua Antrian</button>
+          </div>
+
+          <div id="queue-list" class="q-list" role="list" hidden></div>
+        </section>
+      </div>
+    </main>
+
+    <script src="/antrian.js" type="module"></script>
+  </body>
+</html>
