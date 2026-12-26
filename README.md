@@ -32,6 +32,7 @@ Aplikasi karaoke lokal berbasis Node.js (nol dependensi npm) untuk mengatur antr
 | Antrian dan panggung | Satu tiket per meja (1 sampai 2 lagu), pindah urutan, ganti lagu tanpa mengubah nomor, skip lagu atau meja, bel panggilan ke TV, dan hitung mundur yang baru mulai setelah layar TV siap. |
 | Musik latar (BGM) | Diputar otomatis saat panggung kosong, dijeda saat ada antrian karaoke, lalu berlanjut kembali setelah antrian selesai. Mendukung audio panjang hingga 6 jam dengan pembacaan bertahap (`&range=`) agar loading dan seek cepat. |
 | Pencarian dan `/pilih` | Cari lagu dari panel operator (termasuk filter nada pria/wanita) dan tampilkan hasilnya di layar TV. Tamu di jaringan yang sama bisa ikut membuat tiket lewat `/pilih`. |
+| Antrian Live (`/antrian`) | Halaman publik khusus pelanggan untuk memantau lagu aktif, giliran meja berikutnya, estimasi tunggu, dan fitur sorot **Meja Saya** secara real-time tanpa kode akses (mendukung tema terang/gelap). |
 | Rekap meja dan pisah tamu | Mengelompokkan lagu per meja lengkap dengan filter, salin teks, dan ekspor PNG. Jika meja masih tercatat di rekap, aplikasi mengingatkan operator untuk memisahkan tamu lama dan tamu baru. |
 | Pemulihan error | Saat video gagal diputar, antrian ditahan agar operator bisa memilih Coba Putar Lagi, Cari Versi Lain, atau Lewati. Segmen ekor rusak pada HLS YouTube dipangkas otomatis agar video tidak berhenti di `00:00`. |
 | Mode ringan PC 4 GB | Tersedia preset `480p Ringan`, deteksi otomatis `LOW_MEM_HOST` untuk PC RAM 6 GB ke bawah, pembatas proses `yt-dlp`, dan opsi pemutar TV berbasis `mpv`. |
@@ -123,6 +124,7 @@ Pada PC dengan RAM 6 GB ke bawah, mode `LOW_MEM_HOST` aktif otomatis: resolusi d
    - Operator di PC: `http://localhost:3000`
    - Layar TV (mode Browser): `http://localhost:3000/display`
    - Tamu atau tablet di Wi-Fi yang sama: `http://<IP-LAN-PC>:3000/pilih` (atau `/` untuk operator)
+   - Antrian Live tamu (tanpa kode akses): `http://<IP-LAN-PC>:3000/antrian`
 5. Skrip pendukung:
    - **`Lihat-Kode-Akses.bat`**: menampilkan kode akses sekali pakai untuk perangkat baru.
    - **`3-update.bat`**: memperbarui aplikasi tanpa menghapus `data/`, `cache/`, dan `tools/`.
