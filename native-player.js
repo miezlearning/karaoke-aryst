@@ -399,8 +399,29 @@ export function createNativePlayer({
   let introChimeMuteTimer = null;
   let bgMediaPropsActive = false;
   let pendingIntroChime = false;
-  let introBgLoaded = false;
-  let idleBgLoaded = false;
+  let loadedPrimaryBgTarget = "";
+  let loadedPrimaryBgReady = false;
+  let bgmBgReady = false;
+  let bgmVideoTarget = "";
+  let pendingBgmVideoAdd = null;
+  let bgmEofSentSeq = 0;
+  let observedVid = null;
+  let loadFileCount = 0;
+  let videoAddCount = 0;
+  let vfSetCount = 0;
+  const defaultBgProps = () => ({
+    panscan: 0,
+    zoom: 0,
+    panX: 0,
+    panY: 0,
+    vf: "",
+    loopFile: "no",
+    aid: "auto",
+    vid: "auto",
+    coverArt: "",
+    keepOpen: "no",
+  });
+  let appliedBgProps = defaultBgProps();
   const emptyBgState = () => ({
     active: false,
     target: null,
@@ -415,12 +436,8 @@ export function createNativePlayer({
   });
   let activeIntroBg = emptyBgState();
   let activeIntroBgSig = "";
-  let lastLoadedIntroTarget = "";
   let activeIdleBg = emptyBgState();
   let activeIdleBgSig = "";
-  let lastLoadedIdleTarget = "";
-  let lastBgmIdleVideoTarget = "";
-  let pendingBgmIdleVideo = null;
   let idleTick = 0;
   let lastSnapshot = null;
   let lastNextUpKey = "";
@@ -573,40 +590,68 @@ export function createNativePlayer({
     return { active: false, target: null, kind: null, ...cfg };
   }
 
-  function applyBgMediaProps(bg, { isBgmVideoAdd = false } = {}) {
+  function setBgProp(key, mpvProp, value) {
+    if (appliedBgProps[key] === value) return;
+    appliedBgProps[key] = value;
+    if (key === "coverArt") {
+      sendCommand(["set_property", "cover-art-files", value ? [value] : []]);
+      return;
+    }
+    if (key === "vf") vfSetCount += 1;
+    sendCommand(["set_property", mpvProp, value]);
+  }
+
+  function applyBgMediaProps(bg, { isBgm = false } = {}) {
     bgMediaPropsActive = true;
-    sendCommand(["set_property", "panscan", bg.fit === "contain" ? 0 : 1.0]);
-    sendCommand(["set_property", "video-zoom", bg.zoom > 1 ? Number(Math.log2(bg.zoom).toFixed(4)) : 0]);
+    const panscan = bg.fit === "contain" ? 0 : 1.0;
+    const zoom = bg.zoom > 1 ? Number(Math.log2(bg.zoom).toFixed(4)) : 0;
     const mpvPanX = Math.max(-1, Math.min(1, Number(((bg.panX / 100) / bg.zoom).toFixed(4))));
     const mpvPanY = Math.max(-1, Math.min(1, Number(((bg.panY / 100) / bg.zoom).toFixed(4))));
-    sendCommand(["set_property", "video-pan-x", mpvPanX]);
-    sendCommand(["set_property", "video-pan-y", mpvPanY]);
-    if (!isBgmVideoAdd) {
-      sendCommand(["set_property", "loop-file", bg.kind === "video" ? "inf" : "no"]);
-      sendCommand(["set_property", "aid", "no"]);
-    }
     // ponytail: skip live video blur on low-mem hosts to avoid CPU stutter
     const useBlur = bg.blur > 0 && (bg.kind === "image" || !lowMem);
     const sigma = useBlur ? Math.max(1, Math.min(18, Math.round(bg.blur * 0.85))) : 0;
-    sendCommand(["set_property", "vf", useBlur ? `lavfi=[scale=640:-2,gblur=sigma=${sigma}]` : ""]);
+    const vf = useBlur ? `lavfi=[scale=640:-2,gblur=sigma=${sigma}]` : "";
+
+    setBgProp("panscan", "panscan", panscan);
+    setBgProp("zoom", "video-zoom", zoom);
+    setBgProp("panX", "video-pan-x", mpvPanX);
+    setBgProp("panY", "video-pan-y", mpvPanY);
+    setBgProp("vf", "vf", vf);
+
+    if (isBgm) {
+      setBgProp("keepOpen", "keep-open", "yes");
+      setBgProp("loopFile", "loop-file", "no");
+      setBgProp("aid", "aid", "auto");
+      setBgProp("vid", "vid", "auto");
+      setBgProp("coverArt", "cover-art-files", bg.kind === "image" ? bg.target : "");
+    } else {
+      setBgProp("keepOpen", "keep-open", "no");
+      setBgProp("coverArt", "cover-art-files", "");
+      setBgProp("loopFile", "loop-file", bg.kind === "video" ? "inf" : "no");
+      setBgProp("aid", "aid", "no");
+      setBgProp("vid", "vid", "auto");
+    }
   }
 
   function resetBgMediaProps() {
     clearIntroChimeMuteTimer();
     pendingIntroChime = false;
-    lastLoadedIntroTarget = "";
-    lastLoadedIdleTarget = "";
-    lastBgmIdleVideoTarget = "";
-    pendingBgmIdleVideo = null;
+    loadedPrimaryBgTarget = "";
+    loadedPrimaryBgReady = false;
+    bgmBgReady = false;
+    bgmVideoTarget = "";
+    pendingBgmVideoAdd = null;
     if (bgMediaPropsActive) {
-      sendCommand(["set_property", "panscan", 0]);
-      sendCommand(["set_property", "video-zoom", 0]);
-      sendCommand(["set_property", "video-pan-x", 0]);
-      sendCommand(["set_property", "video-pan-y", 0]);
-      sendCommand(["set_property", "loop-file", "no"]);
-      sendCommand(["set_property", "aid", "auto"]);
-      sendCommand(["set_property", "vid", "auto"]);
-      sendCommand(["set_property", "vf", ""]);
+      setBgProp("panscan", "panscan", 0);
+      setBgProp("zoom", "video-zoom", 0);
+      setBgProp("panX", "video-pan-x", 0);
+      setBgProp("panY", "video-pan-y", 0);
+      setBgProp("loopFile", "loop-file", "no");
+      setBgProp("aid", "aid", "auto");
+      setBgProp("vid", "vid", "auto");
+      setBgProp("vf", "vf", "");
+      setBgProp("coverArt", "cover-art-files", "");
+      setBgProp("keepOpen", "keep-open", "no");
       bgMediaPropsActive = false;
     }
   }
@@ -632,10 +677,16 @@ export function createNativePlayer({
   }
 
   function issueLoadFile(target) {
+    loadFileCount += 1;
     const reqId = sendCommand(["loadfile", target, "replace"]);
     pendingLoadReqId = reqId || null;
     activeEntryId = null;
     return reqId;
+  }
+
+  function issueVideoAdd(target) {
+    videoAddCount += 1;
+    return sendCommand(["video-add", target, "select"]);
   }
 
   function sendCommandAsync(command, timeoutMs = 4000) {
@@ -737,16 +788,21 @@ export function createNativePlayer({
     lastDockForceKey = "";
     bgMediaPropsActive = false;
     pendingIntroChime = false;
-    introBgLoaded = false;
-    idleBgLoaded = false;
+    loadedPrimaryBgTarget = "";
+    loadedPrimaryBgReady = false;
+    bgmBgReady = false;
+    bgmVideoTarget = "";
+    pendingBgmVideoAdd = null;
+    bgmEofSentSeq = 0;
+    observedVid = null;
+    loadFileCount = 0;
+    videoAddCount = 0;
+    vfSetCount = 0;
+    appliedBgProps = defaultBgProps();
     activeIntroBg = emptyBgState();
     activeIntroBgSig = "";
-    lastLoadedIntroTarget = "";
     activeIdleBg = emptyBgState();
     activeIdleBgSig = "";
-    lastLoadedIdleTarget = "";
-    lastBgmIdleVideoTarget = "";
-    pendingBgmIdleVideo = null;
     lastSnapshot = null;
     currentLivePos = 0;
     bgmLivePos = 0;
@@ -808,7 +864,7 @@ export function createNativePlayer({
     const bgmWithPos = lastSnapshot.bgm
       ? { ...lastSnapshot.bgm, position: bgmLivePos }
       : null;
-    const showBg = activeIdleBg.active && (activeMode === "bgm" ? Boolean(lastBgmIdleVideoTarget) : idleBgLoaded);
+    const showBg = activeIdleBg.active && (activeMode === "bgm" ? bgmBgReady : loadedPrimaryBgReady);
     setOverlay(
       1,
       buildIdleOverlay({
@@ -864,7 +920,7 @@ export function createNativePlayer({
       setOverlay(
         1,
         buildIntroOverlay(lastSnapshot.intro, {
-          hasBg: activeIntroBg.active && introBgLoaded,
+          hasBg: activeIntroBg.active && loadedPrimaryBgReady,
           dim: activeIntroBg.dim,
           opacity: activeIntroBg.opacity,
         }),
@@ -875,7 +931,7 @@ export function createNativePlayer({
     setOverlay(
       1,
       buildIntroOverlay(intro, {
-        hasBg: activeIntroBg.active && introBgLoaded,
+        hasBg: activeIntroBg.active && loadedPrimaryBgReady,
         dim: activeIntroBg.dim,
         opacity: activeIntroBg.opacity,
       }),
@@ -936,7 +992,8 @@ export function createNativePlayer({
       if (mode === "idle") {
         if (reason === "error" && activeIdleBg.active) {
           activeIdleBg = { ...activeIdleBg, active: false };
-          lastLoadedIdleTarget = "";
+          loadedPrimaryBgTarget = "";
+          loadedPrimaryBgReady = false;
           drawIdleOverlay(false);
         }
         return;
@@ -944,7 +1001,8 @@ export function createNativePlayer({
       if (mode === "intro") {
         if (reason === "error" && activeIntroBg.active) {
           activeIntroBg = { ...activeIntroBg, active: false };
-          lastLoadedIntroTarget = "";
+          loadedPrimaryBgTarget = "";
+          loadedPrimaryBgReady = false;
           if (lastSnapshot?.intro && !lastSnapshot.current) {
             setOverlay(1, buildIntroOverlay(lastSnapshot.intro, { hasBg: false }), 10);
           }
@@ -966,7 +1024,7 @@ export function createNativePlayer({
         const endedDur = observedDuration;
         observedDuration = 0;
         if (mode === "karaoke" && meta) {
-          activeMode = "idle";
+          activeMode = "karaoke_eof";
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
@@ -975,8 +1033,8 @@ export function createNativePlayer({
           awaitingStartSeekTarget = 0;
           startSeekDeadline = 0;
           onTrackEnded?.({ ...meta, position: endedPos, duration: endedDur });
-        } else if (mode === "bgm" && meta) {
-          activeMode = "idle";
+        } else if (mode === "bgm" && meta && bgmEofSentSeq !== meta.loadSeq) {
+          bgmEofSentSeq = meta.loadSeq;
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
@@ -998,8 +1056,8 @@ export function createNativePlayer({
           awaitingStartSeekTarget = 0;
           startSeekDeadline = 0;
           onTrackError?.({ ...meta, message });
-        } else if (mode === "bgm" && meta) {
-          activeMode = "idle";
+        } else if (mode === "bgm" && meta && bgmEofSentSeq !== meta.loadSeq) {
+          bgmEofSentSeq = meta.loadSeq;
           activeKey = "";
           activeMeta = null;
           activeEntryId = null;
@@ -1016,8 +1074,8 @@ export function createNativePlayer({
         applyVolume(targetVolume, targetMuted, { force: true });
       }
       if (pendingLoadReqId === null && activeMode === "intro") {
-        if (activeIntroBg.active && !introBgLoaded) {
-          introBgLoaded = true;
+        if (activeIntroBg.active && !loadedPrimaryBgReady) {
+          loadedPrimaryBgReady = true;
           if (lastSnapshot?.intro && !lastSnapshot.current) {
             setOverlay(
               1,
@@ -1041,27 +1099,33 @@ export function createNativePlayer({
             clearIntroChimeMuteTimer();
             introChimeMuteTimer = setTimeout(() => {
               introChimeMuteTimer = null;
-              if (activeMode === "intro") sendCommand(["set_property", "aid", "no"]);
+              if (activeMode === "intro") setBgProp("aid", "aid", "no");
             }, 1100);
           }
         }
       }
-      if (pendingLoadReqId === null && activeMode === "idle" && activeIdleBg.active && !idleBgLoaded) {
-        idleBgLoaded = true;
+      if (pendingLoadReqId === null && activeMode === "idle" && activeIdleBg.active && !loadedPrimaryBgReady) {
+        loadedPrimaryBgReady = true;
         drawIdleOverlay(false);
       }
       if (pendingLoadReqId === null && activeMode === "bgm") {
         activeFileLoaded = true;
-        if (pendingBgmIdleVideo && activeIdleBg.active) {
-          const vidTarget = pendingBgmIdleVideo;
-          pendingBgmIdleVideo = null;
-          lastBgmIdleVideoTarget = vidTarget;
-          applyBgMediaProps(activeIdleBg, { isBgmVideoAdd: true });
-          sendCommand(["video-add", vidTarget, "select"]);
-          drawIdleOverlay(false);
+        if (pendingBgmVideoAdd && activeIdleBg.active) {
+          const vidTarget = pendingBgmVideoAdd;
+          pendingBgmVideoAdd = null;
+          bgmVideoTarget = vidTarget;
+          applyBgMediaProps(activeIdleBg, { isBgm: true });
+          issueVideoAdd(vidTarget);
+        } else if (activeIdleBg.active && activeIdleBg.kind === "image") {
+          bgmVideoTarget = activeIdleBg.target;
+          if (!bgmBgReady && typeof observedVid === "number" && observedVid > 0) {
+            bgmBgReady = true;
+            drawIdleOverlay(false);
+          }
         } else if (!activeIdleBg.active) {
+          bgmBgReady = false;
           bgMediaPropsActive = true;
-          sendCommand(["set_property", "vid", "no"]);
+          setBgProp("vid", "vid", "no");
         }
       }
       if (pendingLoadReqId === null && activeMode === "karaoke") {
@@ -1122,6 +1186,39 @@ export function createNativePlayer({
       const d = Number(msg.data);
       if (Number.isFinite(d) && d > 0) {
         observedDuration = d;
+      }
+      return;
+    }
+
+    if (msg.event === "property-change" && msg.name === "vid") {
+      observedVid = msg.data;
+      if (
+        pendingLoadReqId === null &&
+        activeMode === "bgm" &&
+        activeIdleBg.active &&
+        typeof msg.data === "number" &&
+        msg.data > 0 &&
+        !bgmBgReady
+      ) {
+        bgmBgReady = true;
+        drawIdleOverlay(false);
+      }
+      return;
+    }
+
+    if (msg.event === "property-change" && msg.name === "eof-reached") {
+      if (
+        msg.data === true &&
+        pendingLoadReqId === null &&
+        activeMode === "bgm" &&
+        activeFileLoaded &&
+        activeMeta &&
+        bgmEofSentSeq !== activeMeta.loadSeq
+      ) {
+        bgmEofSentSeq = activeMeta.loadSeq;
+        const meta = { ...activeMeta };
+        activeFileLoaded = false;
+        onBgmEnded?.(meta);
       }
       return;
     }
@@ -1187,6 +1284,8 @@ export function createNativePlayer({
         sendCommand(["observe_property", 4, "core-idle"]);
         sendCommand(["observe_property", 5, "volume"]);
         sendCommand(["observe_property", 6, "mute"]);
+        sendCommand(["observe_property", 7, "vid"]);
+        sendCommand(["observe_property", 8, "eof-reached"]);
         onConnected?.();
       });
       sock.on("data", (chunk) => {
@@ -1243,6 +1342,8 @@ export function createNativePlayer({
       ...(process.env.KARIST_MPV_WINDOWED === "1" ? [] : ["--fs"]),
       "--keep-open=no",
       "--image-display-duration=inf",
+      "--audio-display=external-first",
+      "--background-color=#FF0D0F11",
       "--osc=no",
       "--osd-bar=no",
       "--osd-level=0",
@@ -1404,21 +1505,28 @@ export function createNativePlayer({
       if (isNewIntro || bgSig !== activeIntroBgSig) {
         activeIntroBg = bg;
         activeIntroBgSig = bgSig;
-        const hadIdleFile = Boolean(lastLoadedIdleTarget);
+        const prevMode = activeMode;
+        const hadLoadedTarget = Boolean(loadedPrimaryBgTarget || bgmVideoTarget);
+        const canReusePrimary =
+          bg.active &&
+          loadedPrimaryBgReady &&
+          loadedPrimaryBgTarget === bg.target &&
+          prevMode === "idle";
         if (isNewIntro) {
-          lastLoadedIdleTarget = "";
-          lastBgmIdleVideoTarget = "";
-          pendingBgmIdleVideo = null;
+          bgmVideoTarget = "";
+          pendingBgmVideoAdd = null;
+          bgmBgReady = false;
           pendingStartSeekPos = 0;
           awaitingStartSeekTarget = 0;
           startSeekDeadline = 0;
-          if (bg.active && bg.target !== lastLoadedIntroTarget) {
-            introBgLoaded = false;
-          } else if (!bg.active) {
-            introBgLoaded = false;
+          if (!canReusePrimary) {
+            loadedPrimaryBgReady = false;
           }
           startIntroLoop(intro);
-          if (activeMode === "karaoke" || activeMode === "bgm") {
+          if (
+            prevMode === "karaoke" ||
+            (prevMode === "bgm" && !bg.active && settings?.chimeEnabled === false)
+          ) {
             issueStop();
           }
           activeMode = "intro";
@@ -1430,26 +1538,38 @@ export function createNativePlayer({
           lastPaused = null;
         }
         if (bg.active) {
-          const needsLoad = bg.target !== lastLoadedIntroTarget;
+          const needsLoad = !loadedPrimaryBgReady || loadedPrimaryBgTarget !== bg.target;
           if (needsLoad) {
-            introBgLoaded = false;
+            loadedPrimaryBgReady = false;
             startIntroLoop(intro);
-          }
-          applyBgMediaProps(bg, { isBgmVideoAdd: false });
-          if (isNewIntro && settings?.chimeEnabled !== false) {
-            pendingIntroChime = true;
-          }
-          if (needsLoad) {
-            lastLoadedIntroTarget = bg.target;
+            applyBgMediaProps(bg, { isBgm: false });
+            if (isNewIntro && settings?.chimeEnabled !== false) {
+              pendingIntroChime = true;
+            }
+            loadedPrimaryBgTarget = bg.target;
             issueLoadFile(bg.target);
             sendCommand(["set_property", "pause", false]);
           } else {
-            introBgLoaded = true;
+            applyBgMediaProps(bg, { isBgm: false });
+            loadedPrimaryBgReady = true;
             startIntroLoop(intro);
+            if (isNewIntro && settings?.chimeEnabled !== false) {
+              const chimeFile = ensureChimeWav();
+              if (chimeFile) {
+                sendCommand(["audio-add", chimeFile, "select"]);
+                applyVolume(lastSnapshot?.playback?.volume ?? 100, lastSnapshot?.playback?.muted ?? false, { force: true });
+              }
+              if (bg.kind === "video") {
+                clearIntroChimeMuteTimer();
+                introChimeMuteTimer = setTimeout(() => {
+                  introChimeMuteTimer = null;
+                  if (activeMode === "intro") setBgProp("aid", "aid", "no");
+                }, 1100);
+              }
+            }
           }
         } else {
-          introBgLoaded = false;
-          const hadLoadedTarget = Boolean(lastLoadedIntroTarget) || hadIdleFile;
+          loadedPrimaryBgReady = false;
           startIntroLoop(intro);
           resetBgMediaProps();
           if (isNewIntro && settings?.chimeEnabled !== false) {
@@ -1480,12 +1600,10 @@ export function createNativePlayer({
       if (isNewKaraoke) {
         setOverlay(1, paused ? buildPauseOverlay() : buildLoadingOverlay(current), 10);
       }
-      const hadLoadedBg = Boolean(lastLoadedIntroTarget || lastLoadedIdleTarget);
+      const hadLoadedBg = Boolean(loadedPrimaryBgTarget || bgmVideoTarget);
       resetBgMediaProps();
       activeIntroBgSig = "";
       activeIdleBgSig = "";
-      introBgLoaded = false;
-      idleBgLoaded = false;
       applyLoudnessFilter(current.loudnessDb);
       applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
 
@@ -1574,7 +1692,6 @@ export function createNativePlayer({
     clearIntroTimer();
     clearIdleGraceTimer();
     activeIntroBgSig = "";
-    introBgLoaded = false;
     applyVideoBottomMargin(0);
     clearOverlay(2);
     if (bgm?.playingTrack) {
@@ -1586,14 +1703,48 @@ export function createNativePlayer({
       const bg = resolveIdleBg(settings);
       const bgSig = bgSignature(bg);
       if (bgmKey !== activeKey) {
-        resetBgMediaProps();
+        const prevMode = activeMode;
+        const prevBgTarget = prevMode === "bgm" ? bgmVideoTarget : loadedPrimaryBgTarget;
+        const prevBgWasReady = prevMode === "bgm" ? bgmBgReady : loadedPrimaryBgReady;
+        const sameImageBg =
+          bg.active && bg.kind === "image" && prevBgWasReady && prevBgTarget === bg.target;
+
+        clearIntroChimeMuteTimer();
+        pendingIntroChime = false;
+        loadedPrimaryBgTarget = "";
+        loadedPrimaryBgReady = false;
         activeIdleBg = bg;
         activeIdleBgSig = bgSig;
+
+        if (bg.active) {
+          bgmBgReady = sameImageBg;
+          if (!bgmBgReady) {
+            drawIdleOverlay(false);
+          }
+          applyBgMediaProps(bg, { isBgm: true });
+          if (bg.kind === "image") {
+            pendingBgmVideoAdd = null;
+            bgmVideoTarget = bg.target;
+          } else {
+            pendingBgmVideoAdd = bg.target;
+            bgmVideoTarget = "";
+          }
+        } else {
+          bgmBgReady = false;
+          bgmVideoTarget = "";
+          pendingBgmVideoAdd = null;
+          drawIdleOverlay(false);
+          resetBgMediaProps();
+          bgMediaPropsActive = true;
+          setBgProp("keepOpen", "keep-open", "yes");
+          setBgProp("vid", "vid", "no");
+        }
+
         const target =
           track.localFile && isNonEmptyFile(track.localFile)
             ? track.localFile
             : `http://127.0.0.1:${port}${track.mediaUrl}`;
-        if (activeMode === "karaoke" || activeMode === "bgm") {
+        if (prevMode === "karaoke" || prevMode === "bgm") {
           pendingReplaceCount += 1;
         }
         activeLoadSeq += 1;
@@ -1611,16 +1762,10 @@ export function createNativePlayer({
         lastBgmSeekId = bgmSeekId;
         lastPaused = false;
         lastBgmProgressSentAt = 0;
-        if (bg.active) {
-          // ponytail: video-add during BGM plays short custom video once and holds last frame until BGM EOF so BGM track advance stays exact
-          pendingBgmIdleVideo = bg.target;
-        } else {
-          bgMediaPropsActive = true;
-          sendCommand(["set_property", "vid", "no"]);
-        }
         issueLoadFile(target);
         applyVolume(bgm.volume ?? 35, playback?.muted ?? false, { force: true });
         sendCommand(["set_property", "pause", false]);
+        drawIdleOverlay(false);
       } else {
         if (bgmSeekId !== lastBgmSeekId) {
           lastBgmSeekId = bgmSeekId;
@@ -1631,28 +1776,35 @@ export function createNativePlayer({
           bgmLivePos = Math.max(0, Number(bgm.position) || 0);
         }
         if (bgSig !== activeIdleBgSig) {
+          const targetChanged = bg.target !== bgmVideoTarget || bg.kind !== activeIdleBg.kind;
           activeIdleBg = bg;
           activeIdleBgSig = bgSig;
           if (bg.active) {
-            applyBgMediaProps(bg, { isBgmVideoAdd: true });
-            if (bg.target !== lastBgmIdleVideoTarget) {
+            applyBgMediaProps(bg, { isBgm: true });
+            if (targetChanged || !bgmBgReady) {
               if (activeFileLoaded) {
-                lastBgmIdleVideoTarget = bg.target;
-                sendCommand(["video-add", bg.target, "select"]);
+                bgmVideoTarget = bg.target;
+                issueVideoAdd(bg.target);
+                if (typeof observedVid === "number" && observedVid > 0) {
+                  bgmBgReady = true;
+                }
               } else {
-                pendingBgmIdleVideo = bg.target;
+                pendingBgmVideoAdd = bg.target;
+                bgmVideoTarget = "";
               }
             }
           } else {
-            pendingBgmIdleVideo = null;
-            lastBgmIdleVideoTarget = "";
-            bgMediaPropsActive = true;
-            sendCommand(["set_property", "vid", "no"]);
-            sendCommand(["set_property", "vf", ""]);
-            sendCommand(["set_property", "panscan", 0]);
-            sendCommand(["set_property", "video-zoom", 0]);
-            sendCommand(["set_property", "video-pan-x", 0]);
-            sendCommand(["set_property", "video-pan-y", 0]);
+            pendingBgmVideoAdd = null;
+            bgmVideoTarget = "";
+            bgmBgReady = false;
+            drawIdleOverlay(false);
+            setBgProp("coverArt", "cover-art-files", "");
+            setBgProp("vid", "vid", "no");
+            setBgProp("vf", "vf", "");
+            setBgProp("panscan", "panscan", 0);
+            setBgProp("zoom", "video-zoom", 0);
+            setBgProp("panX", "video-pan-x", 0);
+            setBgProp("panY", "video-pan-y", 0);
           }
           drawIdleOverlay(false);
         }
@@ -1662,10 +1814,17 @@ export function createNativePlayer({
     }
 
     // 4. Plain idle screen
-    if ((activeMode === "karaoke" || activeMode === "transition") && Number(snapshot.queueCount) > 0) {
+    if (
+      (activeMode === "karaoke" ||
+        activeMode === "karaoke_eof" ||
+        activeMode === "intro" ||
+        activeMode === "transition") &&
+      Number(snapshot.queueCount) > 0
+    ) {
       clearIntroTimer();
       clearIdleTimer();
-      const enteringTransition = activeMode !== "transition";
+      const prevMode = activeMode;
+      const enteringTransition = prevMode !== "transition";
       activeMode = "transition";
       activeKey = "transition";
       activeMeta = null;
@@ -1676,9 +1835,11 @@ export function createNativePlayer({
       startSeekDeadline = 0;
       observedDuration = 0;
       lastPaused = null;
-      lastLoadedIntroTarget = "";
-      lastBgmIdleVideoTarget = "";
-      pendingBgmIdleVideo = null;
+      bgmVideoTarget = "";
+      pendingBgmVideoAdd = null;
+      bgmBgReady = false;
+      loadedPrimaryBgTarget = "";
+      loadedPrimaryBgReady = false;
       const nextTarget = snapshot.nextUp || {
         number: 0,
         label: "Antrian",
@@ -1688,7 +1849,9 @@ export function createNativePlayer({
       if (enteringTransition) {
         clearOverlay(2);
         applyVideoBottomMargin(0);
-        issueStop();
+        if (prevMode !== "karaoke_eof") {
+          issueStop();
+        }
         clearIdleGraceTimer();
         idleGraceTimer = setTimeout(() => {
           idleGraceTimer = null;
@@ -1702,7 +1865,7 @@ export function createNativePlayer({
             activeMode = "idle_ready";
             syncState(lastSnapshot);
           }
-        }, 900);
+        }, 1800);
       }
       return;
     }
@@ -1712,9 +1875,11 @@ export function createNativePlayer({
     applyVolume(playback?.volume ?? 100, playback?.muted ?? false);
     const idleBg = resolveIdleBg(settings);
     const idleBgSig = bgSignature(idleBg);
-    const enteringPlainIdle = activeMode !== "idle" || activeKey !== "";
+    const prevMode = activeMode;
+    const prevBgmTarget = bgmVideoTarget;
+    const prevBgmReady = bgmBgReady;
+    const enteringPlainIdle = prevMode !== "idle" || activeKey !== "";
     if (enteringPlainIdle) {
-      const prevMode = activeMode;
       activeMode = "idle";
       activeKey = "";
       activeMeta = null;
@@ -1725,10 +1890,11 @@ export function createNativePlayer({
       startSeekDeadline = 0;
       observedDuration = 0;
       lastPaused = null;
-      lastLoadedIntroTarget = "";
-      lastBgmIdleVideoTarget = "";
-      pendingBgmIdleVideo = null;
+      bgmVideoTarget = "";
+      pendingBgmVideoAdd = null;
+      bgmBgReady = false;
       if (!idleBg.active && (prevMode === "karaoke" || prevMode === "bgm" || prevMode === "intro")) {
+        loadedPrimaryBgReady = false;
         drawIdleOverlay(false);
         issueStop();
       }
@@ -1737,24 +1903,39 @@ export function createNativePlayer({
       activeIdleBg = idleBg;
       activeIdleBgSig = idleBgSig;
       if (idleBg.active) {
-        const needsLoad = idleBg.target !== lastLoadedIdleTarget;
+        const canReusePrimary =
+          idleBg.active &&
+          loadedPrimaryBgReady &&
+          loadedPrimaryBgTarget === idleBg.target &&
+          prevMode === "intro";
+        const seamlessFromBgm =
+          idleBg.active &&
+          prevMode === "bgm" &&
+          prevBgmReady &&
+          prevBgmTarget === idleBg.target &&
+          idleBg.kind === "image";
+        const needsLoad = !canReusePrimary && loadedPrimaryBgTarget !== idleBg.target;
         if (needsLoad) {
-          idleBgLoaded = false;
-          drawIdleOverlay(false);
-          applyBgMediaProps(idleBg, { isBgmVideoAdd: false });
-          lastLoadedIdleTarget = idleBg.target;
+          if (!seamlessFromBgm) {
+            loadedPrimaryBgReady = false;
+            drawIdleOverlay(false);
+          } else {
+            loadedPrimaryBgReady = true;
+          }
+          applyBgMediaProps(idleBg, { isBgm: false });
+          loadedPrimaryBgTarget = idleBg.target;
           issueLoadFile(idleBg.target);
           sendCommand(["set_property", "pause", false]);
         } else {
-          idleBgLoaded = true;
-          applyBgMediaProps(idleBg, { isBgmVideoAdd: false });
+          loadedPrimaryBgReady = true;
+          applyBgMediaProps(idleBg, { isBgm: false });
         }
       } else {
-        idleBgLoaded = false;
-        const hadIdleFile = Boolean(lastLoadedIdleTarget);
+        loadedPrimaryBgReady = false;
+        const hadFile = Boolean(loadedPrimaryBgTarget);
         drawIdleOverlay(false);
         resetBgMediaProps();
-        if (hadIdleFile) issueStop();
+        if (hadFile) issueStop();
       }
       drawIdleOverlay(false);
     }
@@ -1814,6 +1995,13 @@ export function createNativePlayer({
       activeMode,
       layer1Active: overlayCache.has(1),
       layer1Data: overlayCache.get(1) || "",
+      bgmBgReady,
+      loadedPrimaryBgTarget,
+      loadedPrimaryBgReady,
+      loadFileCount,
+      videoAddCount,
+      vfSetCount,
+      appliedBgProps: { ...appliedBgProps },
     }),
   };
 }
