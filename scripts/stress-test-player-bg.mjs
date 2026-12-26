@@ -589,9 +589,9 @@ async function runScenario2MpvCycles() {
         return Math.abs(vz - Math.log2(1.4)) < 0.02;
       }, 4000, 40);
 
-      // D. Karaoke playback purity check (zero leaked bg props, af applied)
+      // D. Karaoke playback purity check (zero leaked bg props, attenuate-only af applied)
       const loudnessDb = c % 2 === 0 ? 3.2 : -4.0;
-      const expectedAf = c % 2 === 0 ? "volume=-3.2dB" : "volume=4dB";
+      const expectAtten = c % 2 === 0;
       player.syncState({
         current: {
           ticketId: `tk-${c}`,
@@ -613,7 +613,10 @@ async function runScenario2MpvCycles() {
         const py = await getProp("video-pan-y");
         const vf = await getProp("vf");
         const af = afSummary(await getProp("af"));
-        return ps === 0 && vz === 0 && px === 0 && py === 0 && (!vf || vf.length === 0) && af.includes(expectedAf);
+        const afOk = expectAtten
+          ? af.includes("volume=-3.2dB") && !af.includes("alimiter")
+          : af === "";
+        return ps === 0 && vz === 0 && px === 0 && py === 0 && (!vf || vf.length === 0) && afOk;
       }, 4000, 40);
 
       // E. Pause -> resume -> error card -> recovery retry -> back to idle

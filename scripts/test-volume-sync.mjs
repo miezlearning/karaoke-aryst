@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -132,6 +132,17 @@ async function runMpvVolumeTest() {
   const prevWin = process.env.KARIST_MPV_WINDOWED;
   process.env.KARIST_MPV_EXTRA_ARGS = "--ao=null --vo=null";
   process.env.KARIST_MPV_WINDOWED = "1";
+  const tmpWavPath = path.join(os.tmpdir(), `karist-vol-bgm-${process.pid}.wav`);
+  {
+    const sr = 16000;
+    const n = sr * 4;
+    const buf = Buffer.alloc(44 + n * 2);
+    buf.write("RIFF", 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write("WAVE", 8);
+    buf.write("fmt ", 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+    buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+    buf.write("data", 36); buf.writeUInt32LE(n * 2, 40);
+    fs.writeFileSync(tmpWavPath, buf);
+  }
 
   let connected = false;
   const player = createNativePlayer({
@@ -155,7 +166,7 @@ async function runMpvVolumeTest() {
     const pipePath = await waitFor(() => findProcessMpvPipe(process.pid), 4000, 50);
     inspector = await connectMpvInspector(pipePath);
 
-    // 1. Karaoke quiet song: loudnessDb = -4.5 -> +4.5dB + alimiter, volume = 72
+    // 1. Karaoke quiet song: loudnessDb = -4.5 -> attenuate-only (af === "", no alimiter pumping), volume = 72
     player.syncState({
       current: {
         ticketId: "tk1",
@@ -172,10 +183,44 @@ async function runMpvVolumeTest() {
     await waitFor(async () => {
       const vol = await inspector.getProp("volume");
       const af = afSummary(await inspector.getProp("af"));
-      return Math.round(vol) === 72 && af.includes("volume=4.5dB") && af.includes("alimiter");
+      return Math.round(vol) === 72 && af === "";
     }, 4000, 60);
     assert.equal(await inspector.getProp("mute"), false);
-    console.log("PASS mpv 1: Karaoke volume=72, mute=false, af boost +4.5dB + alimiter");
+    console.log("PASS mpv 1: Karaoke quiet song volume=72, mute=false, attenuate-only af=\"\" (no alimiter)");
+
+    // 1b. Mid-song loudness lock: late loudnessDb update on SAME track must NOT change af, while volume slider applies immediately
+    player.syncState({
+      current: {
+        ticketId: "tk1",
+        slotNo: 1,
+        startedAt: "2026-12-21T00:00:00Z",
+        title: "Quiet Song",
+        duration: 200,
+        loudnessDb: 5.5,
+        mediaUrl: "/media/tk1/1",
+      },
+      playback: { volume: 64, muted: false, paused: true, seekId: 0, position: 5 },
+      settings: { tickerMode: "off", chimeEnabled: false },
+    });
+    await waitFor(async () => Math.round(await inspector.getProp("volume")) === 64, 3000, 50);
+    await sleep(120);
+    assert.equal(afSummary(await inspector.getProp("af")), "", "Mid-song loudnessDb update must not change af");
+    // Restore volume=72 for drift check
+    player.syncState({
+      current: {
+        ticketId: "tk1",
+        slotNo: 1,
+        startedAt: "2026-12-21T00:00:00Z",
+        title: "Quiet Song",
+        duration: 200,
+        loudnessDb: 5.5,
+        mediaUrl: "/media/tk1/1",
+      },
+      playback: { volume: 72, muted: false, paused: true, seekId: 0, position: 5 },
+      settings: { tickerMode: "off", chimeEnabled: false },
+    });
+    await waitFor(async () => Math.round(await inspector.getProp("volume")) === 72, 3000, 50);
+    console.log("PASS mpv 1b: Mid-song karaoke af locked while live volume change (72->64->72) applies");
 
     // 2. Simulate local mpv drift (volume -> 25, mute -> true) and verify auto-recovery
     await inspector.setProp("volume", 25);
@@ -200,6 +245,7 @@ async function runMpvVolumeTest() {
           id: "bgm1",
           title: "Loud BGM",
           loudnessDb: 5.9,
+          localFile: tmpWavPath,
           mediaUrl: "/bgm/media/bgm1",
         },
       },
@@ -212,6 +258,32 @@ async function runMpvVolumeTest() {
       return Math.round(vol) === 35 && af.includes("volume=-5.9dB") && !af.includes("alimiter");
     }, 4000, 60);
     console.log("PASS mpv 3: BGM volume=35, af attenuate -5.9dB");
+
+    // 3b. Mid-song BGM loudness lock: late loudnessDb update on SAME track must NOT change af, while live BGM volume applies
+    player.syncState({
+      current: null,
+      intro: null,
+      bgm: {
+        volume: 45,
+        position: 5,
+        seekId: 0,
+        transitionSeq: 1,
+        playingTrack: {
+          id: "bgm1",
+          title: "Loud BGM",
+          loudnessDb: 0,
+          localFile: tmpWavPath,
+          mediaUrl: "/bgm/media/bgm1",
+        },
+      },
+      playback: { volume: 72, muted: false },
+      settings: { tickerMode: "off", chimeEnabled: false },
+    });
+    await waitFor(async () => Math.round(await inspector.getProp("volume")) === 45, 3000, 50);
+    await sleep(120);
+    const bgmLockedAf = afSummary(await inspector.getProp("af"));
+    assert.ok(bgmLockedAf.includes("volume=-5.9dB"), `Expected BGM af locked at -5.9dB, got ${bgmLockedAf}`);
+    console.log("PASS mpv 3b: Mid-song BGM af locked at -5.9dB while live BGM volume (35->45) applies");
 
     // 4. Transition to Intro (72%, af cleared)
     player.syncState({
@@ -283,9 +355,56 @@ async function runMpvVolumeTest() {
     });
     await waitFor(async () => Math.round(await inspector.getProp("volume")) === 100, 3000, 50);
     console.log("PASS mpv 7: NaN volume defaults safely to 100 (never 0)");
+
+    // 8. Real PCM gain stability check (0.00 dB swing / zero pumping for both quiet and loud tracks)
+    const sampleAudio = path.join(REPO_ROOT, "cache", "D-VytLhH-KE.bgm.m4a");
+    if (fs.existsSync(sampleAudio)) {
+      const measureWins = (af) => {
+        const out = path.join(os.tmpdir(), `karist-vol-pcm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`);
+        try {
+          execFileSync(found.exe, [
+            "--no-config", "--vo=null", "--ao=pcm", "--audio-format=s16", `--ao-pcm-file=${out}`,
+            "--start=25", "--length=10", "--volume=100",
+            ...(af ? [`--af=${af}`] : []),
+            sampleAudio,
+          ], { stdio: "ignore", timeout: 15000 });
+          const buf = fs.readFileSync(out);
+          const pcmStart = buf.indexOf("data") + 8;
+          const sr = buf.readUInt32LE(24);
+          const ch = buf.readUInt16LE(22);
+          const fb = ch * 2;
+          const win = Math.floor(sr * 0.25);
+          const total = Math.floor((buf.length - pcmStart) / fb);
+          const wins = [];
+          for (let p = 0; p + win <= total; p += win) {
+            let ssq = 0;
+            for (let i = 0; i < win; i += 1) {
+              for (let c = 0; c < ch; c += 1) {
+                const s = buf.readInt16LE(pcmStart + (p + i) * fb + c * 2) / 32768;
+                ssq += s * s;
+              }
+            }
+            wins.push(20 * Math.log10(Math.sqrt(ssq / (win * ch)) + 1e-9));
+          }
+          return wins;
+        } finally {
+          try { fs.unlinkSync(out); } catch {}
+        }
+      };
+      const baseWins = measureWins("");
+      const loudWins = measureWins("lavfi=[volume=-4.5dB]");
+      const diffs = baseWins.map((v, i) => loudWins[i] - v);
+      const swing = Math.max(...diffs) - Math.min(...diffs);
+      assert.ok(swing < 0.05, `Expected ~0.00 dB gain swing with attenuate-only af, got ${swing.toFixed(3)} dB`);
+      assert.ok(Math.abs(diffs[0] - -4.5) < 0.1, `Expected -4.5 dB attenuation, got ${diffs[0].toFixed(2)} dB`);
+      console.log(`PASS mpv 8: Real PCM gain stability verified (attenuation=${diffs[0].toFixed(2)}dB, swing=${swing.toFixed(2)}dB)`);
+    } else {
+      console.log("SKIP mpv 8: sample cached audio not found");
+    }
   } finally {
     inspector?.close();
     player.shutdown();
+    try { fs.unlinkSync(tmpWavPath); } catch {}
     if (prevExtra === undefined) delete process.env.KARIST_MPV_EXTRA_ARGS;
     else process.env.KARIST_MPV_EXTRA_ARGS = prevExtra;
     if (prevWin === undefined) delete process.env.KARIST_MPV_WINDOWED;
