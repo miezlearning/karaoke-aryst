@@ -5275,9 +5275,107 @@ function publicState() {
   };
 }
 
+function publicPlaybackView() {
+  const pb = playbackView();
+  const slot = currentSlot();
+  return {
+    active: Boolean(pb.active),
+    paused: Boolean(pb.paused),
+    position: Math.max(0, Number(pb.position) || 0),
+    duration: Math.max(0, Number(slot?.duration) || 0),
+    playing: Boolean(pb.active && !pb.paused && pb.displayPlaying && !pb.error),
+  };
+}
+
+function publicQueueView() {
+  const active = activeTicketsInQueueOrder();
+  const cur = currentView();
+  const intro = introView();
+  const pb = playbackView();
+  const bgm = bgmView();
+  const nextSlotInfo = peekNextSlot();
+  const nextUp = nextSlotInfo?.ticket
+    ? {
+        ticketId: nextSlotInfo.ticket.id,
+        slotNo: nextSlotInfo.slot?.slotNo || null,
+        number: nextSlotInfo.ticket.number,
+        label: nextSlotInfo.ticket.label,
+        title: resolveDisplaySlotTitle(nextSlotInfo.slot) || "Menyiapkan Lagu",
+        sameTicket: Boolean(state.current && nextSlotInfo.ticket.id === state.current.ticketId),
+        ready: Boolean(nextSlotInfo.ready),
+      }
+    : null;
+
+  return {
+    sessionDate: state.session.date,
+    serverNow: Date.now(),
+    tables: Array.isArray(state.settings?.tables) ? [...state.settings.tables] : [...TABLES],
+    current: cur
+      ? {
+          ticketId: cur.ticketId,
+          slotNo: cur.slotNo,
+          number: cur.number,
+          label: cur.label,
+          title: cur.title,
+          duration: Math.max(0, Number(cur.duration) || 0),
+          thumbnail: cur.thumbnail || "",
+          songNumber: cur.songNumber || cur.slotNo,
+          paused: Boolean(pb.paused),
+          position: Math.max(0, Number(pb.position) || 0),
+          playing: Boolean(pb.active && !pb.paused && pb.displayPlaying && !cur.playbackError),
+          playbackError: Boolean(cur.playbackError),
+        }
+      : null,
+    intro: intro
+      ? {
+          ticketId: intro.ticketId,
+          slotNo: intro.slotNo,
+          number: intro.number,
+          label: intro.label,
+          title: intro.title,
+          thumbnail: intro.thumbnail || "",
+          sameTicket: Boolean(intro.sameTicket),
+          totalSec: Number(intro.totalSec) || 8,
+          remainingMs: Math.max(0, Number(intro.remainingMs) || 0),
+          endsAt: Number(intro.endsAt) || Date.now(),
+        }
+      : null,
+    nextUp,
+    bgm: bgm?.playingTrack ? { title: bgm.playingTrack.title || "Musik Latar" } : null,
+    queue: active.map((ticket) => {
+      const slots = [...(ticket.slots || [])]
+        .filter((s) => s.status !== "removed")
+        .sort((a, b) => a.slotNo - b.slotNo)
+        .map((s) => ({
+          slotNo: s.slotNo,
+          title: resolveDisplaySlotTitle(s) || "Menyiapkan Lagu",
+          duration: Math.max(0, Number(s.duration) || 0),
+          status: s.status,
+          hasPending: Boolean(s.pending),
+        }));
+      return {
+        id: ticket.id,
+        number: ticket.number,
+        label: ticket.label,
+        status: ticket.status,
+        deferredBehindLabel: ticket.deferredBehindLabel || null,
+        slots,
+      };
+    }),
+    stats: {
+      waitingTickets: active.filter((ticket) => ticket.status === "waiting").length,
+      totalActiveTickets: active.length,
+    },
+  };
+}
+
 const clients = new Set();
 const clientSessions = new Map();
 const displayClients = new Map();
+const publicQueueClients = new Set();
+const MAX_PUBLIC_QUEUE_CLIENTS = LOW_MEM_HOST ? 60 : 120;
+let lastPublicPlaybackBroadcastAt = 0;
+let lastPublicPausedState = null;
 let displayAudioBlocked = false;
 const DISPLAY_BROWSER_PROFILE = path.join(DATA_DIR, "display-profile");
 const DISPLAY_BOOT_TOKEN_TTL_MS = 60_000;
@@ -5416,8 +5514,58 @@ function dropSseClient(response) {
   displayClients.delete(response);
 }
 
+function dropPublicQueueClient(response) {
+  publicQueueClients.delete(response);
+}
+
 const MAX_SSE_CLIENTS = LOW_MEM_HOST ? 24 : 64;
 const SSE_MAX_BUFFERED_BYTES = 512 * 1024;
+
+function safeWritePublicSse(response, payload) {
+  if (!response || response.destroyed || response.writableEnded || response.writableLength > SSE_MAX_BUFFERED_BYTES) {
+    try {
+      response?.destroy?.();
+    } catch {
+      // Abaikan socket yang sudah tertutup.
+    }
+    dropPublicQueueClient(response);
+    return false;
+  }
+  try {
+    response.write(payload);
+    return true;
+  } catch {
+    try {
+      response.destroy();
+    } catch {
+      // Abaikan socket yang sudah tertutup.
+    }
+    dropPublicQueueClient(response);
+    return false;
+  }
+}
+
+function sendToPublicQueueClients(payload) {
+  for (const response of [...publicQueueClients]) {
+    safeWritePublicSse(response, payload);
+  }
+}
+
+function broadcastPublicQueue() {
+  if (publicQueueClients.size === 0) return;
+  sendToPublicQueueClients(`data: ${JSON.stringify(publicQueueView())}\n\n`);
+}
+
+function broadcastPublicPlayback({ force = false } = {}) {
+  if (publicQueueClients.size === 0) return;
+  const now = Date.now();
+  const pausedState = state.current ? Boolean(state.current.paused) : null;
+  const stateChanged = pausedState !== lastPublicPausedState;
+  if (!force && !stateChanged && now - lastPublicPlaybackBroadcastAt < 1800) return;
+  lastPublicPausedState = pausedState;
+  lastPublicPlaybackBroadcastAt = now;
+  sendToPublicQueueClients(`event: playback\ndata: ${JSON.stringify(publicPlaybackView())}\n\n`);
+}
 
 function safeWriteSse(response, payload) {
   if (!response || response.destroyed || response.writableEnded || response.writableLength > SSE_MAX_BUFFERED_BYTES) {
@@ -5659,11 +5807,13 @@ function initNativePlayerIfRequested() {
 
 function broadcast() {
   sendToClients(`data: ${JSON.stringify(publicState())}\n\n`);
+  broadcastPublicQueue();
   syncNativePlayer();
 }
 
 function broadcastPlayback({ syncNative = true } = {}) {
   sendToClients(`event: playback\ndata: ${JSON.stringify(playbackView())}\n\n`);
+  broadcastPublicPlayback();
   if (syncNative) syncNativePlayer();
 }
 
@@ -6516,6 +6666,9 @@ function servePublic(request, response, pathname) {
   if (pathname === "/pilih") {
     return sendStaticFile(request, response, path.join(PUBLIC_DIR, "pilih.html"));
   }
+  if (pathname === "/antrian" || pathname === "/antrian/") {
+    return sendStaticFile(request, response, path.join(PUBLIC_DIR, "antrian.html"));
+  }
   let decoded;
   try {
     decoded = decodeURIComponent(pathname);
@@ -7329,6 +7482,45 @@ async function handleRequest(request, response) {
     }
     clearSessionCookie(response);
     return sendJson(response, 200, { ok: true });
+  }
+
+  if (method === "GET" && (pathname === "/api/public/queue" || pathname === "/api/public/events")) {
+    const lic = getLicenseStatus();
+    if (!lic.valid) {
+      return sendJson(response, 402, {
+        error: lic.error || "Perangkat belum diaktivasi.",
+        code: "LICENSE_REQUIRED",
+      });
+    }
+    if (pathname === "/api/public/queue") {
+      return sendJson(response, 200, publicQueueView());
+    }
+    if (publicQueueClients.size >= MAX_PUBLIC_QUEUE_CLIENTS) {
+      return sendJson(response, 503, { error: "Terlalu banyak perangkat memantau antrian." });
+    }
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    response.write(`data: ${JSON.stringify(publicQueueView())}\n\n`);
+    publicQueueClients.add(response);
+
+    const heartbeat = setInterval(() => {
+      if (!safeWritePublicSse(response, ": ping\n\n")) {
+        clearInterval(heartbeat);
+      }
+    }, 25000);
+    heartbeat.unref?.();
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      dropPublicQueueClient(response);
+    };
+    request.on("close", cleanup);
+    response.on("close", cleanup);
+    return;
   }
 
   let currentSession = null;
@@ -9282,6 +9474,11 @@ server.listen(PORT, "0.0.0.0", () => {
       ? `Pilih Lagu: http://${recommended.ip}:${PORT}/pilih`
       : `Pilih Lagu: http://localhost:${PORT}/pilih`,
   );
+  console.log(
+    recommended
+      ? `Antrian Live: http://${recommended.ip}:${PORT}/antrian`
+      : `Antrian Live: http://localhost:${PORT}/antrian`,
+  );
   console.log("------------------------------------------------------------");
   console.log(`ID Perangkat : ${getDeviceId()}`);
   console.log(
@@ -9359,6 +9556,14 @@ function shutdownServer() {
   }
   clients.clear();
   displayClients.clear();
+  for (const client of publicQueueClients) {
+    try {
+      client.end();
+    } catch {
+      // Abaikan koneksi yang sudah tertutup.
+    }
+  }
+  publicQueueClients.clear();
   try {
     server.closeAllConnections?.();
   } catch {
