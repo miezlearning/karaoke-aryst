@@ -5420,7 +5420,7 @@ body.display {
   opacity: 0;
 }
 
-.idle.has-bgm .idle-backdrop:not([data-keep-bg="true"]) .idle-bg-media {
+.idle.has-bgm-art .idle-backdrop:not([data-keep-bg="true"]) .idle-bg-media {
   opacity: 0;
 }
 

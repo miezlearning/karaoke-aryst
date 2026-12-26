@@ -1427,22 +1427,47 @@ async function playBgmDeck(deck) {
 
 let lastBgmArtKey = "";
 let bgmArtLoadSeq = 0;
+let bgmArtClearTimer = null;
+
+function loadDecodedImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(() => resolve(img), () => resolve(img));
+      } else {
+        resolve(img);
+      }
+    };
+    img.onerror = () => reject(new Error("Image failed to load"));
+    img.src = url;
+  });
+}
 
 function setIdleBgmVisual(track) {
   if (!idle) return;
   if (!track) {
     lastBgmArtKey = "";
-    bgmArtLoadSeq += 1;
+    const seq = ++bgmArtLoadSeq;
     idle.classList.remove("has-bgm", "has-bgm-art", "is-bgm-spinning");
     if (idleBgmShowcase) idleBgmShowcase.hidden = true;
-    if (idleBgmCover) {
-      idleBgmCover.classList.remove("is-loaded");
-      idleBgmCover.removeAttribute("src");
-    }
-    if (idleBgmBackdrop) idleBgmBackdrop.removeAttribute("src");
+    if (bgmArtClearTimer) clearTimeout(bgmArtClearTimer);
+    bgmArtClearTimer = setTimeout(() => {
+      bgmArtClearTimer = null;
+      if (seq !== bgmArtLoadSeq) return;
+      if (idleBgmCover) {
+        idleBgmCover.classList.remove("is-loaded");
+        idleBgmCover.removeAttribute("src");
+      }
+      if (idleBgmBackdrop) idleBgmBackdrop.removeAttribute("src");
+    }, 750);
     return;
   }
 
+  if (bgmArtClearTimer) {
+    clearTimeout(bgmArtClearTimer);
+    bgmArtClearTimer = null;
+  }
   idle.classList.add("has-bgm", "is-bgm-spinning");
   if (idleBgmShowcase) idleBgmShowcase.hidden = false;
 
@@ -1450,8 +1475,6 @@ function setIdleBgmVisual(track) {
   const key = `${track.id || ""}|${videoId}|${track.thumbnail || ""}`;
   if (key === lastBgmArtKey) return;
   lastBgmArtKey = key;
-
-  if (idleBgmCover) idleBgmCover.classList.remove("is-loaded");
 
   const candidates = [
     videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : "",
@@ -1476,15 +1499,23 @@ function setIdleBgmVisual(track) {
     }
     const url = candidates[index];
     const probe = new Image();
-    probe.onload = () => {
+    probe.onload = async () => {
       if (seq !== bgmArtLoadSeq) return;
       // YouTube returns a 120x90 grey stub for missing maxresdefault
       if (probe.naturalWidth < 200 || probe.naturalHeight < 120) {
         tryCandidate(index + 1);
         return;
       }
-      if (idleBgmBackdrop) idleBgmBackdrop.src = url;
+      if (typeof probe.decode === "function") {
+        await probe.decode().catch(() => {});
+      }
+      if (seq !== bgmArtLoadSeq) return;
+      if (idleBgmBackdrop) {
+        idleBgmBackdrop.decoding = "sync";
+        idleBgmBackdrop.src = url;
+      }
       if (idleBgmCover) {
+        idleBgmCover.decoding = "sync";
         idleBgmCover.src = url;
         idleBgmCover.classList.add("is-loaded");
       }
@@ -1656,6 +1687,10 @@ let introMaxSec = 8;
 let activeIntroBgKey = "";
 let introBgLoadSeq = 0;
 let activeIdleBgKey = "";
+let idleBgLoadSeq = 0;
+let lastIdleBgStyleKey = "";
+let lastIntroBgStyleKey = "";
+let inTransitionLoading = false;
 
 function readBgCfg(prefs, prefix = "intro", defaultBlur = 0) {
   const fit = prefs?.[`${prefix}BgFit`] === "contain" ? "contain" : "cover";
@@ -1728,6 +1763,9 @@ function applyIdleBgStyle(resolved) {
   const left = Math.min(0.96, op / 100 + 0.14);
   const mid = Math.max(0.32, op / 100);
   const right = Math.max(0.16, op / 100 - 0.38);
+  const styleKey = `${resolved.mode}|${cfg.fit}|${cfg.dim}|${resolved.keepBg}|${cfg.effectiveZoom.toFixed(3)}|${cfg.panX}|${cfg.panY}|${cfg.effectiveBlur}|${op}`;
+  if (styleKey === lastIdleBgStyleKey) return;
+  lastIdleBgStyleKey = styleKey;
   idleBackdrop.dataset.mode = resolved.mode;
   idleBackdrop.dataset.fit = cfg.fit;
   idleBackdrop.dataset.dim = cfg.dim;
@@ -1764,6 +1802,7 @@ function syncIdleBackdrop(prefs) {
   const bgKey = `${resolved.mode}|${resolved.kind}|${resolved.url}`;
   if (bgKey !== activeIdleBgKey) {
     activeIdleBgKey = bgKey;
+    const seq = ++idleBgLoadSeq;
     if (resolved.kind === "video" && resolved.url) {
       if (idleBgImg) {
         idleBgImg.hidden = true;
@@ -1781,12 +1820,24 @@ function syncIdleBackdrop(prefs) {
     } else if (resolved.kind === "image" && resolved.url) {
       stopIdleBgVideo();
       if (idleBgImg) {
-        idleBgImg.classList.remove("is-loaded");
-        idleBgImg.src = resolved.url;
-        idleBgImg.hidden = false;
-        if (idleBgImg.complete && idleBgImg.naturalWidth > 0) {
+        if (idleBgImg.getAttribute("src") === resolved.url && idleBgImg.complete && idleBgImg.naturalWidth > 0) {
+          idleBgImg.hidden = false;
           syncIntroMediaAspectClass(idleBgImg, idleBackdrop);
           idleBgImg.classList.add("is-loaded");
+        } else {
+          void loadDecodedImage(resolved.url).then(() => {
+            if (seq !== idleBgLoadSeq || !idleBgImg) return;
+            idleBgImg.decoding = "sync";
+            idleBgImg.src = resolved.url;
+            idleBgImg.hidden = false;
+            syncIntroMediaAspectClass(idleBgImg, idleBackdrop);
+            idleBgImg.classList.add("is-loaded");
+          }).catch(() => {
+            if (seq !== idleBgLoadSeq || !idleBgImg) return;
+            if (!idleBgImg.classList.contains("is-loaded")) {
+              idleBgImg.hidden = true;
+            }
+          });
         }
       }
     } else {
@@ -1822,6 +1873,9 @@ function applyIntroBgStyle(prefs) {
   if (!introBackdrop) return;
   const mode = prefs?.introBgMode || "default";
   const cfg = readBgCfg(prefs, "intro", mode === "thumbnail" ? 12 : 0);
+  const styleKey = `${cfg.dim}|${cfg.fit}|${cfg.effectiveZoom.toFixed(3)}|${cfg.panX}|${cfg.panY}|${cfg.effectiveBlur}|${cfg.opacity}`;
+  if (styleKey === lastIntroBgStyleKey) return;
+  lastIntroBgStyleKey = styleKey;
 
   introBackdrop.dataset.dim = cfg.dim;
   introBackdrop.dataset.fit = cfg.fit;
@@ -1830,6 +1884,24 @@ function applyIntroBgStyle(prefs) {
   introBackdrop.style.setProperty("--bg-pan-y", `${cfg.panY}%`);
   introBackdrop.style.setProperty("--bg-blur", `${cfg.effectiveBlur}px`);
   introBackdrop.style.setProperty("--intro-scrim-alpha", (cfg.opacity / 100).toFixed(2));
+}
+
+function pauseIntroBackdrop() {
+  if (introBgVideo && !introBgVideo.paused) {
+    introBgVideo.pause();
+  }
+}
+
+function prewarmIntroBackdrop(prefs) {
+  if (!introBackdrop) return;
+  const mode = prefs?.introBgMode || "default";
+  if (mode === "default") {
+    clearIntroBackdrop();
+    return;
+  }
+  if (mode === "stage" || (mode === "custom" && prefs?.introBgCustom?.url && prefs.introBgCustom.kind !== "video")) {
+    syncIntroBackdrop(null, prefs);
+  }
 }
 
 function clearIntroBackdrop() {
@@ -1876,9 +1948,16 @@ function syncIntroBackdrop(intro, prefs) {
 
   if (mode === "custom" && custom?.url) {
     const bgKey = `custom|${custom.kind}|${custom.url}`;
-    if (bgKey === activeIntroBgKey) return;
+    if (bgKey === activeIntroBgKey) {
+      introBackdrop.classList.remove("is-thumb");
+      introBackdrop.hidden = false;
+      if (custom.kind === "video" && introBgVideo && !screenIntro?.hidden && introBgVideo.paused) {
+        void introBgVideo.play().catch(() => {});
+      }
+      return;
+    }
     activeIntroBgKey = bgKey;
-    introBgLoadSeq += 1;
+    const seq = ++introBgLoadSeq;
     introBackdrop.classList.remove("is-thumb");
     introBackdrop.hidden = false;
     if (custom.kind === "video") {
@@ -1893,17 +1972,27 @@ function syncIntroBackdrop(intro, prefs) {
         introBgVideo.loop = true;
         introBgVideo.src = custom.url;
         introBgVideo.hidden = false;
-        void introBgVideo.play().catch(() => {});
+        if (!screenIntro?.hidden) void introBgVideo.play().catch(() => {});
       }
     } else {
       stopIntroBgVideo();
       if (introBgImg) {
-        introBgImg.classList.remove("is-loaded");
-        introBgImg.src = custom.url;
-        introBgImg.hidden = false;
-        if (introBgImg.complete && introBgImg.naturalWidth > 0) {
+        if (introBgImg.getAttribute("src") === custom.url && introBgImg.complete && introBgImg.naturalWidth > 0) {
+          introBgImg.hidden = false;
           syncIntroMediaAspectClass(introBgImg, introBackdrop);
           introBgImg.classList.add("is-loaded");
+        } else {
+          void loadDecodedImage(custom.url).then(() => {
+            if (seq !== introBgLoadSeq || !introBgImg) return;
+            introBgImg.decoding = "sync";
+            introBgImg.src = custom.url;
+            introBgImg.hidden = false;
+            syncIntroMediaAspectClass(introBgImg, introBackdrop);
+            introBgImg.classList.add("is-loaded");
+          }).catch(() => {
+            if (seq !== introBgLoadSeq || !introBgImg) return;
+            if (!introBgImg.classList.contains("is-loaded")) clearIntroBackdrop();
+          });
         }
       }
     }
@@ -1912,21 +2001,32 @@ function syncIntroBackdrop(intro, prefs) {
 
   if (mode === "stage") {
     const bgKey = "stage|/stage-backdrop.jpg";
-    if (bgKey === activeIntroBgKey) return;
+    if (bgKey === activeIntroBgKey) {
+      introBackdrop.classList.remove("is-thumb");
+      introBackdrop.hidden = false;
+      return;
+    }
     activeIntroBgKey = bgKey;
-    introBgLoadSeq += 1;
+    const seq = ++introBgLoadSeq;
     stopIntroBgVideo();
     introBackdrop.classList.remove("is-thumb");
+    introBackdrop.hidden = false;
     if (introBgImg) {
-      introBgImg.classList.remove("is-loaded");
-      introBgImg.src = "/stage-backdrop.jpg";
-      introBgImg.hidden = false;
-      if (introBgImg.complete && introBgImg.naturalWidth > 0) {
+      if (introBgImg.getAttribute("src") === "/stage-backdrop.jpg" && introBgImg.complete && introBgImg.naturalWidth > 0) {
+        introBgImg.hidden = false;
         syncIntroMediaAspectClass(introBgImg, introBackdrop);
         introBgImg.classList.add("is-loaded");
+      } else {
+        void loadDecodedImage("/stage-backdrop.jpg").then(() => {
+          if (seq !== introBgLoadSeq || !introBgImg) return;
+          introBgImg.decoding = "sync";
+          introBgImg.src = "/stage-backdrop.jpg";
+          introBgImg.hidden = false;
+          syncIntroMediaAspectClass(introBgImg, introBackdrop);
+          introBgImg.classList.add("is-loaded");
+        }).catch(() => {});
       }
     }
-    introBackdrop.hidden = false;
     return;
   }
 
@@ -1939,7 +2039,13 @@ function syncIntroBackdrop(intro, prefs) {
       ? rawVid
       : (vidMatch ? vidMatch[1] : "");
     const bgKey = `thumb|${videoId}|${intro?.thumbnail || ""}`;
-    if (bgKey === activeIntroBgKey) return;
+    if (bgKey === activeIntroBgKey) {
+      if (introBgImg?.classList.contains("is-loaded")) {
+        introBackdrop.classList.add("is-thumb");
+        introBackdrop.hidden = false;
+      }
+      return;
+    }
     stopIntroBgVideo();
     activeIntroBgKey = bgKey;
     const candidates = [
@@ -1962,20 +2068,22 @@ function syncIntroBackdrop(intro, prefs) {
       }
       const url = candidates[index];
       const probe = new Image();
-      probe.onload = () => {
+      probe.onload = async () => {
         if (seq !== introBgLoadSeq) return;
         if (probe.naturalWidth < 200 || probe.naturalHeight < 120) {
           tryCandidate(index + 1);
           return;
         }
+        if (typeof probe.decode === "function") {
+          await probe.decode().catch(() => {});
+        }
+        if (seq !== introBgLoadSeq) return;
         if (introBgImg) {
-          introBgImg.classList.remove("is-loaded");
+          introBgImg.decoding = "sync";
           introBgImg.src = url;
           introBgImg.hidden = false;
-          if (introBgImg.complete && introBgImg.naturalWidth > 0) {
-            syncIntroMediaAspectClass(introBgImg, introBackdrop);
-            introBgImg.classList.add("is-loaded");
-          }
+          syncIntroMediaAspectClass(introBgImg, introBackdrop);
+          introBgImg.classList.add("is-loaded");
         }
         introBackdrop.classList.add("is-thumb");
         introBackdrop.hidden = false;
@@ -2004,6 +2112,9 @@ if (introBgImg) {
 if (introBgVideo) {
   introBgVideo.addEventListener("loadedmetadata", () => {
     syncIntroMediaAspectClass(introBgVideo, introBackdrop);
+  });
+  introBgVideo.addEventListener("loadeddata", () => {
+    syncIntroMediaAspectClass(introBgVideo, introBackdrop);
     introBgVideo.classList.add("is-loaded");
   });
   introBgVideo.addEventListener("error", () => {
@@ -2028,6 +2139,9 @@ if (idleBgImg) {
 }
 if (idleBgVideo) {
   idleBgVideo.addEventListener("loadedmetadata", () => {
+    syncIntroMediaAspectClass(idleBgVideo, idleBackdrop);
+  });
+  idleBgVideo.addEventListener("loadeddata", () => {
     syncIntroMediaAspectClass(idleBgVideo, idleBackdrop);
     idleBgVideo.classList.add("is-loaded");
   });
@@ -2054,7 +2168,7 @@ function stopIntroOverlay() {
   activeIntroKey = null;
   lastIntroDigit = null;
   introLocalEndsAt = 0;
-  clearIntroBackdrop();
+  pauseIntroBackdrop();
   if (screenIntro) {
     screenIntro.hidden = true;
     screenIntro.classList.remove("is-same-ticket");
@@ -2242,7 +2356,7 @@ function syncStageLoading(forceShow = false) {
       cancelAnimationFrame(stageLoadingHideRaf);
       stageLoadingHideRaf = 0;
     }
-    if (!state?.intro && currentKey !== null && state?.queue?.length) {
+    if (!state?.intro && (inTransitionLoading || currentKey !== null) && state?.queue?.length) {
       return;
     }
     stageLoading.classList.remove("is-error");
@@ -2489,12 +2603,13 @@ function getCurrentKeyFor(current) {
   return `${current.ticketId}:${current.slotNo}:${current.videoId}:${current.startedAt}`;
 }
 
-function applyVideoState(nextState) {
+function applyVideoState(nextState, { hadIntro = false } = {}) {
   if (!nextState || videoTransitioning) return;
   const current = nextState.current;
   const intro = !current ? nextState.intro : null;
 
   if (current) {
+    inTransitionLoading = false;
     if (current.playbackError) {
       clearIdleTimer();
       idle.hidden = true;
@@ -2525,6 +2640,7 @@ function applyVideoState(nextState) {
     loadCurrent(current);
     applyPlayback(nextState.playback);
   } else if (intro) {
+    inTransitionLoading = false;
     endingChimedKey = null;
     screenPause.hidden = true;
     cancelMediaFade(video);
@@ -2538,18 +2654,16 @@ function applyVideoState(nextState) {
     endingChimedKey = null;
     screenPause.hidden = true;
     applyPlayback(nextState.playback);
-    if (currentKey !== null) {
-      video.pause();
+    if ((currentKey !== null || hadIntro || inTransitionLoading) && nextState.queue.length) {
+      if (currentKey !== null) video.pause();
+      inTransitionLoading = true;
       renderIdle(nextState);
-      if (nextState.queue.length) {
-        showTransitionLoading(nextState);
-        scheduleIdle();
-      } else {
-        showIdle();
-        releaseVideo();
-      }
+      showTransitionLoading(nextState);
+      scheduleIdle(1800);
     } else {
+      inTransitionLoading = false;
       showIdle();
+      if (currentKey !== null) releaseVideo();
       renderIdle(nextState);
     }
   }
@@ -2652,15 +2766,17 @@ function render(nextState) {
   renderSearchMirror(nextState.searchMirror);
   renderDock(nextState);
   syncBgm(nextState);
+  prewarmIntroBackdrop(nextState?.displayPrefs || nextState?.settings);
 
+  const hadIntroBeforeRender = Boolean(activeIntroKey);
   if (current && !intro && !videoTransitioning) {
-    applyVideoState(nextState);
+    applyVideoState(nextState, { hadIntro: hadIntroBeforeRender });
     syncStageLoading();
     renderIntro(nextState);
   } else {
     renderIntro(nextState);
     if (!videoTransitioning) {
-      applyVideoState(nextState);
+      applyVideoState(nextState, { hadIntro: hadIntroBeforeRender });
     } else if (!current && !intro) {
       renderIdle(nextState);
       if (!nextState.queue.length) showIdle();
@@ -2763,17 +2879,18 @@ function clearIdleTimer() {
   }
 }
 
-function scheduleIdle() {
+function scheduleIdle(delayMs = IDLE_DELAY_MS) {
   clearIdleTimer();
   idleTimer = setTimeout(() => {
     if (state?.current) return;
     showIdle();
     releaseVideo();
-  }, IDLE_DELAY_MS);
+  }, delayMs);
 }
 
 function showIdle() {
   clearIdleTimer();
+  inTransitionLoading = false;
   idle.hidden = false;
   if (idleBgVideo && !idleBgVideo.hidden && idleBgVideo.hasAttribute("src") && idleBgVideo.paused) {
     void idleBgVideo.play().catch(() => {});
@@ -2784,6 +2901,7 @@ function releaseVideo() {
   cancelMediaFade(video);
   clearSeekBuffering();
   resetPlaybackWatchdog();
+  inTransitionLoading = false;
   videoPauseFading = false;
   videoTailFading = false;
   videoNeedsFadeIn = false;
