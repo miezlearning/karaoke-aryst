@@ -1291,6 +1291,7 @@ function recoverAfterRestart() {
     logEvent("server.recovered", { message: "State dipulihkan setelah restart." });
     saveState();
   }
+  setImmediate(() => scheduleBgmCache());
 }
 
 function pruneFinishedTickets() {
@@ -3613,6 +3614,12 @@ function cancelBgmDownload(videoId) {
   }
 }
 
+function cancelThrottledBgmDownloads() {
+  for (const [bgmVideoId, active] of activeBgmDownloadStates) {
+    if (active.background) cancelBgmDownload(bgmVideoId);
+  }
+}
+
 function createCancelledDownloadError() {
   const error = new Error("Unduhan dihentikan.");
   error.cancelled = true;
@@ -3728,7 +3735,10 @@ function ensureDownload(videoId, { background = false } = {}) {
   activeDownloadStates.set(videoId, state);
   // Unduhan yang dibutuhkan untuk memutar lagu selalu menang atas pengisian
   // cache latar; cache latar akan diantrekan ulang setelah unduhan ini selesai.
-  if (!background) cancelBackgroundDownloads(videoId);
+  if (!background) {
+    cancelBackgroundDownloads(videoId);
+    cancelThrottledBgmDownloads();
+  }
   const promise = (async () => {
     const existing = findUsableCacheFile(videoId);
     if (existing) {
@@ -4119,6 +4129,7 @@ function pumpBackgroundCacheDownloads() {
       });
     return;
   }
+  scheduleBgmCache();
 }
 
 function applyBackgroundCachePolicy() {
@@ -5060,6 +5071,7 @@ async function prepareBgmTrack(trackId, videoId) {
     });
     saveState();
     broadcast();
+    scheduleBgmCache();
   } catch (error) {
     const still = findBgmTrack(trackId);
     if (!still || error?.cancelled) return;
@@ -5114,6 +5126,72 @@ async function prewarmBgmStreams({ includeNext = true } = {}) {
   } finally {
     bgmPrewarmRunning = false;
   }
+}
+
+let bgmCacheRunning = false;
+const failedBgmCacheDownloads = new Map();
+
+function scheduleBgmCache() {
+  if (bgmCacheRunning || activeBgmDownloadStates.size > 0) return;
+  if (
+    hasPreparingQueueWork() ||
+    Boolean(state.intro) ||
+    (state.current && state.current.source === "stream") ||
+    activeDownloadStates.size > 0
+  ) {
+    return;
+  }
+  const bgm = ensureBgm();
+  const ready = getReadyBgmTracks();
+  if (!ready.length) return;
+  const activeIdx = ((Number(bgm.activeIndex) || 0) % ready.length + ready.length) % ready.length;
+  const ordered = [];
+  for (let i = 0; i < ready.length; i += 1) {
+    ordered.push(ready[(activeIdx + i) % ready.length]);
+  }
+  const now = Date.now();
+  const target = ordered.find((track) => {
+    if (!track || isUsableBgmFile(track.file)) return false;
+    if (!track.videoId || !VIDEO_ID_RE.test(track.videoId)) return false;
+    const failedAt = failedBgmCacheDownloads.get(track.videoId) || 0;
+    return !failedAt || now - failedAt >= CACHE_DOWNLOAD_RETRY_MS;
+  });
+  if (!target) return;
+
+  const videoId = target.videoId;
+  bgmCacheRunning = true;
+  let cancelled = false;
+  void ensureBgmDownload(videoId, { throttled: true })
+    .then((filePath) => {
+      failedBgmCacheDownloads.delete(videoId);
+      let updated = false;
+      for (const track of ensureBgm().tracks || []) {
+        if (track.videoId !== videoId) continue;
+        if (track.file !== filePath || track.streaming) {
+          track.file = filePath;
+          track.streaming = false;
+          updated = true;
+        }
+      }
+      if (updated) {
+        saveState();
+        broadcast();
+      }
+    })
+    .catch((error) => {
+      if (error?.cancelled) {
+        cancelled = true;
+        return;
+      }
+      failedBgmCacheDownloads.set(videoId, Date.now());
+      errorReporter.appendLog("bgm.cache", `Gagal cache BGM ${videoId}: ${cleanError(error)}`);
+    })
+    .finally(() => {
+      bgmCacheRunning = false;
+      if (!cancelled) {
+        setImmediate(() => scheduleBgmCache());
+      }
+    });
 }
 
 function normalizeTableKey(label) {
@@ -6856,6 +6934,7 @@ async function proxyRemoteMediaStream(request, response, {
         method: request.method === "HEAD" ? "HEAD" : "GET",
         headers,
         signal: controller.signal,
+        maxRetries: profile === "bgm" && chunk ? 1 : 4,
       });
       return { upstream: res, chunk };
     } finally {
@@ -6912,8 +6991,11 @@ async function proxyRemoteMediaStream(request, response, {
         });
         fetched = await fetchUpstream(refreshedUrl);
       }
+      const rangeHeader = String(request.headers.range || "").trim();
+      const canFallbackToPreview = !rangeHeader || /^bytes=0-/i.test(rangeHeader);
       if (
         profile === "bgm" &&
+        canFallbackToPreview &&
         fetched.upstream &&
         (fetched.upstream.status === 403 || fetched.upstream.status === 410)
       ) {
